@@ -24,7 +24,12 @@
 .tabs a.on .code { color: var(--brand); }
 
 /* ── Me menu: the consoles, the theme, signing out ────── */
-.memenu { position: absolute; right: 14px; top: calc(var(--hdr) - 6px); width: 246px; background: var(--panel);
+.memenu { position: absolute; right: 14px; top: calc(var(--hdr) - 6px); width: 246px; 
+    max-height: min(70vh, calc(100vh - var(--hdr) - 20px));
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain; 
+    background: var(--panel);
     border: 1px solid var(--stroke-2); border-radius: var(--r-md); box-shadow: var(--drop); padding: 6px;
     z-index: 95; display: none; }
 .memenu.on { display: block; animation: pop .16s var(--ease) both; }
