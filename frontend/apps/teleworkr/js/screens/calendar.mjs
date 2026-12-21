@@ -30,6 +30,7 @@ import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
 
 const API = "calendar", API_MEETINGS = "meetings", API_WINDOWS = "windows";
+const MEETING_POLL_MS = 15000;
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 
@@ -39,7 +40,8 @@ const _localDate = d => new Date(d.getTime() - d.getTimezoneOffset()*60000).toIS
 
 export async function render(root) {
     const {shell} = await import("../shell.mjs");
-    state = {root, view: "week", selected: _localDate(new Date()), canRead: shell.projection.capabilities.includes("task.read")};
+    state = {root, view: "week", selected: _localDate(new Date()), canRead: shell.projection.capabilities.includes("task.read"),
+        canJoin: shell.projection.capabilities.includes("telemeet.join")};
     await _view();
 }
 
@@ -64,13 +66,12 @@ async function _view() {
 
     // Deadlines are calendar dates. Meetings are instants, queried in UTC
     // and grouped on the viewer's local day, including near midnight.
-    const [target, due, events] = await Promise.all([
+    const [target, due] = await Promise.all([
         view == "week" ? _rest("week_target", {week_start: from_date}) : null,
         state.canRead ? _rest("tasks_due", {from_date, to_date}) : null,
-        _restMeetings("for_range", {from_date: _dateFor(from_date, -1), to_date: _dateFor(to_date, 1)})]);
+        _loadMeetings(page, from_date, to_date)]);
     if (!page.isConnected) return;
     state.tasks = due?.tasks;
-    state.meetings = events?.meetings?.map(m => ({...m, date: _localDate(new Date(m.starts_at*1000))}));
     const days = [];
     for (let date = from_date; date <= to_date; date = _dateFor(date, 1)) days.push(date);
     page.innerHTML = `
@@ -104,7 +105,75 @@ async function _view() {
             state.weekStart = _mondayOf(state.selected);
             _paintDay(root);
         };
+    // Poll just the event lists. Leave an in-progress meeting draft and the selected date alone.
+    const refresh = () => _loadMeetings(page, from_date, to_date);
+    page.addEventListener("click", event => {
+        const button = event.target.closest("[data-meet]");
+        if (!button) return;
+        if (button.dataset.meet == "refresh") refresh();
+        if (button.dataset.meet == "cancel") _cancelMeeting(root, button.dataset.id);
+        if (button.dataset.meet == "join") _joinCall(button);
+    });
+    const timer = setInterval(() => {
+        if (!page.isConnected) clearInterval(timer);
+        else if (!document.hidden) refresh();
+    }, MEETING_POLL_MS);
     await _paintDay(root);
+}
+
+async function _loadMeetings(page, from_date, to_date) {
+    if (page.getAttribute("aria-busy") == "true") return;
+    page.setAttribute("aria-busy", "true");
+    const today = _localDate(new Date());
+    const includeRooms = state.canJoin && from_date <= today && today <= to_date;
+    const [events, calls] = await Promise.all([
+        _restMeetings("for_range", {from_date: _dateFor(from_date, -1), to_date: _dateFor(to_date, 1)}, true),
+        includeRooms ? apiman.rest(`${APP_CONSTANTS.API_PATH}/telemeet`, "GET", {op: "my_rooms", ..._me()}, true)
+            .catch(err => {LOG.error(`Open calls failed: ${err}`); return null;}) : null]);
+    if (!page.isConnected) return;
+    page.removeAttribute("aria-busy");
+
+    const rooms = calls?.rooms || [];
+    const previous = state.meetings;
+    const byMeeting = new Map(rooms.filter(room => room.meeting_id).map(room => [room.meeting_id, room]));
+    state.meetings = (events?.meetings || []).map(m => ({...m, date: _localDate(new Date(m.starts_at*1000)),
+        room: byMeeting.get(m.meeting_id)}));
+    // Show calls without a visible calendar event on today's agenda.
+    for (const room of rooms) {
+        if (room.meeting_id && state.meetings.some(m => m.meeting_id == room.meeting_id && m.date >= from_date && m.date <= to_date)) continue;
+        state.meetings.push({title: room.title, date: today, starts_at: room.created_at, room});
+    }
+    const error = !events ? "Scheduled meetings unavailable." : includeRooms && !calls?.result ? "Open calls unavailable." : "";
+    if (error == state.meetingError && JSON.stringify(previous) == JSON.stringify(state.meetings)) return;
+    state.meetingError = error;
+    for (const slot of page.querySelectorAll("[data-events]")) slot.innerHTML = _meetingChips(slot.dataset.events);
+    const list = page.querySelector("#cal-meetings");
+    if (list) list.innerHTML = _meetingRows(state.selected);
+}
+
+function _meetingChips(date) {
+    const meetings = state.meetings.filter(m => m.date == date).sort((a, b) => Number(!!b.room) - Number(!!a.room));
+    return meetings.slice(0, 2).map(m => `<span class="cal-chip${m.room ? " cal-live" : ""}">${m.room ? "Open" :
+        locale.formatTime(m.starts_at)} · ${states.esc(m.title)}</span>`).join("") +
+        (meetings.length > 2 ? `<span class="sm">+${meetings.length-2} meetings</span>` : "");
+}
+
+function _meetingRows(date) {
+    const error = state.meetingError ? `<div class="sm t3" role="alert">${state.meetingError} Try Refresh.</div>` : "";
+    const rows = state.meetings.filter(m => m.date == date).map(m => {
+        const time = m.ends_at ? `${locale.formatTime(m.starts_at)}–${locale.formatTime(m.ends_at)} ·
+            ${m.attendees.length} ${m.attendees.length == 1 ? "person" : "people"}` :
+            `Started by ${states.esc(m.room.owner_name)} · ${locale.formatTime(m.starts_at)}`;
+        const canJoin = state.canJoin && (m.room || (m.attendees.length >= 2 && m.attendees.length <= 6));
+        return `<div class="cal-meet-row">
+            <div class="sm grow"><b>${states.esc(m.title)}</b> · ${time}
+                ${m.room ? `<span class="cal-chip cal-live">Open · ${m.room.live_count} in the call now</span>` : ""}</div>
+            ${canJoin ? `<button class="btn sm" data-meet="join" ${m.room ? `data-room="${states.esc(m.room.room_id)}"` :
+                `data-id="${states.esc(m.meeting_id)}"`}>Join call</button>` : ""}
+            ${m.is_owner ? `<button class="btn sm" data-meet="cancel" data-id="${states.esc(m.meeting_id)}">Cancel</button>` : ""}
+        </div>`;
+    }).join("");
+    return error + rows || '<div class="sm t3">No meetings scheduled.</div>';
 }
 
 function _dueChip(task) {
@@ -118,16 +187,14 @@ function _dueChip(task) {
 function _dayCard(date, day) {
     const excluded = day?.excluded;
     const tasks = state.tasks?.filter(t => t.due_date == date) || [];
-    const meetings = state.meetings?.filter(m => m.date == date) || [];
     const otherMonth = state.view == "month" && date.slice(0, 7) != state.selected.slice(0, 7);
     return `<button class="cal-day${otherMonth ? " adjacent" : ""}" data-cal="day" data-date="${date}">
         <span class="up t3">${_shortDate(date)}</span>
         ${day ? `<span class="mono cal-day-target">${excluded ? states.esc(excluded.leave_type || excluded.reason) :
             locale.formatDuration(day.target_seconds)}</span>` : ""}
         ${tasks.slice(0, 2).map(_dueChip).join("")}
-        ${meetings.slice(0, 2).map(m => `<span class="cal-chip">${locale.formatTime(m.starts_at)} · ${states.esc(m.title)}</span>`).join("")}
+        <span class="cal-events" data-events="${date}">${_meetingChips(date)}</span>
         ${tasks.length > 2 ? `<span class="sm">+${tasks.length-2} tasks</span>` : ""}
-        ${meetings.length > 2 ? `<span class="sm">+${meetings.length-2} meetings</span>` : ""}
     </button>`;
 }
 
@@ -144,21 +211,14 @@ async function _paintDay(root) {
     if (!panel.isConnected || state.selected != date) return;
     state.roster = roster?.roster || [];
     const tasks = state.tasks?.filter(t => t.due_date == date);
-    const meetings = state.meetings?.filter(m => m.date == date);
     panel.innerHTML = `
         <div class="up t3">${_longDate(date)}</div>
         ${!facts ? '<p class="sm">Day information unavailable.</p>' : facts.leave ? `<p class="sm"><span class="tm-chip leave">on leave</span>
             ${states.esc(facts.leave[0].leave_type)} · ${states.esc(facts.leave[0].from_date)}–${states.esc(facts.leave[0].to_date)}</p>` : ""}
         ${facts?.public_holiday ? `<p class="sm">Public holiday · ${states.esc(facts.public_holiday)}</p>` : ""}
         ${tasks ? `<div class="up t3">Tasks due</div>${tasks.map(_dueChip).join("") || '<div class="sm t3">No tasks due.</div>'}` : ""}
-        <div class="up t3">Meetings</div>
-        ${!meetings ? '<div class="sm t3">Meetings unavailable.</div>' : meetings.length ? meetings.map(m => `
-            <div class="cal-meet-row">
-                <div class="sm"><b>${states.esc(m.title)}</b> · ${locale.formatTime(m.starts_at)}–${locale.formatTime(m.ends_at)}
-                    · ${m.attendees.length} ${m.attendees.length == 1 ? "person" : "people"}</div>
-                <button class="btn sm" data-meet="join" data-id="${states.esc(m.meeting_id)}">Join call</button>
-                ${m.is_owner ? `<button class="btn sm" data-meet="cancel" data-id="${states.esc(m.meeting_id)}">Cancel</button>` : ""}
-            </div>`).join("") : `<div class="sm t3">No meetings scheduled.</div>`}
+        <div class="row"><div class="up t3 grow">Meetings</div><button class="btn sm" data-meet="refresh">Refresh</button></div>
+        <div id="cal-meetings">${_meetingRows(date)}</div>
         <div class="up t3">New meeting</div>
         <div class="row wrap">
             <input class="inp" id="meet-title" placeholder="Title" style="width:200px">
@@ -185,10 +245,6 @@ async function _paintDay(root) {
         <div id="meet-preview"></div>`;
 
     panel.querySelector("[data-meet=\"create\"]").addEventListener("click", _ => _createMeeting(root));
-    for (const button of panel.querySelectorAll("[data-meet=\"cancel\"]"))
-        button.addEventListener("click", _ => _cancelMeeting(root, button.getAttribute("data-id")));
-    for (const button of panel.querySelectorAll("[data-meet=\"join\"]"))
-        button.addEventListener("click", _ => _joinCall(button.getAttribute("data-id")));
     panel.querySelector("[data-meet=\"cut30\"]").addEventListener("click", _ => {
         panel.querySelector("#meet-duration").value = "30"; _refreshPreview(root);});
     panel.querySelector("[data-meet=\"suggest\"]").addEventListener("click", _ => _suggestTimes(root));
@@ -353,25 +409,38 @@ async function _rest(op, extra={}) {
     return response;
 }
 
-async function _restMeetings(op, extra={}) {
+async function _restMeetings(op, extra={}, silent=false) {
     let response;
     try {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_MEETINGS}`, "GET",
             {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`Meetings op ${op} failed: ${err}`);}
-    if (!response?.result) {states.toast({message: response?.reason || "The meeting did not save.", ms: 8000}); return null;}
+    if (!response?.result) {
+        if (!silent) states.toast({message: response?.reason || "The meeting did not save.", ms: 8000});
+        return null;
+    }
     return response;
 }
 
 /** Opens (or reuses) the Telemeet room for a meeting and hands it to the Telemeet screen. */
-async function _joinCall(meeting_id) {
-    let response;
-    try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/telemeet`, "GET", {op: "create_room", ..._me(), meeting_id}, true);
-    } catch (err) {response = null; LOG.error(`Telemeet create_room failed: ${err}`);}
-    if (!response?.result) {states.toast({message: response?.reason || "The call could not be opened.", ms: 8000}); return;}
-    window.__tw_join_room = response.room.room_id;
-    (await import("../shell.mjs")).shell.setSurface("telemeet");
+async function _joinCall(button) {
+    if (button.disabled) return;
+    let room_id = button.dataset.room;
+    if (!room_id) {
+        button.disabled = true;
+        let response;
+        try {
+            response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/telemeet`, "GET",
+                {op: "create_room", ..._me(), meeting_id: button.dataset.id}, true);
+        } catch (err) {LOG.error(`Telemeet create_room failed: ${err}`);}
+        button.disabled = false;
+        if (!response?.result) {states.toast({message: response?.reason || "The call could not be opened.", ms: 8000}); return;}
+        room_id = response.room.room_id;
+    }
+    const {shell} = await import("../shell.mjs");
+    if (!button.isConnected) return;
+    window.__tw_join_room = room_id;
+    shell.setSurface("telemeet");
 }
 
 /** Silent on failure — this is the composer's background enrichment, not the save path (same idiom shell.mjs's own notif poll uses). */

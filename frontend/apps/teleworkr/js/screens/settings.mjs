@@ -8,13 +8,8 @@
  * wellbeing.mjs/security.mjs). Same composition-over-invention call this
  * session already made elsewhere.
  *
- * The notification matrix here is a single live/digest/off dial per
- * category, not independent push/email/digest checkboxes — push and email
- * have no delivery mechanism anywhere in this app, and the catalogue's own
- * `channels` field is a fixed backend property per category, not a
- * per-person choice. Shown honestly for every catalogue category even
- * though only 2 of 11 are ever actually raised anywhere yet — same
- * transparency A10's event catalogue already established.
+ * The notification matrix uses the catalogue's live/digest/off controls
+ * and a per-browser opt-in for meeting alerts.
  *
  * Working hours / Privacy & your data / Connected apps are pure links to
  * screens that already exist (E4/H5/G1) — nothing rebuilt here. Accessibility
@@ -33,6 +28,8 @@ import {i18n} from "/framework/js/i18n.mjs";
 import {language} from "../language.mjs";
 import {locale} from "../locale.mjs";
 import {states} from "../states.mjs";
+import {meetingCategories} from "../../push/meeting.mjs";
+import {wireMeetingAlerts} from "../meetingalerts.mjs";
 
 const API_NOTIF = "notifications", API_CLOCK = "clock", API_SETTINGS = "settings";
 const LANGUAGES = {en: "English", hi: "हिंदी", ja: "日本語"};   // the only 3 bundles that actually exist — i18n/i18n_en|hi|ja.mjs
@@ -48,7 +45,7 @@ const CATEGORY_META = {
     approval_sla: {label: "Approval waiting past SLA", mutable: true},
     became_blocker: {label: "You became the blocker", mutable: true},
     leave_decision: {label: "Leave decision on your request", mutable: false},
-    meeting_starting: {label: "Meeting starting, you're the owner", mutable: true},
+    ...meetingCategories,
     page_past_review: {label: "Page you own is past review", mutable: true},
     wellbeing_signal: {label: "Wellbeing signal lit", mutable: true},
     task_assigned: {label: "Task assigned to you", mutable: true},
@@ -108,6 +105,7 @@ async function _notifications(root) {
 
     root.innerHTML = `<div class="tr-card">
         <div class="up t3">How you're interrupted</div>
+        <div class="tr-track-row sm" data-meeting-alerts></div>
         ${Object.entries(CATEGORY_META).map(([category, meta]) => {
             const level = settings[category] || "live";
             return `<div class="tr-track-row">
@@ -123,6 +121,7 @@ async function _notifications(root) {
             Nothing pushes outside it unless it's marked urgent.</div>
     </div>`;
 
+    wireMeetingAlerts(root);
     for (const select of root.querySelectorAll("[data-st=\"level\"]")) select.addEventListener("change", async _ => {
         const result = await _call(API_NOTIF, "set_volume",
             {category: select.getAttribute("data-category"), level: select.value});

@@ -173,6 +173,11 @@ async function _testAPI(w) {
 
     const invalid = await notificationsapi.doService({op: "frobnicate", id: w.aliceEmail, org: w.org_id});
     _check("an unknown op is refused", invalid.result === false);
+    for (const category of ["meeting_scheduled", "meeting_starting", "meeting_started"]) {
+        const forged = await notificationsapi.doService({op: "notify", id: w.aliceEmail, org: w.org_id,
+            category, recipient_person_id: w.bob, object_ref: "untrusted"});
+        _check(`users cannot fabricate ${category} alerts`, forged.result === false);
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -7,6 +7,7 @@ npm install undici
 npm install yaml
 npm install papaparse
 npm install nodemailer
+npm install web-push
 npm install nodemailer-mailgun-transport
 npm install line-by-line
 npm install fast-xml-parser

@@ -8,6 +8,7 @@ import {router} from "/framework/js/router.mjs";
 import {session} from "/framework/js/session.mjs";
 import {securityguard} from "/framework/js/securityguard.mjs";
 import {apiman} from "./apiclient.mjs";
+import {disableMeetingAlerts, watchMeetings} from "./meetingalerts.mjs";
 
 const LOGOUT_LISTENERS = "__loginmanager_logout_listeners", 
     TIMEOUT_CURRENT = "__loginmanager_timeout_current";
@@ -38,6 +39,8 @@ const addLogoutListener = (modulePath, exportToCall, functionToCall) => {
 }
 
 async function logout(dueToTimeout) {
+    watchMeetings(null);
+    try {await disableMeetingAlerts();} catch {LOG.warn("Could not unregister meeting alerts on logout.");}
     LOG.info(`Logout of user ID: ${session.get(APP_CONSTANTS.USERID)}${dueToTimeout?" due to timeout":""}.`);
 
     for (const listener of (session.get(LOGOUT_LISTENERS)||[])) {

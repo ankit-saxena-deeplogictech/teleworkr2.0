@@ -1,5 +1,5 @@
 /**
- * Telemeet — video rooms (wireframe F1). A lobby (start a call, open calls), and the room: a video
+ * Telemeet — video rooms (wireframe F1). A lobby (start a call, open calls, scheduled meetings), and the room: a video
  * stage with mic / camera / share / leave, the roster with local times and the deliberate "asleep"
  * rows, shared notes with typed Action / Decision lines, raise-hand, a chat for the call, and a local
  * recording. Recording is made in the recorder's own browser (a canvas of the tiles plus the mixed audio, saved
@@ -21,9 +21,10 @@
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {locale} from "../locale.mjs";
 
 const API = "telemeet", API_POST = "telemeetpost", API_CALENDAR = "calendar";
-const HEARTBEAT_MS = 4000, SIGNAL_MS = 1000, DEGRADED_AFTER_MS = 6000;
+const HEARTBEAT_MS = 4000, SIGNAL_MS = 1000, DEGRADED_AFTER_MS = 6000, LOBBY_POLL_MS = 15000;
 
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
@@ -32,19 +33,25 @@ const _initial = name => (name||"?").trim()[0]?.toUpperCase() || "?";
 /** The server JSON-parses every GET value, so free text is sent JSON-encoded and arrives exactly as typed. */
 const _text = value => JSON.stringify(String(value ?? ""));
 const _clock = epoch => new Date(epoch*1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const _meetingDate = new Intl.DateTimeFormat(undefined, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
 const _mins = seconds => `${Math.max(1, Math.round(seconds/60))} min`;
 
 let state = null;    // the screen
 let rtc = null;      // the live call, if any
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
+export async function render(surface) {
+    // The shell reuses its surface. Scope polling and call teardown to this visit.
+    const root = document.createElement("div");
+    surface.replaceChildren(root);
+    const pending = window.__tw_join_room; window.__tw_join_room = null;
     await _teardownCall(false);
     const shell = (await import("../shell.mjs")).shell;
+    if (!root.isConnected) return;
     state = {root, shell, myId: shell.projection?.person?.person_id, roster: [], view: "lobby", data: null};
     state.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
 
-    const pending = window.__tw_join_room; window.__tw_join_room = null;
+    if (!root.isConnected) return;
     if (pending) return await _enter(pending);
     await _lobby();
 }
@@ -71,24 +78,87 @@ async function _lobby() {
             <div class="row"><button class="btn pri" id="tmt-start">Start call</button>
                 <span class="sm t3">Audio and video go directly between you and the others and are never stored by Teleworkr. Anyone can save a copy to their own computer; everyone on the call is told.</span></div>
         </div>
-        <div class="tmt-card"><h2 class="disp" style="font-size:16px">Open calls</h2><div id="tmt-open">${states.loading({rows: 2})}</div></div>
+        <div class="tmt-card">
+            <div class="tmt-head"><h2 class="disp grow">Open calls</h2><button class="btn sm" id="tmt-refresh">Refresh</button></div>
+            <div id="tmt-open">${states.loading({rows: 2})}</div>
+        </div>
+        <div class="tmt-card">
+            <div class="tmt-head"><h2 class="disp grow">Scheduled meetings</h2>
+                <span class="sm t3">${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span></div>
+            <div id="tmt-scheduled">${states.loading({rows: 2})}</div>
+        </div>
     </div>`;
     root.querySelector("#tmt-start").addEventListener("click", async _ => {
         const ids = [...root.querySelectorAll(".tmt-pick input:checked")].map(i => i.value);
+        const task = root.querySelector("#tmt-task").value.trim();
         const response = await _call(API, "create_room", {title: _text(root.querySelector("#tmt-title").value),
-            task_ref: root.querySelector("#tmt-task").value.trim() ? _text(root.querySelector("#tmt-task").value.trim()) : undefined,
+            ...(task ? {task_ref: _text(task)} : {}),
             invitee_person_ids: JSON.stringify(ids)});
-        if (response) await _enter(response.room.room_id);
+        if (response && root.isConnected) await _enter(response.room.room_id);
     });
-    const response = await _call(API, "my_rooms");
-    const host = root.querySelector("#tmt-open"); if (!host) return;
-    const rooms = response?.rooms || [];
-    host.innerHTML = rooms.length ? rooms.map(room => `<div class="tr-track-row">
-        <span class="grow"><b>${states.esc(room.title)}</b>${room.task_ref ? ` <span class="chip">${states.esc(room.task_ref)}</span>` : ""}
-            <br><span class="sm t3">started by ${states.esc(room.owner_name)} · ${room.live_count} in the call now</span></span>
-        <button class="btn pri" data-join="${states.esc(room.room_id)}">${room.in_it ? "Rejoin" : "Join"}</button></div>`).join("") :
-        `<div class="tr-empty">No open calls. Start one above, or press <b>Join call</b> on a meeting in your calendar.</div>`;
-    for (const button of host.querySelectorAll("[data-join]")) button.addEventListener("click", _ => _enter(button.getAttribute("data-join")));
+
+    const open = root.querySelector("#tmt-open"), scheduled = root.querySelector("#tmt-scheduled");
+    const refresh = root.querySelector("#tmt-refresh");
+    open.onclick = event => {
+        const button = event.target.closest("[data-join]");
+        if (button) _enter(button.dataset.join);
+    };
+    scheduled.onclick = async event => {
+        const button = event.target.closest("[data-start-meeting]");
+        if (!button || button.disabled) return;
+        button.disabled = true;
+        const response = await _call(API, "create_room", {meeting_id: button.dataset.startMeeting});
+        button.disabled = false;
+        if (response && scheduled.isConnected) await _enter(response.room.room_id);
+    };
+    let previous;
+    async function load() {
+        if (refresh.disabled) return;
+        refresh.disabled = true;
+        const [calls, events] = await Promise.all([_call(API, "my_rooms", {}, true), _call("meetings", "upcoming", {}, true)]);
+        if (!refresh.isConnected) return;
+        refresh.disabled = false;
+        // Keep keyboard focus and any pending Join action when nothing has changed.
+        const current = JSON.stringify([calls?.rooms, events?.meetings]);
+        if (current == previous) return;
+        previous = current;
+        const meetings = new Map(events?.meetings.map(m => [m.meeting_id, m]));
+        const openRows = calls?.rooms.map(room => {
+            const meeting = meetings.get(room.meeting_id);
+            if (meeting) meetings.delete(room.meeting_id);
+            return _lobbyRow(meeting, room);
+        });
+        const upcoming = Array.from(meetings.values(), meeting => _lobbyRow(meeting));
+        open.innerHTML = !calls ? '<div role="alert">Open calls unavailable. Try Refresh.</div>' :
+            openRows.join("") || '<div class="sm t3">No open calls.</div>';
+        scheduled.innerHTML = !events ? '<div role="alert">Scheduled meetings unavailable. Try Refresh.</div>' :
+            upcoming.join("") || '<div class="sm t3">No upcoming meetings.</div>';
+    }
+    refresh.onclick = load;
+    const timer = setInterval(() => {
+        if (!refresh.isConnected) clearInterval(timer);
+        else if (!document.hidden) load();
+    }, LOBBY_POLL_MS);
+    await load();
+}
+
+function _lobbyRow(meeting, room) {
+    const ids = room?.invitees || meeting?.attendees || [];
+    const people = ids.map(id => states.esc(_nameOf(id))).join(", ");
+    let time;
+    if (meeting) {
+        const start = _meetingDate.format(meeting.starts_at*1000), end = _meetingDate.format(meeting.ends_at*1000);
+        time = `${start} · ${locale.formatTime(meeting.starts_at)} – ${start == end ? "" : end + " · "}${locale.formatTime(meeting.ends_at)}`;
+    } else time = `Started by ${states.esc(room.owner_name)} · ${locale.formatTime(room.created_at)}`;
+    const action = room ? `<button class="btn pri" data-join="${states.esc(room.room_id)}">${room.in_it ? "Rejoin" : "Join"}</button>` :
+        ids.length >= 2 && ids.length <= 6 ? `<button class="btn" data-start-meeting="${states.esc(meeting.meeting_id)}">Join call</button>` :
+        '<span class="sm t3">Calls support 2–6 people</span>';
+    return `<div class="tr-track-row tmt-listing"${meeting ? ` data-meeting="${states.esc(meeting.meeting_id)}"` : ""}>
+        <div class="grow">
+            <b>${states.esc(meeting?.title || room?.title)}</b>${room?.task_ref ? ` <span class="chip">${states.esc(room.task_ref)}</span>` : ""}
+            <div class="sm t2">${time}${room ? ` · ${room.live_count} in the call now` : ""}</div>
+            ${people ? `<div class="sm t3">Participants · ${people}</div>` : ""}
+        </div>${action}</div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,10 +176,17 @@ async function _acquireMedia() {
 }
 
 async function _enter(room_id) {
+    const root = state.root;
     state.view = "room";
-    state.root.innerHTML = `<div class="page tmt"><div class="tmt-card">${states.loading({rows: 2})}</div></div>`;
+    root.innerHTML = `<div class="page tmt"><div class="tmt-card">${states.loading({rows: 2})}</div></div>`;
     const media = await _acquireMedia();
+    if (!root.isConnected) {media.stream?.getTracks().forEach(t => t.stop()); return;}
     const joined = await _call(API, "join", {room_id});
+    if (!root.isConnected) {
+        media.stream?.getTracks().forEach(t => t.stop());
+        if (joined) await _call(API, "leave", {room_id}, true);
+        return;
+    }
     if (!joined) {media.stream?.getTracks().forEach(t => t.stop()); await _lobby(); return;}
 
     rtc = {room_id, stream: media.stream, note: media.note || null, ice: joined.ice_servers, peers: new Map(), tiles: new Map(),

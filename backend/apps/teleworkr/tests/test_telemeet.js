@@ -84,12 +84,19 @@ async function _testCapabilitiesAndCreate(w) {
         invitee_person_ids: [w.bob, w.carol, w.dana], task_ref: w.task});
     w.room = made.room.room_id;
     _check("an instant room is created linked to the task", made.created && made.room.task_ref == w.task);
+    const invitations = room_id => dblayer.getQueryOrThrow(
+        "SELECT * FROM notification WHERE org_id=? AND category='meeting_started' AND object_ref=?", [w.org_id, room_id]);
+    const called = await invitations(w.room);
+    _check("only the instant call invitees receive a room alert", called.length == 3 &&
+        [w.bob, w.carol, w.dana].every(id => called.some(n => n.recipient_person_id == id &&
+            JSON.parse(n.payload).room_id == w.room)));
 
     const start = _now() + 3600;
     const meeting = await meetings.createAsync({...A(w), owner_person_id: w.alice, title: "Weekly", starts_at: start,
         ends_at: start + 1800, attendee_person_ids: [w.bob]});
-    const fromMeeting = await telemeet.createRoomAsync({...A(w), actor_person_id: w.alice, meeting_id: meeting.meeting_id});
-    const again = await telemeet.createRoomAsync({...A(w), actor_person_id: w.bob, meeting_id: meeting.meeting_id});
+    const opened = await Promise.all([w.alice, w.bob].map(actor_person_id =>
+        telemeet.createRoomAsync({...A(w), actor_person_id, meeting_id: meeting.meeting_id})));
+    const [fromMeeting, again] = opened.sort((a,b) => Number(b.created) - Number(a.created));
     _check("a room from a meeting uses its title and invites its attendees",
         fromMeeting.room.title == "Weekly" && fromMeeting.created);
     _check("asking again for the same meeting returns the open room, not a second one",
@@ -97,6 +104,10 @@ async function _testCapabilitiesAndCreate(w) {
     await _checkThrows("a non-attendee can't open a room for someone else's meeting", _ =>
         telemeet.createRoomAsync({...A(w), actor_person_id: w.carol, meeting_id: meeting.meeting_id}));
     w.meetingRoom = fromMeeting.room.room_id;
+    const started = await invitations(w.meetingRoom);
+    _check("concurrent joins trigger one room alert for the other attendee",
+        started.length == 1 && started[0].recipient_person_id != fromMeeting.room.created_by &&
+        JSON.parse(started[0].payload).meeting_id == meeting.meeting_id);
 }
 
 async function _testInvitationOnly(w) {
@@ -109,6 +120,9 @@ async function _testInvitationOnly(w) {
     const listed = await telemeet.myRoomsAsync(w.org_id, w.erin);
     _check("an uninvited person's room list is empty of it", !listed.rooms.some(r => r.room_id == w.room));
     _check("an invitee sees it in their list", (await telemeet.myRoomsAsync(w.org_id, w.bob)).rooms.some(r => r.room_id == w.room));
+    const meeting = (await telemeet.myRoomsAsync(w.org_id, w.bob)).rooms.find(r => r.room_id == w.meetingRoom);
+    _check("the open meeting includes exactly the two invited participants",
+        meeting?.invitees.length == 2 && meeting.invitees.includes(w.alice) && meeting.invitees.includes(w.bob));
 }
 
 async function _testJoinAndCap(w) {

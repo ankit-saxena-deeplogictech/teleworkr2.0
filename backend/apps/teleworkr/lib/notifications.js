@@ -41,8 +41,12 @@ const CATALOGUE = Object.freeze({
         channels: ["in_app"], timing: "window_open", breaks_window: false, mutable: true},
     leave_decision: {label: "Leave decision on your request", reaches: "requester",
         channels: ["in_app", "email"], timing: "window_open", breaks_window: false, mutable: false},
-    meeting_starting: {label: "Meeting starting, you're the owner", reaches: "owner",
-        channels: ["push"], timing: "10m_before", breaks_window: false, mutable: true},
+    meeting_scheduled: {label: "Meeting scheduled", reaches: "invitees", meeting: true,
+        channels: ["push", "digest"], timing: "immediate", breaks_window: false, mutable: true},
+    meeting_starting: {label: "Meeting starting soon", reaches: "attendees", meeting: true,
+        channels: ["push", "digest"], timing: "10m_before", breaks_window: false, mutable: true},
+    meeting_started: {label: "Meeting started", reaches: "invitees", meeting: true,
+        channels: ["push", "digest"], timing: "immediate", breaks_window: false, mutable: true},
     page_past_review: {label: "Page you own is past review", reaches: "owner",
         channels: ["digest"], timing: "weekly", breaks_window: false, mutable: true},
     wellbeing_signal: {label: "Wellbeing signal lit", reaches: "person",
@@ -97,9 +101,7 @@ exports.notifyAsync = async function(request) {
 
 /**
  * Whether this exact (org, recipient, category, object) has already been
- * raised within the window — for the categories that can't fire on a timer
- * (no scheduler exists anywhere in this backend) and are instead computed
- * lazily at read time, so the same thing doesn't re-raise on every read.
+ * raised within the window. This avoids repeated work on successive reads.
  * @param {string} org_id The org
  * @param {string} recipient_person_id The recipient
  * @param {string} category A catalogue category
@@ -121,11 +123,35 @@ async function _insertAsync(request, status) {
         payload: request.payload === undefined ? null : JSON.stringify(request.payload),
         object_ref: request.object_ref || null, actor_person_id: request.actor_person_id || null,
         raised_at: _now(), delivered_at: status == STATUS.DELIVERED ? _now() : null};
-    await dblayer.runCmdOrThrow(
-        `INSERT INTO notification (notification_id, org_id, recipient_person_id, category, status,
-            payload, object_ref, actor_person_id, raised_at, delivered_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-        [row.notification_id, row.org_id, row.recipient_person_id, row.category, row.status,
-            row.payload, row.object_ref, row.actor_person_id, row.raised_at, row.delivered_at]);
+    const insert = `INSERT INTO notification (notification_id, org_id, recipient_person_id, category, status,
+        payload, object_ref, actor_person_id, raised_at, delivered_at)`;
+    const values = [row.notification_id, row.org_id, row.recipient_person_id, row.category, row.status,
+        row.payload, row.object_ref, row.actor_person_id, row.raised_at, row.delivered_at];
+    if (!CATALOGUE[row.category].meeting) {
+        await dblayer.runCmdOrThrow(`${insert} VALUES (?,?,?,?,?,?,?,?,?,?)`, values);
+        return row;
+    }
+
+    // The feed and multiple timer workers can race. Check eligibility and claim
+    // the recipient/event pair in one write, then push only from the winner.
+    const current = row.category == "meeting_started" ?
+        "SELECT 1 FROM meeting_room WHERE org_id=? AND room_id=? AND ended_at IS NULL" :
+        "SELECT 1 FROM meeting WHERE org_id=? AND meeting_id=? AND status='scheduled'";
+    const claimed = await dblayer.runInTransactionAsync(async exec => {
+        await exec.runCmd(`${insert} SELECT ?,?,?,?,?,?,?,?,?,?
+            WHERE EXISTS (${current})
+            AND EXISTS (SELECT 1 FROM employment WHERE org_id=? AND person_id=?
+                AND status IN ('active','probation','notice') AND valid_from<=date('now')
+                AND (valid_to IS NULL OR valid_to>date('now')))
+            AND NOT EXISTS (SELECT 1 FROM notification WHERE org_id=? AND recipient_person_id=?
+                AND category=? AND object_ref=?)`,
+            [...values, row.org_id, row.object_ref, row.org_id, row.recipient_person_id,
+                row.org_id, row.recipient_person_id, row.category, row.object_ref]);
+        return (await exec.getQuery("SELECT changes() AS claimed"))[0].claimed;
+    });
+    if (!claimed) return {notification_id: null};
+    if (status == STATUS.DELIVERED) require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetingpush.js`).sendAsync(row)
+        .catch(() => LOG.warn("Meeting push could not be sent."));
     return row;
 }
 
@@ -167,7 +193,11 @@ async function _readUntilAsync(org_id, person_id) {
  */
 exports.feedAsync = async function(org_id, person_id, options={}) {
     const notificationRows = await dblayer.getQueryOrThrow(
-        `SELECT * FROM notification WHERE org_id=? AND recipient_person_id=? AND status IN ('delivered','digest')
+        `SELECT * FROM notification n WHERE org_id=? AND recipient_person_id=? AND status IN ('delivered','digest')
+            AND (n.category NOT IN ('meeting_scheduled','meeting_starting') OR EXISTS
+                (SELECT 1 FROM meeting m WHERE m.org_id=n.org_id AND m.meeting_id=n.object_ref AND m.status='scheduled'))
+            AND (n.category<>'meeting_started' OR EXISTS
+                (SELECT 1 FROM meeting_room r WHERE r.org_id=n.org_id AND r.room_id=n.object_ref AND r.ended_at IS NULL))
             ORDER BY raised_at DESC LIMIT ?`,
         [org_id, person_id, options.limit || 50]);
     const read_until = await _readUntilAsync(org_id, person_id);

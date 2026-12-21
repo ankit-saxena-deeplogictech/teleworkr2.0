@@ -124,9 +124,6 @@ exports.createRoomAsync = async function(request) {
         const attendees = JSON.parse(meeting.attendees);
         if (!attendees.includes(actor_person_id)) throw new Error("You aren't an attendee of that meeting.");
 
-        const open = (await dblayer.getQueryOrThrow(
-            "SELECT * FROM meeting_room WHERE org_id=? AND meeting_id=? AND ended_at IS NULL", [org_id, request.meeting_id]))[0];
-        if (open) return {room: open, created: false};
         attendees.forEach(id => invitees.add(id));
         title = title || meeting.title;
     }
@@ -148,12 +145,29 @@ exports.createRoomAsync = async function(request) {
 
     const room = {room_id: _uuid(), org_id, meeting_id: request.meeting_id || null, task_ref, title,
         created_by: actor_person_id, created_at: _now(), started_at: null, ended_at: null, ended_by: null};
-    await dblayer.runInTransactionAsync(async exec => {
+    const existing = await dblayer.runInTransactionAsync(async exec => {
+        // Two attendees can press Join simultaneously. Only the creator of a
+        // new room should invite the participants.
         await exec.runCmd(`INSERT INTO meeting_room (room_id, org_id, meeting_id, task_ref, title, created_by, created_at)
-            VALUES (?,?,?,?,?,?,?)`, [room.room_id, org_id, room.meeting_id, task_ref, title, actor_person_id, room.created_at]);
+            SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM meeting_room
+                WHERE org_id=? AND meeting_id=? AND ended_at IS NULL)`,
+            [room.room_id, org_id, room.meeting_id, task_ref, title, actor_person_id, room.created_at, org_id, room.meeting_id]);
+        if (!(await exec.getQuery("SELECT changes() AS created"))[0].created)
+            return (await exec.getQuery("SELECT * FROM meeting_room WHERE org_id=? AND meeting_id=? AND ended_at IS NULL",
+                [org_id, room.meeting_id]))[0];
         for (const person_id of invitees)
             await exec.runCmd("INSERT INTO room_invitee (room_id, person_id, org_id) VALUES (?,?,?)", [room.room_id, person_id, org_id]);
     });
+    if (existing) return {room: existing, created: false};
+    for (const id of invitees) {
+        if (id == actor_person_id) continue;
+        try {
+            const access = await permissions.checkAsync({org_id, actor_person_id: id, capability: "telemeet.join"});
+            if (!access.allowed) continue;
+            await notifications.notifyAsync({org_id, category: "meeting_started", recipient_person_id: id, actor_person_id,
+                object_ref: room.room_id, payload: {title, room_id: room.room_id, meeting_id: room.meeting_id, starts_at: room.created_at}});
+        } catch (err) {LOG.error(`Could not notify invitee of room ${room.room_id}: ${err}`);}
+    }
     return {room, created: true};
 }
 
@@ -161,14 +175,17 @@ exports.createRoomAsync = async function(request) {
 exports.myRoomsAsync = async function(org_id, actor_person_id) {
     await _requireJoinAsync(org_id, actor_person_id);
     const rooms = await dblayer.getQueryOrThrow(
-        `SELECT r.room_id, r.title, r.task_ref, r.meeting_id, r.created_by, r.created_at FROM meeting_room r
+        `SELECT r.room_id, r.title, r.task_ref, r.meeting_id, r.created_by, r.created_at,
+            (SELECT json_group_array(person_id) FROM room_invitee WHERE org_id=r.org_id AND room_id=r.room_id) AS invitees
+            FROM meeting_room r
             JOIN room_invitee i ON i.room_id=r.room_id WHERE r.org_id=? AND i.person_id=? AND r.ended_at IS NULL
             ORDER BY r.created_at DESC`, [org_id, actor_person_id]);
     const roster = await spine.rosterAsOfAsync(org_id);
     const out = [];
     for (const room of rooms) {
         const live = await _liveParticipantsAsync(room.room_id);
-        out.push({...room, owner_name: roster.find(p => p.person_id == room.created_by)?.display_name || "Someone",
+        out.push({...room, invitees: JSON.parse(room.invitees),
+            owner_name: roster.find(p => p.person_id == room.created_by)?.display_name || "Someone",
             live_count: live.length, in_it: live.some(p => p.person_id == actor_person_id)});
     }
     return {rooms: out};

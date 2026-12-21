@@ -1,8 +1,5 @@
 /**
- * Tests the minimal meeting/calendar-event entity: create/cancel/list, and
- * the meeting_starting lazy notification raise. No cost calculator, no
- * WebRTC room, no async video notes, no handoff notes — those are separate,
- * larger slices (E2/F1-F5), not this entity's job.
+ * Tests meeting creation, cancellation, participant visibility and reminders.
  *
  * Run: <monkshu>/backend/server/testing/runTests.sh.bat <app>/tests meetings
  *
@@ -12,6 +9,7 @@
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const meetings = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetings.js`);
+const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 
 let passed = 0, failed = 0;
 
@@ -71,9 +69,18 @@ async function _testCreateAndList(w) {
     LOG.console("\n create, and list by range for owner and attendee\n");
     const start = Math.floor(new Date(`${TOMORROW}T10:00:00Z`).getTime()/1000);
     const meeting = await meetings.createAsync({org_id: w.org_id, owner_person_id: w.alice,
-        title: "Sprint sync", starts_at: start, ends_at: start + 1800, attendee_person_ids: [w.bob]});
+        title: "Sprint sync", starts_at: start, ends_at: start + 1800, attendee_person_ids: [w.bob, w.bob, w.alice]});
     _check("the owner is folded into the stored attendee list", meeting.attendees.includes(w.alice), JSON.stringify(meeting.attendees));
     _check("the named attendee is stored too", meeting.attendees.includes(w.bob), JSON.stringify(meeting.attendees));
+    const invites = await dblayer.getQueryOrThrow(
+        "SELECT * FROM notification WHERE org_id=? AND category='meeting_scheduled' AND object_ref=?",
+        [w.org_id, meeting.meeting_id]);
+    _check("only the invited colleague receives one scheduling alert",
+        invites.length == 1 && invites[0].recipient_person_id == w.bob && invites[0].actor_person_id == w.alice);
+    const feed = await notifications.feedAsync(w.org_id, w.bob);
+    _check("outside a declared window the invitation is still visible in the feed",
+        feed.notifications.some(n => n.object_ref == meeting.meeting_id && n.status == "digest" &&
+            JSON.parse(n.payload).starts_at == start && JSON.parse(n.payload).title == meeting.title));
 
     const forOwner = await meetings.forRangeAsync(w.org_id, w.alice, TOMORROW, TOMORROW);
     _check("the owner sees it in their range", forOwner.some(m => m.meeting_id == meeting.meeting_id), JSON.stringify(forOwner));
@@ -89,6 +96,10 @@ async function _testCreateAndList(w) {
     _check("it does not appear outside its own date", !forYesterday.some(m => m.meeting_id == meeting.meeting_id));
 
     w.ownedMeetingId = meeting.meeting_id;
+    _check("Telemeet lists the scheduled meeting for its attendee",
+        (await meetings.upcomingAsync(w.org_id, w.bob)).some(m => m.meeting_id == meeting.meeting_id && !m.is_owner));
+    _check("Telemeet does not list it for an outsider",
+        !(await meetings.upcomingAsync(w.org_id, w.carol)).some(m => m.meeting_id == meeting.meeting_id));
 }
 
 async function _testCancel(w) {
@@ -97,17 +108,30 @@ async function _testCancel(w) {
         meetings.cancelAsync({org_id: w.org_id, meeting_id: w.ownedMeetingId, actor_person_id: w.bob}));
     await meetings.cancelAsync({org_id: w.org_id, meeting_id: w.ownedMeetingId, actor_person_id: w.alice});
     const after = await meetings.forRangeAsync(w.org_id, w.alice, TOMORROW, TOMORROW);
+    _check("a cancellation also removes it from Telemeet",
+        !(await meetings.upcomingAsync(w.org_id, w.bob)).some(m => m.meeting_id == w.ownedMeetingId));
+    _check("a cancellation withdraws the invitation from the recipient's feed",
+        !(await notifications.feedAsync(w.org_id, w.bob)).notifications.some(n => n.object_ref == w.ownedMeetingId));
     _check("a cancelled meeting drops out of the range listing", !after.some(m => m.meeting_id == w.ownedMeetingId), JSON.stringify(after));
 }
 
 async function _testStartingSoon(w) {
-    LOG.console("\n meeting_starting — lazy, 10 minutes out, deduped\n");
+    LOG.console("\n meeting_starting — timer and feed, 10 minutes out, deduped\n");
     const soon = await meetings.createAsync({org_id: w.org_id, owner_person_id: w.carol,
-        title: "Starting soon", starts_at: _now() + 300, ends_at: _now() + 1800});
+        title: "Starting soon", starts_at: _now() + 300, ends_at: _now() + 1800, attendee_person_ids: [w.bob]});
     const later = await meetings.createAsync({org_id: w.org_id, owner_person_id: w.carol,
         title: "Not yet", starts_at: _now() + 3600, ends_at: _now() + 5400});
 
-    await meetings.raiseStartingSoonNotificationsAsync(w.org_id, w.carol);
+    const cancelled = await meetings.createAsync({org_id: w.org_id, owner_person_id: w.carol,
+        title: "Cancelled", starts_at: _now() + 300, ends_at: _now() + 1800, attendee_person_ids: [w.alice]});
+    await meetings.cancelAsync({org_id: w.org_id, meeting_id: cancelled.meeting_id, actor_person_id: w.carol});
+    await Promise.all([meetings.raiseStartingSoonNotificationsAsync(w.org_id),
+        meetings.raiseStartingSoonNotificationsAsync(w.org_id, w.bob)]);
+    const reminders = await dblayer.getQueryOrThrow(
+        "SELECT * FROM notification WHERE org_id=? AND category='meeting_starting'", [w.org_id]);
+    _check("competing workers send one reminder per participant and none for cancelled meetings",
+        reminders.length == 2 && reminders.every(n => n.object_ref == soon.meeting_id) &&
+        reminders.filter(n => n.recipient_person_id == w.bob).length == 1);
     const soonRows = await dblayer.getQueryOrThrow(
         "SELECT * FROM notification WHERE org_id=? AND category='meeting_starting' AND recipient_person_id=? AND object_ref=?",
         [w.org_id, w.carol, soon.meeting_id]);
@@ -122,6 +146,14 @@ async function _testStartingSoon(w) {
         "SELECT * FROM notification WHERE org_id=? AND category='meeting_starting' AND recipient_person_id=? AND object_ref=?",
         [w.org_id, w.carol, soon.meeting_id]);
     _check("a second poll within the dedup window does not duplicate the notification", afterSecondPoll.length == 1, JSON.stringify(afterSecondPoll));
+    await meetings.cancelAsync({org_id: w.org_id, meeting_id: soon.meeting_id, actor_person_id: w.carol});
+    _check("a cancelled meeting no longer offers a reminder to join",
+        !(await notifications.feedAsync(w.org_id, w.bob)).notifications.some(n => n.object_ref == soon.meeting_id));
+    await notifications.setVolumeAsync(w.org_id, w.bob, "meeting_scheduled", "off");
+    const quiet = await meetings.createAsync({org_id: w.org_id, owner_person_id: w.alice,
+        title: "Quiet", starts_at: _now() + 3600, ends_at: _now() + 5400, attendee_person_ids: [w.bob]});
+    _check("muted invitations do not reach the feed",
+        !(await notifications.feedAsync(w.org_id, w.bob)).notifications.some(n => n.object_ref == quiet.meeting_id));
 }
 
 async function _buildWorld() {
@@ -140,7 +172,7 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["meeting", "notification", "employment"])
+    for (const table of ["meeting", "notification", "notification_setting", "employment"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
     for (const who of ["alice", "bob", "carol"])

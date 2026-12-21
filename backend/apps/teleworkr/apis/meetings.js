@@ -7,6 +7,7 @@
  *  op - create    - Creates a meeting owned by the actor
  *  op - cancel    - Cancels a meeting; refused unless the actor is the owner
  *  op - for_range - Scheduled meetings where the actor is owner or attendee, in a date range
+ *  op - upcoming  - Actor's current and upcoming meetings for Telemeet
  *
  * (C) 2026 TekMonks. All rights reserved.
  */
@@ -30,6 +31,8 @@ exports.doService = async jsonReq => {
                     actor_person_id: actor.person_id});
                 return {...CONSTANTS.TRUE_RESULT, result};
             }
+            case "upcoming":
+                return {...CONSTANTS.TRUE_RESULT, meetings: await meetings.upcomingAsync(jsonReq.org, actor.person_id)};
             case "for_range": {
                 const list = await meetings.forRangeAsync(jsonReq.org, actor.person_id,
                     jsonReq.from_date, jsonReq.to_date);
@@ -49,5 +52,5 @@ const _actorAsync = async jsonReq => {
     return person;
 }
 
-const validateRequest = jsonReq => jsonReq && ["create", "cancel", "for_range"].includes(jsonReq.op) &&
+const validateRequest = jsonReq => jsonReq && ["create", "cancel", "for_range", "upcoming"].includes(jsonReq.op) &&
     jsonReq.id && jsonReq.org;

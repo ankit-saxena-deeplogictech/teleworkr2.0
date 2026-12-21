@@ -17,6 +17,8 @@ import {session} from "/framework/js/session.mjs";
 import {apiman} from "./apiclient.mjs";
 import {states} from "./states.mjs";
 import {locale} from "./locale.mjs";
+import {meetingAlert, meetingCategories} from "../push/meeting.mjs";
+import {alertMeetings, watchMeetings, wireMeetingAlerts} from "./meetingalerts.mjs";
 import {render as renderDayBoard} from "./screens/dayboard.mjs";
 import {render as renderTraining} from "./screens/training.mjs";
 import {render as renderSurveys} from "./screens/surveys.mjs";
@@ -68,7 +70,7 @@ const SCREENS = {day: renderDayBoard, training: renderTraining, trainingtrack: r
     workload: renderWorkload, reports: renderReports, apps: renderApps, metrics: renderMetrics,
     settings: renderSettings};
 const CLOCK_POLL_MS = 30000;        // the server is the record; the local tick is only the seconds between polls
-const NOTIF_POLL_MS = 60000;
+const NOTIF_POLL_MS = 10000;
 const CHAT_POLL_MS = 20000;
 const THEME_KEY = "__teleworkr_theme";
 const A11Y_KEY = "__teleworkr_a11y_prefs";   // I2 slice 1 — client-local, same as THEME_KEY: purely presentational, no server meaning
@@ -80,7 +82,7 @@ const CATEGORY_META = {
     approval_sla: {label: "Approval waiting past SLA", mutable: true},
     became_blocker: {label: "You became the blocker", mutable: true},
     leave_decision: {label: "Leave decision on your request", mutable: false},
-    meeting_starting: {label: "Meeting starting, you're the owner", mutable: true},
+    ...meetingCategories,
     page_past_review: {label: "Page you own is past review", mutable: true},
     wellbeing_signal: {label: "Wellbeing signal lit", mutable: true},
     task_assigned: {label: "Task assigned to you", mutable: true},
@@ -122,6 +124,7 @@ async function _enterShell() {
     _renderIdentity(); _renderTabs(); _renderMeMenu(); _renderBanners();
     await _refreshClock();
     pollTimer = setInterval(_refreshClock, CLOCK_POLL_MS);
+    watchMeetings(_openMeetings);
     await _refreshNotifBadge();
     notifTimer = setInterval(_refreshNotifBadge, NOTIF_POLL_MS);
     await _refreshChatBadge();
@@ -626,7 +629,15 @@ const _time = seconds => seconds ?
 /** Silent on failure, same as the clock's own poll — the header degrades, the page does not. */
 async function _refreshNotifBadge() {
     const feed = await _notifOp("feed", {}, true);
-    if (feed) _updateNotifBadge(feed.unread_count);
+    if (feed) {
+        _updateNotifBadge(feed.unread_count);
+        await alertMeetings(feed);
+    }
+}
+
+function _openMeetings() {
+    if (currentSurface != "telemeet" || !document.querySelector(".tmt-room"))
+        setSurface(_canReach("telemeet") ? "telemeet" : "calendar");
 }
 
 /** Unread team-chat messages, painted on the Team chat entry of the Me menu. Silent on failure, like the bell. */
@@ -670,11 +681,16 @@ async function _renderNotifFeed(body) {
     const feed = await _notifOp("feed", {});
     if (!feed) return;
 
-    body.innerHTML = feed.notifications.length ? feed.notifications.map(row => `
+    body.innerHTML = feed.notifications.length ? feed.notifications.map(row => {
+        const meeting = meetingAlert(row);
+        return `
         <div class="notif-item${row.raised_at > feed.read_until ? " unread" : ""}">
             <div class="sm">${states.esc(CATEGORY_META[row.category]?.label || row.category)}</div>
+            ${meeting ? `<button class="btn sm" data-notif="meeting">${states.esc(meeting.body)}</button>` : ""}
             <div class="sm t3">${_relativeTime(row.raised_at)}</div>
-        </div>`).join("") : `<div class="tr-empty">Nothing yet.</div>`;
+        </div>`;
+    }).join("") : `<div class="tr-empty">Nothing yet.</div>`;
+    for (const button of body.querySelectorAll("[data-notif=meeting]")) button.onclick = _openMeetings;
 
     if (feed.unread_count > 0) {
         await _notifOp("mark_read", {});
@@ -688,7 +704,8 @@ async function _renderNotifSettings(body) {
     if (!settingsResponse) return;
     const settings = settingsResponse.settings || {};
 
-    body.innerHTML = Object.entries(CATEGORY_META).map(([category, meta]) => {
+    body.innerHTML = '<div class="tr-track-row sm" data-meeting-alerts></div>' +
+        Object.entries(CATEGORY_META).map(([category, meta]) => {
         const level = settings[category] || "live";
         return `<div class="tr-track-row">
             <span class="grow sm">${states.esc(meta.label)}</span>
@@ -700,6 +717,7 @@ async function _renderNotifSettings(body) {
         </div>`;
     }).join("");
 
+    wireMeetingAlerts(body);
     for (const select of body.querySelectorAll("[data-notif=\"level\"]")) select.addEventListener("change", async _ => {
         const result = await _notifOp("set_volume",
             {category: select.getAttribute("data-category"), level: select.value});
@@ -846,6 +864,7 @@ function _showShortcutSheet() {
 
 /** Stops the timers, so a signed-out shell does not keep polling. */
 function stopShell() {
+    watchMeetings(null);
     if (clockTimer) clearInterval(clockTimer);
     if (pollTimer) clearInterval(pollTimer);
     if (notifTimer) clearInterval(notifTimer);

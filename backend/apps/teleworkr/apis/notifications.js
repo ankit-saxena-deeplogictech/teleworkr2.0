@@ -10,10 +10,7 @@
  *  op - feed       - The actor's own bell feed (delivered/digest rows) and unread count
  *  op - mark_read  - Moves the actor's own read watermark forward
  *
- * `feed` also triggers meetings.js's lazy meeting_starting check for the
- * actor — the notification feed poll is the only ambient, screen-
- * independent poll this app has, and meeting_starting needs to reach an
- * owner who isn't necessarily looking at the calendar.
+ * The feed also checks imminent meetings for the actor between timer runs.
  *
  * (C) 2026 TekMonks. All rights reserved.
  */
@@ -29,6 +26,8 @@ exports.doService = async jsonReq => {
         const actor = await _actorAsync(jsonReq);
         switch (jsonReq.op) {
             case "notify": {
+                if (notifications.CATALOGUE[jsonReq.category]?.meeting)
+                    throw new Error("Only the meeting service can send meeting alerts.");
                 const raised = await notifications.notifyAsync({org_id: jsonReq.org,
                     category: jsonReq.category, recipient_person_id: jsonReq.recipient_person_id || actor.person_id,
                     actor_person_id: actor.person_id, payload: jsonReq.payload, object_ref: jsonReq.object_ref});

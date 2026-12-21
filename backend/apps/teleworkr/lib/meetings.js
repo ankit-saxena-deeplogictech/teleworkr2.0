@@ -1,24 +1,7 @@
 /**
- * The minimal meeting/calendar-event entity E2 (event composer & cost),
- * F1-F5 (Telemeet, async video, handoff notes) and the meeting_starting
- * notification all sit on top of. This module is deliberately only that
- * foundation: create, cancel, list by date range, and the lazy
- * meeting_starting raise — no cost calculator, no WebRTC room, no async
- * video notes, no handoff notes, no recurrence. Those are separate,
- * larger slices, not silently folded in here.
- *
- * Modeled on officedays.js's shape: a small, org/person-scoped entity with
- * no capability gate beyond "is this your own data" — scheduling a meeting
- * needs no special permission, same as declaring your own office-day status
- * or working window.
- *
- * `raiseStartingSoonNotificationsAsync` is triggered from the notification
- * feed poll (apis/notifications.js), not from this screen's own load —
- * meeting_starting is a push/owner notification meant to reach someone who
- * isn't looking at the calendar, and the feed poll is the only ambient,
- * screen-independent poll this app has. No scheduler exists anywhere in
- * this backend (notifications.js's own note), so this is a best-effort
- * lazy check, not a guaranteed-exact 10-minutes-before push.
+ * Scheduled meetings shared by Calendar and Telemeet. Invitees are notified
+ * when an event is saved. A timer checks for imminent meetings even when
+ * participants have closed their browsers.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
@@ -31,7 +14,6 @@ const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 
 const STATUSES = Object.freeze({SCHEDULED: "scheduled", CANCELLED: "cancelled"});
 const STARTING_SOON_WINDOW_SECONDS = 600;      // meeting_starting: "10m_before" in the catalogue
-const STARTING_SOON_DEDUP_SECONDS = 1800;      // don't re-raise for the same meeting within this long
 
 const _now = _ => Math.floor(Date.now()/1000);
 const _dayBounds = date => {
@@ -50,6 +32,8 @@ exports.createAsync = async function(request) {
     if (!title) throw new Error("A meeting needs a title.");
     if (!Number.isFinite(starts_at) || !Number.isFinite(ends_at) || starts_at >= ends_at)
         throw new Error("starts_at must be before ends_at.");
+    if (request.attendee_person_ids != null && !Array.isArray(request.attendee_person_ids))
+        throw new Error("Meeting attendees must be a list of people.");
 
     const roster = await spine.rosterAsOfAsync(org_id);
     const rosterIds = new Set(roster.map(p => p.person_id));
@@ -64,8 +48,19 @@ exports.createAsync = async function(request) {
             status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
         [meeting_id, org_id, owner_person_id, title, starts_at, ends_at, JSON.stringify(attendees),
             STATUSES.SCHEDULED, now, now]);
-    return {meeting_id, org_id, owner_person_id, title, starts_at, ends_at, attendees,
+    const meeting = {meeting_id, org_id, owner_person_id, title, starts_at, ends_at, attendees,
         status: STATUSES.SCHEDULED, created_at: now, updated_at: now};
+    if (ends_at > now) for (const id of attendees)
+        if (id != owner_person_id) await _notifyAsync(meeting, id, "meeting_scheduled");
+    return meeting;
+}
+
+async function _notifyAsync(meeting, recipient_person_id, category) {
+    const {org_id, meeting_id, owner_person_id, title, starts_at, ends_at} = meeting;
+    try {
+        await notifications.notifyAsync({org_id, category, recipient_person_id,
+            actor_person_id: owner_person_id, object_ref: meeting_id, payload: {title, starts_at, ends_at, meeting_id}});
+    } catch (err) {LOG.error(`Could not raise ${category} for ${meeting_id}: ${err}`);}
 }
 
 /**
@@ -83,6 +78,14 @@ exports.cancelAsync = async function(request) {
         "UPDATE meeting SET status=?, updated_at=? WHERE org_id=? AND meeting_id=?",
         [STATUSES.CANCELLED, _now(), org_id, meeting_id]);
     return "cancelled";
+}
+
+/** Telemeet includes meetings in progress, even when they began on the previous day. */
+exports.upcomingAsync = async function(org_id, person_id) {
+    const rows = await dblayer.getQueryOrThrow(
+        "SELECT * FROM meeting WHERE org_id=? AND status=? AND ends_at>? ORDER BY starts_at",
+        [org_id, STATUSES.SCHEDULED, _now()]);
+    return _forParticipant(rows, person_id);
 }
 
 /**
@@ -105,32 +108,44 @@ exports.forRangeAsync = async function(org_id, person_id, from_date, to_date) {
         `SELECT * FROM meeting WHERE org_id=? AND status=? AND starts_at >= ? AND starts_at < ?
             ORDER BY starts_at ASC`,
         [org_id, STATUSES.SCHEDULED, from, to]);
+    return _forParticipant(rows, person_id);
+}
+
+function _forParticipant(rows, person_id) {
     return rows.map(row => ({...row, attendees: JSON.parse(row.attendees), is_owner: row.owner_person_id == person_id}))
         .filter(row => row.owner_person_id == person_id || row.attendees.includes(person_id));
 }
 
-/**
- * The meeting_starting lazy check — same shape as leave.js's approval_sla
- * raise: computed the moment something polls, deduped so the same meeting
- * doesn't re-raise on every poll within the dedup window.
- * @param {string} org_id The org
- * @param {string} owner_person_id Whoever's feed poll triggered this check
- */
-exports.raiseStartingSoonNotificationsAsync = async function(org_id, owner_person_id) {
+/** The timer covers all attendees. A feed read checks just its own recipient. */
+exports.raiseStartingSoonNotificationsAsync = async function(org_id, person_id) {
     const now = _now();
     const rows = await dblayer.getQueryOrThrow(
-        `SELECT * FROM meeting WHERE org_id=? AND owner_person_id=? AND status=?
-            AND starts_at >= ? AND starts_at <= ?`,
-        [org_id, owner_person_id, STATUSES.SCHEDULED, now, now + STARTING_SOON_WINDOW_SECONDS]);
+        `SELECT m.org_id, m.owner_person_id, m.meeting_id, m.title, m.starts_at, m.ends_at, a.value AS recipient
+            FROM meeting m JOIN json_each(m.attendees) a
+            WHERE m.status=? AND m.starts_at BETWEEN ? AND ?
+            ${org_id ? "AND m.org_id=?" : ""} ${person_id ? "AND a.value=?" : ""}
+            AND NOT EXISTS (SELECT 1 FROM meeting_room r WHERE r.org_id=m.org_id
+                AND r.meeting_id=m.meeting_id AND r.ended_at IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM notification n WHERE n.org_id=m.org_id
+                AND n.recipient_person_id=a.value AND n.category='meeting_starting' AND n.object_ref=m.meeting_id)`,
+        [STATUSES.SCHEDULED, now, now + STARTING_SOON_WINDOW_SECONDS, ...(org_id ? [org_id] : []),
+            ...(person_id ? [person_id] : [])]);
 
-    for (const meeting of rows) {
-        if (await notifications.alreadyRaisedRecentlyAsync(
-                org_id, owner_person_id, "meeting_starting", meeting.meeting_id, STARTING_SOON_DEDUP_SECONDS))
-            continue;
-        try {
-            await notifications.notifyAsync({org_id, category: "meeting_starting",
-                recipient_person_id: owner_person_id, object_ref: meeting.meeting_id,
-                payload: {title: meeting.title, starts_at: meeting.starts_at}});
-        } catch (err) {LOG.error(`Could not raise meeting_starting for ${meeting.meeting_id}: ${err}`);}
-    }
+    for (const meeting of rows) await _notifyAsync(meeting, meeting.recipient, "meeting_starting");
+}
+
+let timer;
+exports.initSync = function() {
+    if (timer) return;
+    let busy = false;
+    const check = async () => {
+        if (busy) return;
+        busy = true;
+        try {await exports.raiseStartingSoonNotificationsAsync();}
+        catch (err) {LOG.error(`Meeting reminders failed: ${err}`);}
+        finally {busy = false;}
+    };
+    timer = setInterval(check, 30000);
+    timer.unref();
+    check();
 }
