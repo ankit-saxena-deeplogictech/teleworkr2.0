@@ -60,6 +60,43 @@ const _assertISODate = (date, label="date") => {
 // publishing — versioned record, published pointer
 // ---------------------------------------------------------------------------
 
+/** Only include published scopes that this editor can manage. */
+exports.editablePoliciesAsync = async function(org_id, actor_person_id) {
+    const access = {org_id, actor_person_id, capability: "leave_policy.publish"};
+    const decision = await permissions.checkAsync(access);
+    // A jurisdiction grant needs a specific target, supplied for each row below.
+    if (!decision.allowed && decision.outcome != permissions.OUTCOMES.SCOPE_UNRESOLVABLE)
+        throw Object.assign(new Error(decision.reason), {decision});
+
+    const rows = await dblayer.getQueryOrThrow(
+        `SELECT v.policy_version_id, v.version, v.effective_from, v.scope, v.policy, v.resolutions
+         FROM leave_policy_pointer p JOIN leave_policy_version v
+           ON v.org_id=p.org_id AND v.policy_version_id=p.policy_version_id
+         WHERE p.org_id=? ORDER BY v.version DESC`, [org_id]);
+    const versions = [];
+    for (const row of rows) {
+        const scope = JSON.parse(row.scope);
+        const permission = await permissions.checkAsync({...access, context: {target: scope}});
+        if (permission.allowed) versions.push({...row, scope, policy: JSON.parse(row.policy),
+            resolutions: JSON.parse(row.resolutions || "{}")});
+    }
+    return versions;
+}
+
+function _reviewPolicy(policy, effectiveFrom) {
+    _validatePolicy(policy);
+    _assertISODate(effectiveFrom, "effective_from");
+    return policyconflicts.detect(policy).map(({id, title, why, class: cls, choices, default: def}) =>
+        ({id, title, why, class: cls, choices, default_reading: def || null}));
+}
+
+/** Review only. Publication revalidates the draft and requires the selected resolutions. */
+exports.validatePolicyAsync = async function(request) {
+    await permissions.requireAsync({org_id: request.org_id, actor_person_id: request.actor_person_id,
+        capability: "leave_policy.publish", context: {target: request.policy?.scope}});
+    return _reviewPolicy(request.policy, request.effective_from);
+}
+
 /**
  * Publishes a policy version. Validated first — anything the schema cannot
  * express fails here, loudly — then written as a new immutable version and made
@@ -68,26 +105,28 @@ const _assertISODate = (date, label="date") => {
  * publish and its audit entry commit together.
  *
  * @param {object} request {org_id, actor_person_id, step_up_verified, scope,
- *      effective_from, policy, resolutions, dry_run}
+ *      effective_from, policy, resolutions, dry_run, base_version_id}
  * @returns {object} {version, superseded, conflicts, resolutions}
  */
 exports.publishPolicyAsync = async function(request) {
     const scope = request.scope || request.policy?.scope || {};
-    const policy = _validatePolicy(request.policy);
-    _assertISODate(request.effective_from, "effective_from");
+    const policy = request.policy;
+    const conflicts = _reviewPolicy(policy, request.effective_from);
     const scopeKey = _scopeKey(scope);
-    const detected = policyconflicts.detect(policy);
     const resolutions = policyconflicts.resolveForPolicy(policy, request.resolutions, request.actor_person_id);
 
     return await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
-        capability: "leave_policy.publish", step_up_verified: request.step_up_verified,
+        capability: "leave_policy.publish", context: {target: scope}, step_up_verified: request.step_up_verified,
         audit: {action: "leave_policy.published", object_type: "leave_policy",
             object_ref: scopeKey, detail: {scope, effective_from: request.effective_from,
                 leave_types: policy.leave_types.map(type => type.code), dry_run: request.dry_run === true}},
         action: async exec => {
             const current = await exec.getQuery(
                 "SELECT * FROM leave_policy_pointer WHERE org_id=? AND scope_key=?", [request.org_id, scopeKey]);
+            // Editors send null for a new scope. Older API callers omit the version.
+            if (request.base_version_id !== undefined && request.base_version_id !== (current[0]?.policy_version_id ?? null))
+                throw new Error("A policy has already been published for this scope. Reopen Leave policy to review the latest version.");
             const versions = await exec.getQuery(
                 "SELECT MAX(version) AS max FROM leave_policy_version WHERE org_id=?", [request.org_id]);
             const version = {policy_version_id: serverutils.generateUUID(false), org_id: request.org_id,
@@ -114,10 +153,7 @@ exports.publishPolicyAsync = async function(request) {
                 [request.org_id, scopeKey, version.policy_version_id, _now()]);
 
             LOG.info(`Published leave policy v${version.version} for ${scopeKey} in ${request.org_id}.`);
-            return {version, superseded: current.length ? current[0].policy_version_id : null,
-                conflicts: detected.map(({id, title, why, class: cls, choices, default: def}) =>
-                    ({id, title, why, class: cls, choices, default_reading: def || null})),
-                resolutions};
+            return {version, superseded: current.length ? current[0].policy_version_id : null, conflicts, resolutions};
         }});
 }
 
@@ -191,24 +227,23 @@ function _scopeKey(scope) {
  * published pointer for their jurisdiction, then by the version's scope tags.
  * @returns The version row, or null
  */
-async function _policyForPersonAsync(org_id, person_id, asOf) {
+async function _policyForPersonAsync(org_id, person_id, asOf=_today()) {
     const employment = await spine.employmentAsOfAsync(org_id, person_id, asOf);
     if (!employment) return {employment: null, version: null};
 
-    const pointer = (await dblayer.getQueryOrThrow(
-        "SELECT * FROM leave_policy_pointer WHERE org_id=? AND scope_key LIKE ? ORDER BY updated_at DESC LIMIT 1",
-        [org_id, `${employment.jurisdiction}|%`]))[0];
-    if (!pointer) return {employment, version: null};
-
+    // Publishing for a different contract or status must not hide a matching policy.
     const rows = await dblayer.getQueryOrThrow(
-        "SELECT * FROM leave_policy_version WHERE policy_version_id=?", [pointer.policy_version_id]);
-    const version = rows.length ? rows[0] : null;
-    if (!version) return {employment, version: null};
-
-    const scope = JSON.parse(version.scope);
-    const covered = (!scope.contract_type || scope.contract_type == employment.contract_type) &&
-        (!scope.status || !scope.status.length || scope.status.includes(employment.status));
-    return {employment, version: covered ? version : null, scope_mismatch: !covered};
+        `SELECT v.* FROM leave_policy_pointer p JOIN leave_policy_version v
+           ON v.org_id=p.org_id AND v.policy_version_id=p.policy_version_id
+         WHERE p.org_id=? AND p.scope_key LIKE ? ORDER BY v.version DESC`,
+        [org_id, `${employment.jurisdiction}|%`]);
+    const version = rows.find(row => {
+        const scope = JSON.parse(row.scope);
+        return scope.jurisdiction == employment.jurisdiction &&
+            (!scope.contract_type || scope.contract_type == employment.contract_type) &&
+            (!scope.status?.length || scope.status.includes(employment.status));
+    });
+    return {employment, version: version || null, scope_mismatch: rows.length > 0 && !version};
 }
 
 /** @see _policyForPersonAsync — the policy version in force for a person on a date. */

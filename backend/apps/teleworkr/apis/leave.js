@@ -4,6 +4,9 @@
  * and balancing are the caller's own data.
  *
  * Operations:
+ *  op - policy   - The published policy covering the caller
+ *  op - policies - Published versions the caller can edit
+ *  op - validate - Checks a draft and returns conflicts for review
  *  op - publish  - Publishes a policy version (HR; validated, step-up, audited)
  *  op - evaluate - The engine's working for a prospective request
  *  op - request  - Creates a request, pinning its evaluation
@@ -21,10 +24,23 @@ exports.doService = async jsonReq => {
     try {
         const actor = await _actorAsync(jsonReq);
         switch (jsonReq.op) {
+            case "policy": {
+                const {version} = await leave.policyForPersonAsync(jsonReq.org, actor.person_id);
+                return {...CONSTANTS.TRUE_RESULT, policy: version ? JSON.parse(version.policy) : null};
+            }
+            case "policies": {
+                const versions = await leave.editablePoliciesAsync(jsonReq.org, actor.person_id);
+                return {...CONSTANTS.TRUE_RESULT, versions};
+            }
+            case "validate": {
+                const conflicts = await leave.validatePolicyAsync({org_id: jsonReq.org,
+                    actor_person_id: actor.person_id, policy: jsonReq.policy, effective_from: jsonReq.effective_from});
+                return {...CONSTANTS.TRUE_RESULT, conflicts};
+            }
             case "publish": {
                 const published = await leave.publishPolicyAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, step_up_verified: jsonReq.step_up_verified === true,
-                    scope: jsonReq.scope, effective_from: jsonReq.effective_from,
+                    scope: jsonReq.scope, effective_from: jsonReq.effective_from, base_version_id: jsonReq.base_version_id,
                     policy: jsonReq.policy, resolutions: jsonReq.resolutions, dry_run: jsonReq.dry_run});
                 return {...CONSTANTS.TRUE_RESULT, version: published.version,
                     superseded: published.superseded, conflicts: published.conflicts,
@@ -100,5 +116,6 @@ const _actorAsync = async jsonReq => {
 }
 
 const validateRequest = jsonReq => jsonReq &&
-    ["publish", "conflicts", "evaluate", "request", "balance", "policy", "requests", "approve", "decline", "cancel", "pending", "escalations"]
+    ["policy", "policies", "validate", "publish", "conflicts", "evaluate", "request", "balance",
+        "requests", "approve", "decline", "cancel", "pending", "escalations"]
         .includes(jsonReq.op) && jsonReq.id && jsonReq.org;

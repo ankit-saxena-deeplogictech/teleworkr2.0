@@ -26,3 +26,9 @@
 .lv-preview { border-radius: var(--r-md); padding: 11px 13px; display: flex; flex-direction: column; gap: 5px; }
 .lv-preview.ok { background: var(--mint-w); border: 1px solid var(--mint); }
 .lv-preview.no { background: var(--ember-w); border: 1px solid var(--ember); }
+
+.lv-editor { border: 0; margin: 0; padding: 0; min-width: 0; }
+.lv-editor .inp { min-width: 0; }
+.lv-editor label.col { gap: 4px; }
+.lv-editor :disabled { opacity: .65; cursor: default; }
+.lv-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); }

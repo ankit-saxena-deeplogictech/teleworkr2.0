@@ -405,10 +405,33 @@ async function _testRequests(w) {
 
 async function _testAPI(w) {
     LOG.console("\n the leave API\n");
-    const published = await leaveapi.doService({op: "publish", id: w.carolEmail, org: w.org_id,
-        step_up_verified: true, effective_from: "2026-04-01", policy: POLICY(),
-        resolutions: RESOLUTIONS()});
+    const editor = {id: w.carolEmail, org: w.org_id};
+    const employee = {id: w.aliceEmail, org: w.org_id};
+    const own = await leaveapi.doService({...employee, op: "policy"});
+    _check("an employee can read their own policy", own.result && own.policy?.leave_types[0].code == "EL");
+    const denied = await leaveapi.doService({...employee, op: "policies"});
+    _check("an employee cannot list editable policies", denied.result === false && !denied.versions);
+
+    const draft = {policy: POLICY(), effective_from: "2026-04-01", base_version_id: w.v2.policy_version_id};
+    const review = await leaveapi.doService({...editor, ...draft, op: "validate"});
+    _check("review identifies conflicts", review.result && review.conflicts.some(c => c.id == "half_day_rule"));
+    const current = await leaveapi.doService({...editor, op: "policies"});
+    _check("review leaves the current version in place and only that version is editable",
+        current.result && current.versions.length == 1 && current.versions[0].policy_version_id == draft.base_version_id &&
+        current.versions[0].policy.leave_types[0].code == "EL");
+
+    const publish = {...editor, ...draft, op: "publish", step_up_verified: true, resolutions: RESOLUTIONS()};
+    const published = await leaveapi.doService(publish);
     _check("op publish answers true with the version", published.result === true && published.version.version >= 3);
+    const stale = await leaveapi.doService(publish);
+    _check("a stale draft cannot replace a newer version", stale.result === false && /latest version/.test(stale.reason));
+
+    const contractor = POLICY();
+    contractor.scope.contract_type = "contractor";
+    const other = await leaveapi.doService({...publish, policy: contractor, base_version_id: null});
+    const after = await leaveapi.doService({...employee, op: "policy"});
+    _check("publishing a contractor policy keeps the employee policy visible in My leave",
+        other.result && after.result && after.policy?.scope.contract_type == "employee");
 
     const evaluation = await leaveapi.doService({op: "evaluate", id: w.aliceEmail, org: w.org_id,
         leave_type: "EL", from_date: "2026-10-02", to_date: "2026-10-02", notice_days: 20});
