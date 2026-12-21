@@ -18,16 +18,25 @@ import {revealResult} from "./findresult.mjs";
 const API = "wiki";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _myId = _ => session.get(APP_CONSTANTS.USERID)?.toString();
+const _myId = _ => state.personId;
+
+function _remember() {
+    try {
+        sessionStorage.setItem(state.key, JSON.stringify({space: state.selectedSpaceId, page: state.selectedPageId}));
+    } catch { /* Session storage can be disabled. The page is saved on the server. */ }
+}
 
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root, item) {
-    const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
+    const {person, capabilities: caps = []} = (await import("../shell.mjs")).shell.projection;
+    const key = "wiki:" + JSON.stringify([_me().org, person.person_id]);
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(key)); } catch { /* Start with the first available space. */ }
     const file = item?.type == "file" ? item : null;
-    state = {root, tab: "browse", canPublishPublic: caps.includes("wiki.publish_public"),
-        spaces: null, selectedSpaceId: file?.space_id, selectedPageId: file?.id, pageData: null, file,
+    state = {root, key, personId: person.person_id, tab: "browse", canPublishPublic: caps.includes("wiki.publish_public"),
+        spaces: null, selectedSpaceId: file?.space_id || saved?.space, selectedPageId: file ? file.id : saved?.page, pageData: null, file,
         editMode: false, draftSections: null, searchQuery: "", newSpaceOpen: false, newPageOpen: false,
         shareOpen: false, publicRequestOpen: false};
     await _view();
@@ -65,12 +74,25 @@ async function _view() {
 async function _browse(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 3})}</div>`;
     const spacesResponse = await _rest("spaces");
-    if (!spacesResponse || !root.isConnected) return;
+    if (!root.isConnected) return;
+    if (!spacesResponse) return _loadFailed(root);
     state.spaces = spacesResponse.spaces; state.templates = spacesResponse.templates;
-    if (!state.selectedSpaceId && state.spaces.length) state.selectedSpaceId = state.spaces[0].space_id;
+    if (!state.spaces.some(space => space.space_id == state.selectedSpaceId)) {
+        state.selectedSpaceId = state.spaces[0]?.space_id;
+        state.selectedPageId = null;
+    }
+    const search = await _rest("search", {space_id: state.selectedSpaceId, q: state.searchQuery});
+    if (!root.isConnected) return;
+    if (!search) return _loadFailed(root);
+    if (!state.searchQuery && !search.pages.some(p => p.page_id == state.selectedPageId)) state.selectedPageId = null;
+    _remember();
+    _renderBrowse(root, search.pages);
+}
 
-    const search = await _rest("search", {space_id: state.selectedSpaceId || undefined, q: state.searchQuery || undefined});
-    if (root.isConnected) _renderBrowse(root, search?.pages || []);
+function _loadFailed(root) {
+    root.innerHTML = states.error({title: "Couldn't load the wiki", what: "Check your connection and try again.",
+        safe: "Your saved pages are unchanged."});
+    states.bind(root, {retry: () => _view()});
 }
 
 function _renderBrowse(root, pages) {
@@ -109,7 +131,7 @@ function _renderBrowse(root, pages) {
     if (state.newPageOpen) _wireNewPage(root, pages);
     for (const row of root.querySelectorAll("[data-wk=\"open-page\"]")) row.addEventListener("click", _ => {
         state.selectedPageId = row.getAttribute("data-page"); state.editMode = false; state.shareOpen = false;
-        state.publicRequestOpen = false; _renderDrawer(root);
+        state.publicRequestOpen = false; _remember(); _renderDrawer(root);
     });
     if (state.selectedPageId) _renderDrawer(root);
 }
@@ -170,7 +192,8 @@ async function _renderDrawer(root) {
     state.file = null;
     const data = await _rest("page", {page_id});
     if (!drawer.isConnected || page_id != state.selectedPageId) return;
-    if (!data) {drawer.innerHTML = ""; return;}
+    if (!data) return _loadFailed(drawer);
+    if (data.draft_sections && !file) data.sections = data.draft_sections;
     state.pageData = data;
     const [tasks, shares] = await Promise.all([
         _rest("tasks_for_page", {page_id}),
@@ -196,7 +219,7 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
                     page.owner_person_id ? "" : " · no owner"}</span></div>
             <div class="push row wrap" style="gap:6px">
                 <button class="btn" data-wk="toggle-watch">${data.watching ? "Watching" : "Watch"}</button>
-                ${isOwner && page.status != "archived" && page.status != "deprecated" ?
+                ${isOwner && !page.source_type && page.status != "archived" && page.status != "deprecated" ?
                     `<button class="btn" data-wk="toggle-edit">${state.editMode ? "View" : "Edit"}</button>` : ""}
                 ${isOwner ? `<button class="btn" data-wk="still-correct" style="padding:3px 7px">Still correct</button>` : ""}
             </div>
@@ -247,6 +270,7 @@ function _editorHtml(data) {
         <div class="row wrap" style="margin-top:8px;gap:6px">
             <input class="inp grow" id="wk-save-reason" placeholder="Reason for this change">
             <button class="btn pri" data-wk="save-draft">Save draft</button>
+            <span role="alert" class="sm" style="color:var(--ember)"></span>
         </div>
     </div>`;
 }
@@ -263,9 +287,18 @@ function _wireEditor(drawer, data) {
         state.draftSections.push({heading: "", body: ""}); _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);});
     container.querySelector("[data-wk=\"save-draft\"]").addEventListener("click", async _ => {
         const reason = drawer.querySelector("#wk-save-reason")?.value;
-        const result = await _rest("save_draft", {page_id: data.page.page_id, sections: state.draftSections, reason});
-        if (result) {states.toast({message: `Draft v${result.version} saved.`}); state.draftSections = null; state.editMode = false;
-            await _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);}
+        const controls = container.querySelectorAll("input,textarea,button");
+        controls.forEach(control => control.disabled = true);
+        const result = await _rest("save_draft", {page_id: data.page.page_id, sections: state.draftSections, reason,
+            base_version_id: data.latest_version_id});
+        if (!container.isConnected) return;
+        controls.forEach(control => control.disabled = false);
+        if (!result) {
+            container.querySelector("[role=alert]").textContent = "Draft not saved. Your changes are still in the editor.";
+            return;
+        }
+        states.toast({message: `Draft v${result.version} saved.`}); state.draftSections = null; state.editMode = false;
+        await _browse(drawer.closest(".tr-view") || drawer.parentElement);
     });
 }
 
@@ -430,7 +463,10 @@ const _rest = (op, extra = {}) => _call(API, op, extra);
 async function _call(api, op, extra = {}) {
     let response;
     try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
+        const req = Object.fromEntries(Object.entries({op, ..._me(), ...extra}).filter(([, value]) => value !== undefined));
+        response = ["create_space", "create_page", "save_draft"].includes(op) ?
+            await apiman.rest({url: APP_CONSTANTS.API_PATH + "/wikipost", type: "POST", req, sendToken: true, sendErrResp: true}) :
+            await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
         states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});

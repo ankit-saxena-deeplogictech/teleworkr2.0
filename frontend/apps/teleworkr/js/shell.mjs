@@ -133,7 +133,8 @@ async function _enterShell() {
     await _refreshChatBadge();
     chatTimer = setInterval(_refreshChatBadge, CHAT_POLL_MS);
 
-    const wanted = (new URL(window.location.href).hash||"").replace("#", "");
+    const wanted = window.teleworkrOpenWiki ? "wiki" : window.location.hash.slice(1);
+    delete window.teleworkrOpenWiki;
     setSurface(_canReach(wanted) ? wanted : projection.home);
 }
 

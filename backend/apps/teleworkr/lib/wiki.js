@@ -205,39 +205,48 @@ exports.createPageDraftAsync = async function(request) {
 
 /**
  * Saves a new draft version — never edits one in place (N1 item 3).
- * @param {object} request {org_id, actor_person_id, page_id, sections,
+ * If supplied, base_version_id identifies the latest save the editor loaded
+ * (null for an empty page). Check and append within the same transaction.
+ * @param {object} request {org_id, actor_person_id, page_id, base_version_id, sections,
  *      linked_page_ids, embedded_file_refs, reason}
  */
 exports.saveDraftVersionAsync = async function(request) {
-    const page = await _pageRowAsync(request.org_id, request.page_id);
-    if (!page) throw new Error(`No page ${request.page_id}.`);
-    if ([STATUS.ARCHIVED, STATUS.DEPRECATED].includes(page.status)) throw new Error(
-        `This page is ${page.status} and cannot be edited.`);
-    await _requireAsync(request.org_id, request.actor_person_id, "wiki.write", "edit a page");
+    const {org_id, actor_person_id, page_id, base_version_id} = request;
+    await _requireAsync(org_id, actor_person_id, "wiki.write", "edit a page");
     const sections = _validateSections(request.sections);
-    const linkedIds = Array.isArray(request.linked_page_ids) ? request.linked_page_ids : [];
-    for (const linkedId of linkedIds) if (!(await _pageRowAsync(request.org_id, linkedId))) throw new Error(
-        `linked_page_ids references ${linkedId}, which is not a page in this org.`);
-    const fileRefs = Array.isArray(request.embedded_file_refs) ? request.embedded_file_refs : [];
+    return await dblayer.runInTransactionAsync(async exec => {
+        const page = await _pageRowAsync(org_id, page_id, exec.getQuery);
+        if (!page) throw new Error(`No page ${page_id}.`);
+        if (page.owner_person_id != actor_person_id) throw new Error("Only the page owner can edit this page.");
+        if (page.source_type) throw new Error("Edit this page in its source system.");
+        if ([STATUS.ARCHIVED, STATUS.DEPRECATED].includes(page.status)) throw new Error(
+            `This page is ${page.status} and cannot be edited.`);
+        const latest = await _latestVersionRowAsync(org_id, page_id, exec.getQuery);
+        if (base_version_id !== undefined && base_version_id !== (latest?.wiki_page_version_id ?? null))
+            throw new Error("A newer draft was saved. Copy your changes and reload the page before saving again.");
 
-    const versions = await dblayer.getQueryOrThrow(
-        "SELECT MAX(version) AS max FROM wiki_page_version WHERE org_id=? AND page_id=?",
-        [request.org_id, request.page_id]);
-    const current = await _currentVersionRowAsync(request.org_id, request.page_id);
-    const row = {wiki_page_version_id: _uuid(), org_id: request.org_id, page_id: request.page_id,
-        version: (versions[0].max || 0) + 1, sections: JSON.stringify(sections),
-        linked_page_ids: JSON.stringify(linkedIds), embedded_file_refs: JSON.stringify(fileRefs),
-        reason: request.reason || null, author_person_id: request.actor_person_id,
-        based_on_version: current?.version || null, created_at: _now()};
-    await dblayer.runCmdOrThrow(
-        `INSERT INTO wiki_page_version (wiki_page_version_id, org_id, page_id, version, sections,
-            linked_page_ids, embedded_file_refs, reason, author_person_id, based_on_version, created_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        [row.wiki_page_version_id, row.org_id, row.page_id, row.version, row.sections, row.linked_page_ids,
-            row.embedded_file_refs, row.reason, row.author_person_id, row.based_on_version, row.created_at]);
-    if (page.status == STATUS.PUBLISHED) await dblayer.runCmdOrThrow(
-        "UPDATE wiki_page SET status=? WHERE page_id=?", [STATUS.DRAFT, request.page_id]);
-    return row;
+        const linkedIds = request.linked_page_ids ?? JSON.parse(latest?.linked_page_ids || "[]");
+        const fileRefs = request.embedded_file_refs ?? JSON.parse(latest?.embedded_file_refs || "[]");
+        if (!Array.isArray(linkedIds) || !Array.isArray(fileRefs)) throw new Error("Page links and file references must be arrays.");
+        for (const linkedId of linkedIds) if (!(await _pageRowAsync(org_id, linkedId, exec.getQuery))) throw new Error(
+            `linked_page_ids references ${linkedId}, which is not a page in this org.`);
+
+        const current = await _currentVersionRowAsync(org_id, page_id, exec.getQuery);
+        const row = {wiki_page_version_id: _uuid(), org_id, page_id,
+            version: (latest?.version || 0) + 1, sections: JSON.stringify(sections),
+            linked_page_ids: JSON.stringify(linkedIds), embedded_file_refs: JSON.stringify(fileRefs),
+            reason: request.reason || null, author_person_id: actor_person_id,
+            based_on_version: current?.version || null, created_at: _now()};
+        await exec.runCmd(
+            `INSERT INTO wiki_page_version (wiki_page_version_id, org_id, page_id, version, sections,
+                linked_page_ids, embedded_file_refs, reason, author_person_id, based_on_version, created_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+            [row.wiki_page_version_id, org_id, page_id, row.version, row.sections, row.linked_page_ids,
+                row.embedded_file_refs, row.reason, actor_person_id, row.based_on_version, row.created_at]);
+        if (page.status == STATUS.PUBLISHED) await exec.runCmd(
+            "UPDATE wiki_page SET status=? WHERE org_id=? AND page_id=?", [STATUS.DRAFT, org_id, page_id]);
+        return row;
+    });
 }
 
 function _validateSections(sections) {
@@ -399,7 +408,10 @@ exports.pageAsync = async function(org_id, actor_person_id, page_id) {
     const latest = await _latestVersionRowAsync(org_id, page_id);
     const shown = published || latest;
     if (!shown) return {page, space, watching, sections: [], linked_page_ids: [], latest_version_id: null, latest_version_number: null};
+    // Only the editor needs the unpublished changes alongside the published view.
+    const draft = page.owner_person_id == actor_person_id && published && latest.version > published.version;
     return {page, space, watching, sections: JSON.parse(shown.sections), linked_page_ids: JSON.parse(shown.linked_page_ids),
+        ...(draft ? {draft_sections: JSON.parse(latest.sections)} : {}),
         embedded_file_names: _fileNames(shown.embedded_file_refs),
         version: shown.version, author_person_id: shown.author_person_id,
         latest_version_id: latest.wiki_page_version_id, latest_version_number: latest.version,
@@ -467,18 +479,25 @@ async function _renderLeavePolicyAsync(org_id, jurisdiction) {
 /** @param {object} request {org_id, actor_person_id, q, space_id, current_only} */
 exports.searchPagesAsync = async function(request) {
     await _requireAsync(request.org_id, request.actor_person_id, "wiki.read", "search the wiki");
+    const query = String(request.q ?? "").trim().toLowerCase();
     let where = "org_id=?", params = [request.org_id];
     if (request.space_id) {where += " AND space_id=?"; params.push(request.space_id);}
-    if (request.current_only) {where += " AND status='published'"; }
+    // Saving another draft changes the status but leaves the published version live.
+    if (request.current_only) where += ` AND status NOT IN ('archived','deprecated') AND EXISTS
+        (SELECT 1 FROM wiki_page_pointer ptr WHERE ptr.org_id=wiki_page.org_id AND ptr.page_id=wiki_page.page_id)`;
     const rows = await dblayer.getQueryOrThrow(`SELECT * FROM wiki_page WHERE ${where} ORDER BY title ASC`, params);
     const filtered = [];
     for (const page of rows) {
         const space = await _spaceRowAsync(request.org_id, page.space_id);
         if (!(await _canReadPageAsync(request.org_id, request.actor_person_id, page, space))) continue;
-        if (request.q) {
-            const version = await _currentVersionRowAsync(request.org_id, page.page_id);
-            const haystack = (page.title + " " + (version ? JSON.parse(version.sections).map(s => `${s.heading} ${s.body}`).join(" ") : "")).toLowerCase();
-            if (!haystack.includes(request.q.toLowerCase())) continue;
+        if (query && !page.title.toLowerCase().includes(query)) {
+            const matches = version => version && JSON.parse(version.sections).some(
+                section => `${section.heading} ${section.body}`.toLowerCase().includes(query));
+            const published = await _currentVersionRowAsync(request.org_id, page.page_id);
+            if (!matches(published)) {
+                if (request.current_only || page.owner_person_id != request.actor_person_id) continue;
+                if (!matches(await _latestVersionRowAsync(request.org_id, page.page_id))) continue;
+            }
         }
         filtered.push(page);
     }
@@ -860,22 +879,21 @@ async function _spaceRowAsync(org_id, space_id) {
     return rows[0] || null;
 }
 
-async function _pageRowAsync(org_id, page_id) {
-    const rows = await dblayer.getQueryOrThrow("SELECT * FROM wiki_page WHERE org_id=? AND page_id=?", [org_id, page_id]);
+async function _pageRowAsync(org_id, page_id, getQuery = dblayer.getQueryOrThrow) {
+    const rows = await getQuery("SELECT * FROM wiki_page WHERE org_id=? AND page_id=?", [org_id, page_id]);
     return rows[0] || null;
 }
 
-async function _currentVersionRowAsync(org_id, page_id) {
-    const pointer = await dblayer.getQueryOrThrow("SELECT * FROM wiki_page_pointer WHERE org_id=? AND page_id=?", [org_id, page_id]);
-    if (!pointer.length) return null;
-    const rows = await dblayer.getQueryOrThrow("SELECT * FROM wiki_page_version WHERE wiki_page_version_id=?",
-        [pointer[0].wiki_page_version_id]);
+async function _currentVersionRowAsync(org_id, page_id, getQuery = dblayer.getQueryOrThrow) {
+    const rows = await getQuery(
+        `SELECT v.* FROM wiki_page_pointer p JOIN wiki_page_version v ON v.org_id=p.org_id AND v.page_id=p.page_id
+            AND v.wiki_page_version_id=p.wiki_page_version_id WHERE p.org_id=? AND p.page_id=?`, [org_id, page_id]);
     return rows[0] || null;
 }
 
 /** The newest saved version regardless of publish state — what an in-progress draft needs to publish itself. */
-async function _latestVersionRowAsync(org_id, page_id) {
-    const rows = await dblayer.getQueryOrThrow(
+async function _latestVersionRowAsync(org_id, page_id, getQuery = dblayer.getQueryOrThrow) {
+    const rows = await getQuery(
         "SELECT * FROM wiki_page_version WHERE org_id=? AND page_id=? ORDER BY version DESC LIMIT 1", [org_id, page_id]);
     return rows[0] || null;
 }

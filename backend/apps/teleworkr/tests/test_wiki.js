@@ -16,6 +16,7 @@ const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 const wiki = require(`${TELEWORKR_CONSTANTS.LIBDIR}/wiki.js`);
+const wikiapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/wiki.js`);
 
 let passed = 0, failed = 0;
 
@@ -40,6 +41,7 @@ exports.runTestsAsync = async function(argv) {
     try {
         w = await _buildWorld();
         await _testPublishDiscipline(w);
+        await _testSaveAndReload(w);
         await _testFreshness(w);
         await _testPageReviewNotification(w);
         await _testWatchers(w);
@@ -103,6 +105,53 @@ async function _testPublishDiscipline(w) {
         read2.version == 1 && draft2.version == 2, JSON.stringify({shown: read2.version, draft: draft2.version}));
 
     w.publishedPage = page; w.publishedSpace = space; w.draft2 = draft2;
+}
+
+async function _testSaveAndReload(w) {
+    LOG.console("\n draft persistence and conflict handling\n");
+    const space_id = w.publishedSpace.space_id;
+    const owner = {org_id: w.org_id, actor_person_id: w.carol};
+    const {page_id} = await wiki.createPageDraftAsync({...owner, space_id, title: "Recovery", slug: "recovery"});
+    const call = (op, extra = {}) => wikiapi.doService({org: w.org_id, id: `carol.${w.stamp}@example.invalid`,
+        op, page_id, ...extra});
+    const sections = [{heading: "Roadmap", body: "Objectives for 2031"}];
+    const first = await call("save_draft", {base_version_id: null, sections,
+        linked_page_ids: [w.publishedPage.page_id], embedded_file_refs: ["prior.pdf"]});
+    const loaded = await call("page");
+    _check("the first draft survives a fresh API read", first.result && loaded.result &&
+        loaded.latest_version_id == first.wiki_page_version_id && loaded.sections[0].body == sections[0].body);
+    for (const q of ["", "  ", "roadmap", 2031]) {
+        const result = await call("search", {space_id, q});
+        _check(`browse and search return the saved draft for ${JSON.stringify(q)}`,
+            result.result && result.pages.some(page => page.page_id == page_id));
+    }
+    const stale = await call("save_draft", {base_version_id: null, sections});
+    _check("a second initial save cannot overwrite an existing draft", !stale.result && /newer draft/.test(stale.reason));
+    await _checkThrows("another writer cannot edit the owner's draft", _ => wiki.saveDraftVersionAsync({
+        ...owner, actor_person_id: w.dave, page_id, sections}));
+
+    const saves = await Promise.all(["One", "Two"].map(body => call("save_draft", {
+        base_version_id: loaded.latest_version_id, sections: [{heading: "Concurrent", body}]})));
+    const reloaded = await call("page");
+    _check("only one concurrent edit based on the same save is appended",
+        saves.filter(save => save.result).length == 1 && saves.some(save => /newer draft/.test(save.reason)) &&
+        reloaded.latest_version_number == 2 && reloaded.latest_version_id == saves.find(save => save.result).wiki_page_version_id);
+    _check("a text edit keeps page links and file references", reloaded.linked_page_ids[0] == w.publishedPage.page_id &&
+        reloaded.embedded_file_names[0] == "prior.pdf");
+
+    const publishedId = w.publishedPage.page_id;
+    const author = await wiki.pageAsync(w.org_id, w.carol, publishedId);
+    const reader = await wiki.pageAsync(w.org_id, w.dave, publishedId);
+    _check("the owner can recover newer draft sections alongside the published body",
+        author.draft_sections?.[0].body == "Updated body." && author.sections[0].body == "Plain body text.");
+    _check("the reader receives only the published text", !reader.draft_sections && reader.sections[0].body == "Plain body text.");
+    const findsPublished = async (actor_person_id, q, current_only = false) =>
+        (await wiki.searchPagesAsync({org_id: w.org_id, actor_person_id, space_id, q, current_only})).pages
+            .some(page => page.page_id == publishedId);
+    _check("draft edits are searchable only by the owner", await findsPublished(w.carol, "updated body") &&
+        !await findsPublished(w.dave, "updated body") && !await findsPublished(w.carol, "updated body", true));
+    _check("current search still finds the published text after a draft save",
+        await findsPublished(w.dave, "plain body", true));
 }
 
 async function _testFreshness(w) {

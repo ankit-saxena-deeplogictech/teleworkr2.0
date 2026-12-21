@@ -78,7 +78,8 @@ exports.doService = async jsonReq => {
             }
             case "save_draft": {
                 const result = await wiki.saveDraftVersionAsync({org_id: jsonReq.org, actor_person_id: actor.person_id,
-                    page_id: jsonReq.page_id, sections: jsonReq.sections, linked_page_ids: jsonReq.linked_page_ids,
+                    page_id: jsonReq.page_id, base_version_id: jsonReq.base_version_id,
+                    sections: jsonReq.sections, linked_page_ids: jsonReq.linked_page_ids,
                     embedded_file_refs: jsonReq.embedded_file_refs, reason: jsonReq.reason});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
