@@ -27,7 +27,7 @@ exports.doService = async jsonReq => {
             case "execute": {
                 const executed = await runs.executeRunAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, kind: jsonReq.kind,
-                    period: jsonReq.period, to_date: jsonReq.to_date, batch_id: jsonReq.batch_id});
+                    period: jsonReq.period, to_date: jsonReq.to_date, preview_id: jsonReq.preview_id});
                 return {...CONSTANTS.TRUE_RESULT, ...executed};
             }
             case "reverse": {

@@ -530,13 +530,21 @@ async function _balanceAsync(request, version, exec, exclude=null) {
         [request.org_id, request.person_id, request.leave_type, asOf, exclude]);
 
     let accrued = 0, deducted = 0; const expiring = [];
-    for (const entry of request.preview ? entries.concat(missing) : entries) {
+    const ledger = request.preview ? entries.concat(missing) : entries;
+    const credits = exports.isCompOffType(type) ? await _compOffCreditsAsync(ledger, type, asOf, exec.getQuery) : null;
+    for (const entry of ledger) {
         const expiresOn = _expiresOn(entry, type);
-        if (expiresOn && expiresOn <= asOf) continue;        // past its own expiry clock
+        const credit = credits?.get(entry);
+        if (expiresOn && expiresOn <= asOf) {
+            // A recorded expiry is already a debit. Keep the original credit
+            // in the projection, including after a compensating reversal.
+            if (credit) accrued += entry.days - (credit.managed ? 0 : credit.remaining);
+            continue;
+        }
         if (entry.days > 0) accrued += entry.days; else deducted += -entry.days;
-        if (expiresOn && _daysBetween(asOf, expiresOn) <= EXPIRING_WINDOW_DAYS)
+        if (expiresOn && (credit?.remaining ?? entry.days) > 0 && _daysBetween(asOf, expiresOn) <= EXPIRING_WINDOW_DAYS)
             expiring.push({entry_id: entry.leave_ledger_entry_id, leave_type: entry.leave_type,
-                days: entry.days, entry_date: entry.entry_date, expires_on: expiresOn});
+                days: credit?.remaining ?? entry.days, entry_date: entry.entry_date, expires_on: expiresOn});
     }
     const available = opening[0].days + accrued - deducted;
     // Pending requests have no ledger entry. Approved future deductions are
@@ -643,6 +651,62 @@ function _expiresOn(entry, type) {
     expires.setUTCMonth(expires.getUTCMonth() + type.expiry.months);
     return expires.toISOString().substring(0, 10);
 }
+
+exports.isCompOffType = type => type?.expiry?.months > 0 && [type.code, type.label].some(value =>
+    /^(co|comp[ _-]?off)$/i.test(value?.trim()));
+
+// A leave request spends the oldest usable credits first. Closing an already
+// spent credit would otherwise take the same days out of the balance twice.
+// J7 links each lapse to the original credit in its immutable batch detail.
+async function _compOffCreditsAsync(entries, type, asOf, query) {
+    const credits = new Map();
+    if (!entries.length) return credits;
+    const {org_id, person_id, leave_type} = entries[0];
+    const history = await query(
+        `SELECT r.batch_id, r.status, r.period, json_extract(j.value,'$.source_entry_id') AS source_id
+            FROM leave_run r, json_each(r.detail,'$.rows') j
+            WHERE r.org_id=? AND r.kind='comp_off_expiry' AND r.status IN ('executed','reversed')
+                AND json_extract(j.value,'$.person_id')=? AND json_extract(j.value,'$.leave_type')=?`,
+        [org_id, person_id, leave_type]);
+    const batches = new Set(history.map(row => row.batch_id));
+    const managed = new Set(history.filter(row => row.period <= asOf).map(row => row.source_id));
+    const posted = new Set(history.filter(row => row.status == "executed").map(row => row.source_id));
+    const cancelled = new Set(entries.filter(e => e.kind == "reversal" && e.source_request_id).map(e => e.source_request_id));
+    const ordered = [...entries].sort((a,b) => a.entry_date.localeCompare(b.entry_date) ||
+        (a.leave_ledger_entry_id || "").localeCompare(b.leave_ledger_entry_id || ""));
+    for (const entry of ordered) {
+        const expires_on = _expiresOn(entry, type);
+        if (expires_on) credits.set(entry, {expires_on, remaining: entry.days,
+            managed: managed.has(entry.leave_ledger_entry_id), posted: posted.has(entry.leave_ledger_entry_id)});
+    }
+    for (const debit of ordered) {
+        if (debit.days >= 0 || cancelled.has(debit.source_request_id) || batches.has(debit.batch_id)) continue;
+        let due = -debit.days;
+        for (const [entry, credit] of credits) {
+            if (!due || entry.entry_date > debit.entry_date) break;
+            if (credit.expires_on <= debit.entry_date && (!credit.managed || credit.posted)) continue;
+            const spent = Math.min(credit.remaining, due);
+            due -= spent;
+            credit.remaining -= spent;
+        }
+    }
+    return credits;
+}
+
+/** Project the same units as the balance, without materialising credits. */
+exports.expiredCompOffAsync = async function(org_id, person_id, type, asOf) {
+    const entries = await dblayer.getQueryOrThrow(
+        `SELECT * FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND leave_type=? AND entry_date<=?`,
+        [org_id, person_id, type.code, asOf]);
+    const credits = await _compOffCreditsAsync(entries, type, asOf, dblayer.getQueryOrThrow);
+    const expired = [];
+    for (const [entry, credit] of credits) {
+        if (credit.expires_on > asOf || credit.posted || credit.remaining <= 0) continue;
+        expired.push({source_entry_id: entry.leave_ledger_entry_id, expires_on: credit.expires_on,
+            days: -credit.remaining, restored: credit.managed});
+    }
+    return expired;
+};
 
 /**
  * Appends a ledger entry — the write path accruals, deductions, lapses and
