@@ -42,6 +42,7 @@ exports.runTestsAsync = async function(argv) {
         w = await _buildWorld();
         await _testPublishDiscipline(w);
         await _testSaveAndReload(w);
+        await _testIndependentDrafts(w);
         await _testFreshness(w);
         await _testPageReviewNotification(w);
         await _testWatchers(w);
@@ -152,6 +153,28 @@ async function _testSaveAndReload(w) {
         !await findsPublished(w.dave, "updated body") && !await findsPublished(w.carol, "updated body", true));
     _check("current search still finds the published text after a draft save",
         await findsPublished(w.dave, "plain body", true));
+}
+
+async function _testIndependentDrafts(w) {
+    const space_id = w.publishedSpace.space_id, owner = {org_id: w.org_id, actor_person_id: w.carol};
+    const first = await _draftPage(w, space_id, w.carol, "First draft", "first-draft");
+    const revision = await wiki.saveDraftVersionAsync({...owner, page_id: first.page.page_id,
+        base_version_id: first.draft.wiki_page_version_id, sections: [{heading: "First", body: "Revised text"}]});
+    const second = await _draftPage(w, space_id, w.carol, "Second draft", "second-draft");
+    await wiki.addSpaceMemberAsync({...owner, space_id, person_id: w.dave});
+    await _checkThrows("another member cannot reuse the first draft's slug", _ => wiki.createPageDraftAsync({
+        org_id: w.org_id, actor_person_id: w.dave, space_id, title: "Replacement", slug: first.page.slug}));
+
+    const original = await wiki.pageAsync(w.org_id, w.carol, first.page.page_id);
+    const next = await wiki.pageAsync(w.org_id, w.carol, second.page.page_id);
+    _check("each new draft has its own page and version sequence", original.page.page_id != next.page.page_id &&
+        next.version == 1 && next.latest_version_id == second.draft.wiki_page_version_id && next.page.owner_person_id == w.carol);
+    _check("a second draft and a slug collision leave the original intact", original.page.title == first.page.title &&
+        original.page.owner_person_id == w.carol && original.page.status == "draft" && original.sections[0].body == "Revised text");
+    const versions = await dblayer.getQueryOrThrow(
+        "SELECT wiki_page_version_id FROM wiki_page_version WHERE org_id=? AND page_id=? ORDER BY version", [w.org_id, first.page.page_id]);
+    _check("both original versions survive unchanged", versions.length == 2 &&
+        versions[0].wiki_page_version_id == first.draft.wiki_page_version_id && versions[1].wiki_page_version_id == revision.wiki_page_version_id);
 }
 
 async function _testFreshness(w) {

@@ -37,7 +37,7 @@ export async function render(root, item) {
     const file = item?.type == "file" ? item : null;
     state = {root, key, personId: person.person_id, tab: "browse", canPublishPublic: caps.includes("wiki.publish_public"),
         spaces: null, selectedSpaceId: file?.space_id || saved?.space, selectedPageId: file ? file.id : saved?.page, pageData: null, file,
-        editMode: false, draftSections: null, searchQuery: "", newSpaceOpen: false, newPageOpen: false,
+        editMode: false, editors: new Map(), searchQuery: "", newSpaceOpen: false, newPageOpen: false,
         shareOpen: false, publicRequestOpen: false};
     await _view();
 }
@@ -120,7 +120,7 @@ function _renderBrowse(root, pages) {
         <div id="wk-drawer"></div>`;
 
     root.querySelector("#wk-space-select").addEventListener("change", event => {
-        state.selectedSpaceId = event.target.value; state.selectedPageId = null; _browse(root);});
+        state.selectedSpaceId = event.target.value; _selectPage(null); _browse(root);});
     root.querySelector("#wk-search").addEventListener("change", event => {
         state.searchQuery = event.target.value; _browse(root);});
     root.querySelector("[data-wk=\"new-space\"]").addEventListener("click", _ => {
@@ -130,10 +130,16 @@ function _renderBrowse(root, pages) {
     if (state.newSpaceOpen) _wireNewSpace(root, pages);
     if (state.newPageOpen) _wireNewPage(root, pages);
     for (const row of root.querySelectorAll("[data-wk=\"open-page\"]")) row.addEventListener("click", _ => {
-        state.selectedPageId = row.getAttribute("data-page"); state.editMode = false; state.shareOpen = false;
-        state.publicRequestOpen = false; _remember(); _renderDrawer(root);
+        _selectPage(row.getAttribute("data-page")); _renderDrawer(root);
     });
     if (state.selectedPageId) _renderDrawer(root);
+}
+
+function _selectPage(id, edit = false) {
+    state.selectedPageId = id;
+    state.editMode = edit;
+    state.shareOpen = state.publicRequestOpen = false;
+    _remember();
 }
 
 const _newSpaceHtml = _ => `<div class="tr-card" style="margin-top:10px">
@@ -156,7 +162,7 @@ function _wireNewSpace(root, pages) {
         if (!name || !slug) return;
         const result = await _rest("create_space", {name, slug, default_visibility});
         if (result) {states.toast({message: "Space created."}); state.newSpaceOpen = false;
-            state.selectedSpaceId = result.space_id; await _browse(root);}
+            state.selectedSpaceId = result.space_id; _selectPage(null); await _browse(root);}
     });
 }
 
@@ -174,10 +180,19 @@ function _wireNewPage(root, pages) {
     root.querySelector("[data-wk=\"do-new-page\"]").addEventListener("click", async _ => {
         const title = root.querySelector("#wk-page-title").value.trim();
         const slug = root.querySelector("#wk-page-slug").value.trim();
-        if (!title || !slug || !state.selectedSpaceId) return;
-        const result = await _rest("create_page", {space_id: state.selectedSpaceId, title, slug});
+        if (!title || !slug || !state.selectedSpaceId) return states.toast({message: "Select a space and enter a title and slug."});
+        if (state.creating) return;
+        if (pages.some(page => page.slug === slug)) return states.toast({
+            message: "This slug is already in use in this space. Choose a different slug."});
+        const screen = state;
+        const space_id = state.selectedSpaceId;
+        state.creating = true;
+        const result = await _rest("create_page", {space_id, title, slug});
+        screen.creating = false;
+        if (!root.isConnected || screen !== state) return;
+        if (space_id != state.selectedSpaceId) return;
         if (result) {states.toast({message: "Draft created."}); state.newPageOpen = false;
-            state.selectedPageId = result.page_id; state.editMode = true; await _browse(root);}
+            state.searchQuery = ""; _selectPage(result.page_id, true); await _browse(root);}
     });
 }
 
@@ -259,16 +274,20 @@ const _viewerHtml = data => `<div style="margin-top:8px">
 </div>`;
 
 function _editorHtml(data) {
-    if (!state.draftSections) state.draftSections = data.sections.length ? data.sections.map(s => ({...s})) : [{heading: "", body: ""}];
+    // An editor retains its original revision even when the drawer reloads or switches pages.
+    const id = data.page.page_id;
+    if (!state.editors.has(id)) state.editors.set(id, {base: data.latest_version_id, reason: "",
+        sections: data.sections.length ? data.sections.map(s => ({...s})) : [{heading: "", body: ""}]});
+    const editor = state.editors.get(id);
     return `<div style="margin-top:8px" id="wk-sections">
-        ${state.draftSections.map((s, i) => `<div class="row wrap" style="margin-top:6px;align-items:flex-start">
+        ${editor.sections.map((s, i) => `<div class="row wrap" style="margin-top:6px;align-items:flex-start">
             <input class="inp" data-wk-heading="${i}" placeholder="Heading" value="${states.esc(s.heading)}" style="width:200px">
             <textarea class="inp grow" data-wk-body="${i}" placeholder="Body" rows="3">${states.esc(s.body)}</textarea>
             <button class="btn" data-wk="remove-section" data-i="${i}" style="padding:3px 7px">Remove</button>
         </div>`).join("")}
         <button class="btn" data-wk="add-section" style="margin-top:6px">+ Section</button>
         <div class="row wrap" style="margin-top:8px;gap:6px">
-            <input class="inp grow" id="wk-save-reason" placeholder="Reason for this change">
+            <input class="inp grow" id="wk-save-reason" value="${states.esc(editor.reason)}" placeholder="Reason for this change">
             <button class="btn pri" data-wk="save-draft">Save draft</button>
             <span role="alert" class="sm" style="color:var(--ember)"></span>
         </div>
@@ -277,27 +296,29 @@ function _editorHtml(data) {
 
 function _wireEditor(drawer, data) {
     const container = drawer.querySelector("#wk-sections");
+    const editor = state.editors.get(data.page.page_id);
+    container.querySelector("#wk-save-reason").addEventListener("input", e => editor.reason = e.target.value);
     for (const input of container.querySelectorAll("[data-wk-heading]"))
-        input.addEventListener("input", e => state.draftSections[Number(e.target.getAttribute("data-wk-heading"))].heading = e.target.value);
+        input.addEventListener("input", e => editor.sections[Number(e.target.getAttribute("data-wk-heading"))].heading = e.target.value);
     for (const textarea of container.querySelectorAll("[data-wk-body]"))
-        textarea.addEventListener("input", e => state.draftSections[Number(e.target.getAttribute("data-wk-body"))].body = e.target.value);
+        textarea.addEventListener("input", e => editor.sections[Number(e.target.getAttribute("data-wk-body"))].body = e.target.value);
     for (const button of container.querySelectorAll("[data-wk=\"remove-section\"]"))
-        button.addEventListener("click", _ => {state.draftSections.splice(Number(button.getAttribute("data-i")), 1); _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);});
+        button.addEventListener("click", _ => {editor.sections.splice(Number(button.getAttribute("data-i")), 1); _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);});
     container.querySelector("[data-wk=\"add-section\"]").addEventListener("click", _ => {
-        state.draftSections.push({heading: "", body: ""}); _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);});
+        editor.sections.push({heading: "", body: ""}); _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);});
     container.querySelector("[data-wk=\"save-draft\"]").addEventListener("click", async _ => {
         const reason = drawer.querySelector("#wk-save-reason")?.value;
         const controls = container.querySelectorAll("input,textarea,button");
         controls.forEach(control => control.disabled = true);
-        const result = await _rest("save_draft", {page_id: data.page.page_id, sections: state.draftSections, reason,
-            base_version_id: data.latest_version_id});
+        const result = await _rest("save_draft", {page_id: data.page.page_id, sections: editor.sections, reason,
+            base_version_id: editor.base});
         if (!container.isConnected) return;
         controls.forEach(control => control.disabled = false);
         if (!result) {
             container.querySelector("[role=alert]").textContent = "Draft not saved. Your changes are still in the editor.";
             return;
         }
-        states.toast({message: `Draft v${result.version} saved.`}); state.draftSections = null; state.editMode = false;
+        states.toast({message: `Draft v${result.version} saved.`}); state.editors.delete(data.page.page_id); state.editMode = false;
         await _browse(drawer.closest(".tr-view") || drawer.parentElement);
     });
 }
@@ -469,7 +490,8 @@ async function _call(api, op, extra = {}) {
             await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        const failedInsert = op == "create_page" && /database write failed/i.test(response?.reason);
+        states.toast({message: failedInsert ? "Draft creation failed. Check the slug is unique and try again." : response?.reason || `The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;
