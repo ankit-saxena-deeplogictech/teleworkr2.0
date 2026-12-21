@@ -43,9 +43,11 @@ exports.runTestsAsync = async function(argv) {
         await _testStatus(w);
         await _testHealth(w);
         await _testImportPeople(w);
+        await _testPeopleWorkflow(w);
         await _testBalances(w);
         await _testRollback(w);
         await _testMetricsAndAPI(w);
+        await _testPeoplePost(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  setup tests threw: ${err}\n`); LOG.error(`Setup tests threw: ${err.stack}`);
     } finally {
@@ -176,6 +178,71 @@ async function _testImportPeople(w) {
     _check("the refusal carries the decision", Boolean(refused?.decision));
 }
 
+async function _testPeopleWorkflow(w) {
+    LOG.console("\n import review, reporting lines and onboarding access\n");
+    const actor = {org_id: w.org_id, actor_person_id: w.dave};
+    const email = name => `${name}.${w.stamp}@example.invalid`;
+    const person = name => ({email: email(name), display_name: name, start_date: "2026-01-01",
+        jurisdiction: "GB", contract_type: "employee"});
+    const outsider = await spine.createPersonAsync(person("outsider"));
+    try {
+        const rows = [
+            {...person("report"), display_name: "  A Report  ", manager_email: email("lead").toUpperCase(),
+                home_timezone: "Europe/London", employment_status: " Probation "},
+            {...person("lead"), manager_email: outsider.email},
+            {...person("inactive"), employment_status: "suspended"},
+            {...person("invalid"), email: "not an address"},
+            {...person("bad-date"), start_date: "2026-02-30"},
+            {...person("bad-zone"), home_timezone: "Unknown/Zone"},
+            {...person("cycleA"), manager_email: email("cycleB")},
+            {...person("cycleB"), manager_email: email("cycleA")},
+            {...person("self"), manager_email: email("self")},
+            {...person("report"), email: ` ${email("report").toUpperCase()} `}
+        ];
+        const request = {...actor, rows, source: "manual"};
+        const {valid, warnings, failures} = await setup.importPeopleAsync(request);
+        _check("the dry run returns the normalized people in row order",
+            valid.length == 3 && valid[0].row == 1 && valid[0].display_name == "A Report" &&
+            valid[0].employment_status == "probation" && valid[0].manager_email == email("lead"));
+        _check("bad email, date, timezone, cycles and canonical duplicates fail on the correct rows",
+            failures.map(f => f.row).join(",") == "4,5,6,7,8,9,10");
+        _check("an external manager stays unassigned and the preview flags it",
+            !valid[1].manager_person_id && warnings.some(warning => warning.row == 2 && /unassigned/.test(warning.reason)));
+        const commit = {...request, commit: true, expected_valid: valid};
+        await _checkThrows("a changed review is refused before writing", () =>
+            setup.importPeopleAsync({...commit, expected_valid: valid.slice(0,1)}));
+        _check("a rejected review creates no person", !await spine.getPersonByEmailAsync(email("report")));
+        const results = await Promise.allSettled([setup.importPeopleAsync(commit), setup.importPeopleAsync(commit)]);
+        const success = results.filter(result => result.status == "fulfilled");
+        _check("only one concurrent commit may consume the reviewed people", success.length == 1);
+        const import_batch_id = success[0].value.batch_id;
+        const report = await spine.getPersonByEmailAsync(email("report"));
+        const lead = await spine.getPersonByEmailAsync(email("lead"));
+        const inactive = await spine.getPersonByEmailAsync(email("inactive"));
+        const employment = await spine.getOpenEmploymentAsync(w.org_id, report.person_id);
+        _check("a forward manager reference resolves within the batch", employment.manager_person_id == lead.person_id);
+        _check("the timezone for invitations and onboarding is stored", report.home_timezone == "Europe/London");
+        const grants = (p, asOf) => permissions.activeGrantsAsync(w.org_id, p.person_id, {asOf});
+        _check("employee access starts on the effective date", !(await grants(report, "2025-12-31")).length &&
+            (await grants(report, "2026-01-01")).some(g => g.source_role == "employee" && g.capability == "task.read"));
+        _check("suspended people receive no grants", !(await grants(inactive, "2026-01-01")).length);
+        await setup.rollbackImportAsync({...actor, import_batch_id});
+        _check("rollback removes the employee grants", !(await grants(report, "2026-01-01")).length);
+
+        const invited = await setup.importPeopleAsync({...actor, source: "idp", rows: [person("invitee")], commit: true});
+        const invitee = await spine.getPersonByEmailAsync(email("invitee"));
+        await dblayer.runCmdOrThrow(
+            `INSERT INTO people_invite (org_id, import_batch_id, person_id, status, created_at, created_by)
+             VALUES (?,?,?,?,?,?)`, [w.org_id, invited.batch_id, invitee.person_id, "link_ready", Math.floor(Date.now()/1000), w.dave]);
+        const status = await setup.setupStatusAsync(w.org_id);
+        _check("an invitation advances the standing checklist", status.steps.find(step => step.step == "invite").status == "in_progress");
+        await _checkThrows("an invited person's import cannot roll back", () =>
+            setup.rollbackImportAsync({...actor, import_batch_id: invited.batch_id}));
+    } finally {
+        await dblayer.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [outsider.person_id]);
+    }
+}
+
 async function _testBalances(w) {
     LOG.console("\n opening balances are ledger entries, never a stored balance\n");
     const imported = await spine.getPersonByEmailAsync(w.importRows[0].email);
@@ -289,6 +356,42 @@ async function _testMetricsAndAPI(w) {
 // world and cleanup
 // ---------------------------------------------------------------------------
 
+async function _testPeoplePost(w) {
+    const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/peopleimport.js`);
+    const post = (op, data={}) => api.doService({op, id: w.daveEmail, org: w.org_id, ...data});
+    const email = `directory.${w.stamp}@example.invalid`;
+    const csv = `email,display_name,start_date,jurisdiction,contract_type\r\n${email},"Lee, Joan",2026-01-01,GB,employee`;
+    const input = {source: "csv", csv};
+    const preview = await post("preview", {input});
+    _check("CSV preserves quoted names", preview.result && preview.valid[0].display_name == "Lee, Joan");
+    _check("a missing header is rejected", !(await post("preview", {input: {source: "csv", csv: "email\na"}})).result);
+    _check("a commit requires a preview", !(await post("commit", {input})).result);
+    _check("reviewed data cannot change before commit", !(await post("commit",
+        {preview_id: preview.preview_id, input: {...input, csv: csv.replace("Joan","Jane")}})).result);
+    const user = {id: email, name: "Lee, Joan", start_date: "2026-01-01", jurisdiction: "GB",
+        contract_type: "employee", manager: w.daveEmail, role: "admin"};
+    const denied = await post("idp_push", {id: w.erinEmail, users: [user]});
+    _check("IdP push needs people.import", !denied.result && denied.decision == "no_grant");
+    _check("foreign org is rejected", !(await post("idp_push", {users: [{...user, org: "elsewhere"}]})).result);
+    _check("a malformed status cannot silently activate an employee",
+        !(await post("idp_push", {users: [{...user, employment_status: false}]})).result);
+    const push = await post("idp_push", {users: [user]});
+    const staged = {source: "idp", push_id: push.push_id};
+    const review = await post("preview", {input: staged});
+    _check("directory review creates no accounts", push.result && review.ok_rows == 1 &&
+        !(await spine.getPersonByEmailAsync(email)) && (await post("inbox")).pushes.length == 1);
+    const commit = await post("commit", {input: staged, preview_id: review.preview_id});
+    const person = await spine.getPersonByEmailAsync(email);
+    _check("commit consumes the submission and maps the manager", commit.result && person.source == "idp" &&
+        (await post("inbox")).pushes.length == 0 && (await spine.getOpenEmploymentAsync(w.org_id, person.person_id)).manager_person_id == w.dave);
+    const grants = await permissions.activeGrantsAsync(w.org_id, person.person_id);
+    _check("a submitted role cannot grant admin", grants.length && grants.every(g => g.source_role == "employee"));
+    _check("a submission is single use", !(await post("commit", {input: staged, preview_id: review.preview_id})).result);
+    _check("onboarding lists the new batch", (await post("onboarding", {import_batch_id: commit.batch_id})).people.length == 1);
+    _check("rollback removes an unused import", (await post("rollback", {import_batch_id: commit.batch_id})).result &&
+        !(await spine.getPersonByEmailAsync(email)));
+}
+
 async function _buildWorld() {
     const stamp = Date.now();
     const org = await spine.createOrgAsync({name: `Setup test ${stamp}`, home_jurisdiction: "GB"});
@@ -311,6 +414,9 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
+    await dblayer.runCmdBestEffortAsync("DELETE FROM people_invite WHERE org_id=?", [w.org_id]);
+    await dblayer.runCmdBestEffortAsync("DELETE FROM people_idp_push WHERE org_id=?", [w.org_id]);
+    await dblayer.runCmdBestEffortAsync("DELETE FROM person WHERE email=?", [`directory.${w.stamp}@example.invalid`]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM opening_balance_entry WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM import_batch WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org_setup_step WHERE org_id=?", [w.org_id]);
@@ -323,7 +429,9 @@ async function _cleanup(w) {
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
     for (const who of ["dave", "erin", "alice"])
         if (w[who]) await dblayer.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [w[who]]);
-    for (const email of [`imported.${w.stamp}@example.invalid`, `imported2.${w.stamp}@example.invalid`,
+    for (const email of [`invitee.${w.stamp}@example.invalid`, `report.${w.stamp}@example.invalid`,
+        `lead.${w.stamp}@example.invalid`, `inactive.${w.stamp}@example.invalid`,
+        `imported.${w.stamp}@example.invalid`, `imported2.${w.stamp}@example.invalid`,
         `clock.${w.stamp}@example.invalid`, `stale.${w.stamp}@example.invalid`,
         `flagged.${w.stamp}@example.invalid`, `api.${w.stamp}@example.invalid`])
         await dblayer.runCmdBestEffortAsync("DELETE FROM person WHERE email=?", [email]);

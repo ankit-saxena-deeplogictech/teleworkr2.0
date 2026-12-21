@@ -25,6 +25,8 @@ exports.initSync = _approot => {
     shell.validateCatalogueSync();
 
     loginhandler.initSync();
+    require(`${TELEWORKR_CONSTANTS.LIBDIR}/invitations.js`).initSync();
+    require(`${TELEWORKR_CONSTANTS.LIBDIR}/peopleimport.js`).initSync();
     events.initSync();
     sseevents.initSync();
 

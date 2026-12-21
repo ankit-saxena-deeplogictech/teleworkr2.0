@@ -39,3 +39,13 @@
 
 .pe-batch { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px;
     padding: 9px 11px; background: var(--raise); border-radius: var(--r-md); }
+
+.pe-person { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+    align-items: end; gap: 12px; border: 1px solid var(--stroke); padding: 12px; border-radius: var(--r-md); min-width: 0; }
+.pe-person .inp { min-width: 0; width: 100%; }
+.pe-review { max-height: 42vh; overflow: auto; }
+.pe-review table { width: 100%; border-collapse: collapse; }
+.pe-review td, .pe-review th { white-space: nowrap; padding: 8px; text-align: left; border-bottom: 1px solid var(--stroke); }
+.pe-review th { position: sticky; top: 0; background: var(--panel); }
+.pe-card [data-error] { color: var(--ember); }
+.pe-card[inert] { opacity: .75; }

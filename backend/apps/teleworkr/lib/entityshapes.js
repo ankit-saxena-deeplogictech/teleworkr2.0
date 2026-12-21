@@ -53,6 +53,10 @@ const ANCHORS = Object.freeze({
 
 const REGISTER = Object.freeze({
     // --- identity ---
+    people_idp_push: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: "24h", anchor: ANCHORS.NONE,
+        note: "Temporary mapped directory rows, removed on import, discard or expiry."},
+    people_invite: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
+        note: "Delivery status for imported people. Addresses are read from person when needed."},
     org: {shape: SHAPES.MUTABLE, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
         note: "The tenant. Every row in the system carries org_id."},
     person: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,

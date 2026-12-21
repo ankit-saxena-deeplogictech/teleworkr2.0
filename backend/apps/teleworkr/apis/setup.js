@@ -5,7 +5,7 @@
  * Operations:
  *  op - status          - The standing setup panel: steps, health, the time-to-first-clock-in metric
  *  op - mark            - Marks a step done, deferred or in progress
- *  op - import_people   - Previews (commit:false) or commits a people import
+ *  op - import_people   - Preview, then commit with the returned preview_id
  *  op - import_balances - Previews or commits opening leave balances as ledger entries
  *  op - rollback        - Rolls a committed import back within its window
  *
@@ -31,9 +31,9 @@ exports.doService = async jsonReq => {
                 return {...CONSTANTS.TRUE_RESULT, ...marked};
             }
             case "import_people": {
-                const result = await setup.importPeopleAsync({org_id: jsonReq.org,
-                    actor_person_id: actor.person_id, rows: jsonReq.rows || [],
-                    source: jsonReq.source, commit: jsonReq.commit === true});
+                const imports = require(`${TELEWORKR_CONSTANTS.LIBDIR}/peopleimport.js`);
+                const result = await imports.reviewAsync({org_id: jsonReq.org, actor_person_id: actor.person_id},
+                    jsonReq, jsonReq.commit === true, jsonReq.preview_id);
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "import_balances": {

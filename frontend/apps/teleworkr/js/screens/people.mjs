@@ -3,26 +3,25 @@
  * metric it exists for, and the two imports (people, opening balances) that
  * get a real org running without corrupting the ledger model.
  *
- * An import is a dry run before it is ever a write. Preview and commit are the
- * same call with commit:false / true, so the numbers a preview reports are
- * exactly the numbers a commit will act on — never a second code path that
- * could drift from the first.
+ * People imports share one server-side review for manual, CSV and IdP data.
+ * Opening balances keep their separate ledger workflow.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
  */
 
 import {apiman} from "../apiclient.mjs";
+import {apimanager} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {render as renderImport} from "./peopleimport.mjs";
+import {render as renderInvitations} from "./invitations.mjs";
 
 const API = "setup";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 
 const STATUS_LABELS = {done: "Done", in_progress: "In progress", not_started: "Not started", deferred: "Deferred"};
-const PEOPLE_COLUMNS = ["email", "display_name", "start_date", "jurisdiction", "contract_type",
-    "employment_status", "manager_email"];
 const BALANCE_COLUMNS = ["email", "leave_type", "days"];
 
 let state = null;
@@ -30,7 +29,7 @@ let state = null;
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
     state = {root, tab: "checklist", status: null,
-        peopleImport: {text: "", preview: null, batch: null},
+        peopleImport: {},
         balancesImport: {text: "", cutover: new Date().toISOString().substring(0, 10), preview: null, batch: null}};
     await _view();
 }
@@ -38,7 +37,7 @@ export async function render(root) {
 async function _view() {
     const root = state.root;
     const tabs = [["checklist", "Setup checklist"], ["import_people", "Import people"],
-        ["import_balances", "Opening balances"]];
+        ["import_balances", "Opening balances"], ["invite", "Invite & onboard"]];
     root.innerHTML = `<div class="page pe">
         <div class="tr-tabs">${tabs.map(([id, label]) =>
             `<button class="tr-tab${state.tab == id ? " on" : ""}" data-pe="tab" data-tab="${id}">${label}</button>`).join("")}
@@ -46,17 +45,19 @@ async function _view() {
         <div class="pe-view" id="pe-view">${states.loading({rows: 5})}</div>
     </div>`;
     for (const button of root.querySelectorAll('[data-pe="tab"]'))
-        button.addEventListener("click", _ => {state.tab = button.getAttribute("data-tab"); _view();});
+        button.addEventListener("click", _ => _navigate(button.dataset.tab));
 
     const view = root.querySelector("#pe-view");
     try {
+        if (state.tab == "invite") return await renderInvitations(view, _peopleAPI, state.selectedBatch);
+        if (state.tab == "import_people") return await renderImport(view, _peopleAPI, state.peopleImport,
+            batch => _navigate("invite", batch), () => {state.status = null;});
         if (!state.status) {
             const response = await _rest("status", {});
-            if (!response) return;
+            if (!response) throw new Error("The setup service did not respond.");
             state.status = response;
         }
         if (state.tab == "checklist") return _checklist(view);
-        if (state.tab == "import_people") return _importPeople(view);
         return _importBalances(view);
     } catch (err) {
         view.innerHTML = states.error({title: "Couldn't load setup",
@@ -85,6 +86,7 @@ function _checklist(root) {
                             step.required ? ` <span class="pe-req">Required</span>` : ""}</div>
                         ${step.reason ? `<div class="sm t3">${states.esc(step.reason)}</div>` : ""}
                     </div>
+                    ${["import_people", "invite", "import_balances"].includes(step.step) ? `<button class="btn sm" data-go="${step.step}">Open</button>` : ""}
                     ${step.status != "done" ? `<div class="row" style="gap:6px">
                         <button class="btn sm" data-pe-mark="${states.esc(step.step)}" data-status="done">Mark done</button>
                         ${!step.required ? `<button class="btn sm" data-pe-mark="${states.esc(step.step)}" data-status="deferred">Defer</button>` : ""}
@@ -110,6 +112,7 @@ function _checklist(root) {
                 _hm(metrics.time_to_first_clock_in_seconds) : "Not yet — nobody has clocked in."}</div>
         </div>`;
 
+    for (const button of root.querySelectorAll("[data-go]")) button.onclick = () => _navigate(button.dataset.go);
     for (const button of root.querySelectorAll("[data-pe-mark]"))
         button.addEventListener("click", async _ => {
             const step = button.getAttribute("data-pe-mark"), status = button.getAttribute("data-status");
@@ -123,28 +126,20 @@ function _checklist(root) {
 // import people (B6)
 // ---------------------------------------------------------------------------
 
-function _importPeople(root) {
-    const imp = state.peopleImport;
-    root.innerHTML = `
-        <div class="pe-card">
-            <div class="up t3">Import people</div>
-            <div class="sm t3 mt">CSV with a header row: <span class="mono xs">${PEOPLE_COLUMNS.join(",")}</span>.
-                employment_status defaults to active; manager_email is optional.
-                Historical time and leave are deliberately not imported — the opening balance below is the boundary.</div>
-            <textarea class="inp pe-csv" id="pe-people-csv" rows="8"
-                placeholder="email,display_name,start_date,jurisdiction,contract_type&#10;jane@acme.test,Jane Doe,2026-09-01,IN,employee">${states.esc(imp.text)}</textarea>
-            <div class="row" style="gap:8px;margin-top:8px">
-                <button class="btn pri" data-pe="preview">Preview</button>
-                ${imp.preview?.ok_rows ? `<button class="btn" data-pe="commit">Commit ${imp.preview.ok_rows} row${imp.preview.ok_rows == 1 ? "" : "s"}</button>` : ""}
-            </div>
-            <div id="pe-people-result">${imp.preview ? _resultHTML(imp.preview) : ""}</div>
-            ${imp.batch ? _batchHTML(imp.batch) : ""}
-        </div>`;
+function _navigate(tab, batch) {
+    state.tab = tab;
+    state.selectedBatch = batch;
+    if (tab == "checklist") state.status = null;
+    return _view();
+}
 
-    root.querySelector("#pe-people-csv").addEventListener("input", event => imp.text = event.target.value);
-    root.querySelector('[data-pe="preview"]').addEventListener("click", _ => _runImport("people", root, false));
-    root.querySelector('[data-pe="commit"]')?.addEventListener("click", _ => _runImport("people", root, true));
-    root.querySelector('[data-pe="rollback"]')?.addEventListener("click", _ => _rollback("people", root));
+async function _peopleAPI(op, extra={}) {
+    // The GET adapter converts arrays to strings. POST keeps nested lists
+    // intact and out of URLs, access logs and browser history.
+    const response = await apimanager.rest(`${APP_CONSTANTS.API_PATH}/peopleimport`, "POST", {op, ..._me(), ...extra}, true);
+    if (!response?.result) throw new Error(response?.reason || "The import service did not respond.");
+    if (op == "invite") state.peopleImport.batch = null;
+    return response;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,29 +168,20 @@ function _importBalances(root) {
 
     root.querySelector("#pe-cutover").addEventListener("change", event => imp.cutover = event.target.value);
     root.querySelector("#pe-balances-csv").addEventListener("input", event => imp.text = event.target.value);
-    root.querySelector('[data-pe="preview"]').addEventListener("click", _ => _runImport("balances", root, false));
-    root.querySelector('[data-pe="commit"]')?.addEventListener("click", _ => _runImport("balances", root, true));
-    root.querySelector('[data-pe="rollback"]')?.addEventListener("click", _ => _rollback("balances", root));
+    root.querySelector('[data-pe="preview"]').addEventListener("click", _ => _runBalances(root, false));
+    root.querySelector('[data-pe="commit"]')?.addEventListener("click", _ => _runBalances(root, true));
+    root.querySelector('[data-pe="rollback"]')?.addEventListener("click", _ => _rollbackBalances(root));
 }
 
 // ---------------------------------------------------------------------------
-// shared: preview/commit, rollback, and the CSV parser
+// opening balances preview, commit and rollback
 // ---------------------------------------------------------------------------
 
-async function _runImport(kind, root, commit) {
-    const imp = kind == "people" ? state.peopleImport : state.balancesImport;
-    const rows = kind == "people" ? _parseCSV(imp.text, PEOPLE_COLUMNS) :
-        _parseCSV(imp.text, BALANCE_COLUMNS).map(row => ({...row, days: Number(row.days)}));
+async function _runBalances(root, commit) {
+    const imp = state.balancesImport;
+    const rows = _parseCSV(imp.text, BALANCE_COLUMNS).map(row => ({...row, days: Number(row.days)}));
     if (!rows.length) {states.toast({message: "Paste at least one data row under the header."}); return;}
-
-    const op = kind == "people" ? "import_people" : "import_balances";
-    const extra = {rows: JSON.stringify(rows), source: "csv", commit};   // the array is pre-serialized —
-    // apiman's GET encoder turns a raw array of objects into repeated same-named query params, and the
-    // server's query decoder collapses repeated keys onto one, silently keeping only the last row. A
-    // single JSON string sidesteps that path entirely and survives the round trip intact.
-    if (kind == "balances") extra.cutover_date = imp.cutover;
-
-    const response = await _rest(op, extra);
+    const response = await _rest("import_balances", {rows, source: "csv", commit, cutover_date: imp.cutover});
     if (!response) return;
 
     imp.preview = response;
@@ -204,11 +190,11 @@ async function _runImport(kind, root, commit) {
         states.toast({message: `Imported ${response.ok_rows} row${response.ok_rows == 1 ? "" : "s"}.`});
         state.status = null;      // the checklist and health derive from this data
     }
-    kind == "people" ? _importPeople(root) : _importBalances(root);
+    _importBalances(root);
 }
 
-async function _rollback(kind, root) {
-    const imp = kind == "people" ? state.peopleImport : state.balancesImport;
+async function _rollbackBalances(root) {
+    const imp = state.balancesImport;
     if (!imp.batch) return;
     const confirmed = await states.confirmDestructive({title: "Roll back this import?",
         body: `${imp.batch.ok_rows} imported row${imp.batch.ok_rows == 1 ? "" : "s"} will be removed whole.`,
@@ -219,7 +205,7 @@ async function _rollback(kind, root) {
     states.toast({message: "Import rolled back."});
     imp.batch = null; imp.preview = null; imp.text = "";
     state.status = null;
-    kind == "people" ? _importPeople(root) : _importBalances(root);
+    _importBalances(root);
 }
 
 const _resultHTML = preview => `

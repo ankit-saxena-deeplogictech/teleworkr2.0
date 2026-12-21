@@ -21,6 +21,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+const {isDeepStrictEqual} = require("node:util");
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
@@ -78,6 +79,14 @@ exports.setupStatusAsync = async function(org_id) {
         "SELECT COUNT(*) AS c FROM opening_balance_entry WHERE org_id=?", [org_id]))[0].c;
     const idpCount = (await dblayer.getQueryOrThrow(
         "SELECT COUNT(*) AS c FROM employment WHERE org_id=? AND source='idp'", [org_id]))[0].c;
+    const invitations = (await dblayer.getQueryOrThrow(
+        `SELECT COUNT(*) AS eligible, COUNT(i.person_id) AS started,
+            SUM(CASE WHEN i.status IN ('sent','link_ready') THEN 1 ELSE 0 END) AS ready
+         FROM employment e JOIN person p ON p.person_id=e.person_id
+         JOIN import_batch b ON b.import_batch_id=p.import_batch_id AND b.org_id=e.org_id AND b.status='committed'
+         LEFT JOIN people_invite i ON i.org_id=e.org_id AND i.person_id=p.person_id
+         WHERE e.org_id=? AND e.valid_to IS NULL
+            AND e.status IN ('active','probation','notice')`, [org_id]))[0];
     const firstEvent = (await dblayer.getQueryOrThrow(
         "SELECT MIN(recorded_at) AS first FROM time_entry_event WHERE org_id=?", [org_id]))[0].first;
 
@@ -95,7 +104,10 @@ exports.setupStatusAsync = async function(org_id) {
             case "working_windows": return peopleCount == 0 ? {status: "not_started", reason: "People first."} :
                 (windowsCount >= peopleCount ? {status: "done"} :
                     {status: "in_progress", reason: `${peopleCount - windowsCount} of ${peopleCount} people have no confirmed window.`});
-            case "invite": return {status: "not_started", reason: step.defer_consequence};
+            case "invite":
+                if (!invitations.started) return {status: "not_started", reason: step.defer_consequence};
+                if (invitations.ready == invitations.eligible) return {status: "done"};
+                return {status: "in_progress", reason: `${invitations.ready} of ${invitations.eligible} invitations sent or ready to share.`};
         }
     };
 
@@ -172,24 +184,38 @@ exports.markStepAsync = async function(request) {
  * reasons and can be re-run (B5). A duplicate email needs a decision, not a
  * guess, so it is a failure, not a merge.
  *
- * @param {object} request {org_id, actor_person_id, rows, source, commit}
+ * @param {object} request {org_id, actor_person_id, rows, source, commit, expected_valid, push_id}
  * @returns {object} {batch_id, total_rows, ok_rows, failures, warnings}
  */
 exports.importPeopleAsync = async function(request) {
     await permissions.requireAsync({org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "people.import"});
 
-    const {valid, failures, warnings} = await _reviewPeopleAsync(request.org_id, request.rows);
-    if (!request.commit) return {batch_id: null, status: "preview", total_rows: request.rows.length,
-        ok_rows: valid.length, failures, warnings};
-
-    const batch = {import_batch_id: serverutils.generateUUID(false), org_id: request.org_id,
-        kind: "people", source: request.source || "csv", status: "committed",
-        total_rows: request.rows.length, ok_rows: valid.length,
-        failures: JSON.stringify(failures), warnings: JSON.stringify(warnings),
-        created_at: _now(), committed_at: _now(), created_by: request.actor_person_id};
+    if (!Array.isArray(request.rows)) throw new Error("Provide a list of people to import.");
+    const source = request.source || "csv";
+    if (!["manual", "csv", "idp"].includes(source)) throw new Error("Unknown people import source.");
+    if (!request.commit) {
+        const review = await _reviewPeopleAsync(request.org_id, request.rows, dblayer.getQueryOrThrow);
+        return {...review, batch_id: null, status: "preview", total_rows: request.rows.length,
+            ok_rows: review.valid.length};
+    }
 
     return await dblayer.runInTransactionAsync(async exec => {
+        // Resolve emails and org membership again on the same connection as the inserts.
+        const {valid, failures, warnings} = await _reviewPeopleAsync(request.org_id, request.rows, exec.getQuery);
+        if (request.expected_valid !== undefined && !isDeepStrictEqual(valid, request.expected_valid))
+            throw new Error("The import changed since the dry run. Review it again before importing.");
+        if (request.push_id) {
+            const push = await exec.getQuery(
+                "SELECT 1 FROM people_idp_push WHERE org_id=? AND push_id=? AND expires_at>?",
+                [request.org_id, request.push_id, _now()]);
+            if (!push.length) throw new Error("This IdP push expired or was already imported. Refresh the list.");
+            await exec.runCmd("DELETE FROM people_idp_push WHERE org_id=? AND push_id=?", [request.org_id, request.push_id]);
+        }
+        const batch = {import_batch_id: serverutils.generateUUID(false), org_id: request.org_id,
+            kind: "people", source, status: "committed", total_rows: request.rows.length, ok_rows: valid.length,
+            failures: JSON.stringify(failures), warnings: JSON.stringify(warnings),
+            created_at: _now(), committed_at: _now(), created_by: request.actor_person_id};
         await exec.runCmd(`INSERT INTO import_batch (import_batch_id, org_id, kind, source, status,
             total_rows, ok_rows, failures, warnings, created_at, created_by, committed_at)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -197,14 +223,29 @@ exports.importPeopleAsync = async function(request) {
                 batch.total_rows, batch.ok_rows, batch.failures, batch.warnings,
                 batch.created_at, batch.created_by, batch.committed_at]);
 
+        if (valid.some(row => WORKING_STATUSES.includes(row.employment_status))) {
+            const {employee} = await permissions.ensureBuiltinRolesAsync(request.org_id, exec);
+            if (!employee.is_builtin) throw new Error("The built-in employee role is required for onboarding.");
+        }
+        // Create all people first so a manager may appear after their reports.
+        const ids = new Map();
         for (const row of valid) {
             const person = await spine.createPersonAsync({email: row.email, display_name: row.display_name,
-                source: batch.source, imported_at: _now(), import_batch_id: batch.import_batch_id}, exec);
-            await spine.recordEmploymentAsync({org_id: request.org_id, person_id: person.person_id,
-                status: row.employment_status, jurisdiction: row.jurisdiction,
-                manager_person_id: row.manager_person_id || null, contract_type: row.contract_type,
-                valid_from: row.start_date, source: batch.source, recorded_by: request.actor_person_id,
+                home_timezone: row.home_timezone, source, imported_at: batch.committed_at,
                 import_batch_id: batch.import_batch_id}, exec);
+            ids.set(row.email, person.person_id);
+        }
+        for (const row of valid) {
+            const person_id = ids.get(row.email);
+            await spine.recordEmploymentAsync({org_id: request.org_id, person_id,
+                status: row.employment_status, jurisdiction: row.jurisdiction,
+                manager_person_id: row.manager_in_batch ? ids.get(row.manager_email) : row.manager_person_id,
+                contract_type: row.contract_type,
+                valid_from: row.start_date, source, recorded_by: request.actor_person_id,
+                import_batch_id: batch.import_batch_id}, exec);
+            if (WORKING_STATUSES.includes(row.employment_status))
+                await permissions.assignRoleAsync(request.org_id, person_id, "employee",
+                    {granted_by: request.actor_person_id, valid_from: row.start_date}, exec);
         }
 
         await audit.insertEntryViaAsync(exec, {org_id: request.org_id, action: "people.imported",
@@ -219,45 +260,108 @@ exports.importPeopleAsync = async function(request) {
     });
 }
 
-async function _reviewPeopleAsync(org_id, rows) {
-    const valid = [], failures = [], warnings = [];
-    const seenEmails = new Set();
-    const jurisdictions = new Set();
-    let index = 0;
+const WORKING_STATUSES = ["active", "probation", "notice"];
+const _text = value => typeof value == "string" ? value.trim() : "";
+const _email = value => _text(value).toLowerCase();
+const _validEmail = value => value.length <= 254 && !value.includes("..") &&
+    /^[^\s@,;<>.][^\s@,;<>]*(?<!\.)@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9][a-z0-9-]*[a-z0-9]$/i.test(value);
 
-    for (const row of rows) {
-        index++;
-        const email = (row.email||"").trim().toLowerCase();
-        const fail = reason => failures.push({row: index, reason});
+// Read only addresses in this import. A person can be global, but the manager
+// must have an eligible employment here. Never return another org's person id.
+async function _existingAsync(org_id, rows, query) {
+    const emails = [...new Set(rows.flatMap(row => [_email(row?.email), _email(row?.manager_email)]).filter(Boolean))];
+    const existing = new Map();
+    for (let offset = 0; offset < emails.length; offset += 400) {
+        const part = emails.slice(offset, offset + 400);
+        const people = await query(
+            `SELECT LOWER(TRIM(p.email)) AS email, e.person_id, e.status FROM person p
+                LEFT JOIN employment e ON e.person_id=p.person_id AND e.org_id=? AND e.valid_to IS NULL
+                WHERE LOWER(TRIM(p.email)) IN (${part.map(_ => "?").join(",")})`, [org_id, ...part]);
+        for (const person of people) existing.set(person.email, person);
+    }
+    return existing;
+}
 
-        if (!email) {fail("Missing email."); continue;}
-        if (seenEmails.has(email)) {fail(`Duplicate email ${email} in this file.`); continue;}
-        seenEmails.add(email);
-        if (!row.display_name) {fail("Missing display_name."); continue;}
-        if (!row.start_date || !ISO_DATE.test(row.start_date)) {fail("start_date must be an ISO calendar date."); continue;}
-        if (!row.jurisdiction) {fail("Missing jurisdiction."); continue;}
-        if (!row.contract_type) {fail("Missing contract_type."); continue;}
-        const status = row.employment_status || "active";
-        if (!identity.EMPLOYMENT_STATUSES.includes(status)) {
-            fail(`Unknown employment_status ${JSON.stringify(row.employment_status)}.`); continue;}
-        if (await spine.getPersonByEmailAsync(email)) {
-            fail(`Duplicate email ${email} — an existing person. Needs a decision, not a guess (B6).`); continue;}
-
-        const entry = {email, display_name: row.display_name, start_date: row.start_date,
-            jurisdiction: row.jurisdiction, contract_type: row.contract_type,
-            employment_status: status, manager_person_id: null};
-        if (row.manager_email) {
-            const manager = await spine.getPersonByEmailAsync(row.manager_email.toLowerCase());
-            if (manager) entry.manager_person_id = manager.person_id;
-            else warnings.push({row: index, reason: `Manager ${row.manager_email} is not present — imported unassigned, flagged.`});
+// Mark every member of a cycle. A report outside the cycle remains eligible
+// and gets the usual warning about its missing manager.
+function _cyclicManagers(byEmail) {
+    const visited = new Set(), cycles = new Set();
+    for (const email of byEmail.keys()) {
+        const path = new Set();
+        let next = email;
+        while (byEmail.has(next) && !visited.has(next)) {
+            path.add(next);
+            visited.add(next);
+            next = byEmail.get(next).manager_email;
         }
+        while (path.has(next) && !cycles.has(next)) {
+            cycles.add(next);
+            next = byEmail.get(next).manager_email;
+        }
+    }
+    return cycles;
+}
+
+async function _reviewPeopleAsync(org_id, rows, query) {
+    const existing = await _existingAsync(org_id, rows, query);
+    const byEmail = new Map(), seen = new Set();
+    const failures = [], warnings = [], jurisdictions = new Set();
+    for (const [i, input] of rows.entries()) {
+        const row = i + 1;
+        const fail = reason => failures.push({row, reason});
+        if (!input || typeof input != "object" || Array.isArray(input)) {fail("Invalid person row."); continue;}
+        const invalid = ["employment_status", "manager_email", "home_timezone"].find(key =>
+            input[key] != null && typeof input[key] != "string");
+        if (invalid) {fail(`${invalid} must be text.`); continue;}
+        const email = _email(input.email);
+        if (!email) {fail("Missing email."); continue;}
+        if (!_validEmail(email)) {fail("Invalid email."); continue;}
+        if (seen.has(email)) {fail(`Duplicate email ${email} in this file.`); continue;}
+        seen.add(email);
+        if (existing.has(email)) {fail(`Duplicate email ${email} — an existing person. Review this row.`); continue;}
+        const display_name = _text(input.display_name), start_date = _text(input.start_date);
+        const jurisdiction = _text(input.jurisdiction), contract_type = _text(input.contract_type);
+        const employment_status = _text(input.employment_status).toLowerCase() || "active";
+        const manager_email = _email(input.manager_email) || null;
+        const home_timezone = _text(input.home_timezone) || null;
+        if (!display_name) {fail("Missing display_name."); continue;}
+        if (!ISO_DATE.test(start_date) || !Number.isFinite(Date.parse(start_date)) ||
+            new Date(start_date).toISOString().slice(0, 10) !== start_date) {
+            fail("start_date must be a valid ISO calendar date."); continue;
+        }
+        if (!jurisdiction) {fail("Missing jurisdiction."); continue;}
+        if (!contract_type) {fail("Missing contract_type."); continue;}
+        if (!identity.EMPLOYMENT_STATUSES.includes(employment_status)) {
+            fail(`Unknown employment_status ${employment_status}.`); continue;
+        }
+        if (manager_email && !_validEmail(manager_email)) {fail("Invalid manager_email."); continue;}
+        if (home_timezone) {
+            try {new Intl.DateTimeFormat("en-US", {timeZone: home_timezone});}
+            catch {fail("home_timezone must be a valid IANA timezone."); continue;}
+        }
+        byEmail.set(email, {row, email, display_name, start_date, jurisdiction, contract_type,
+            employment_status, manager_email, manager_person_id: null, home_timezone});
+    }
+    for (const email of _cyclicManagers(byEmail)) {
+        failures.push({row: byEmail.get(email).row, reason: "Circular manager relationship."});
+        byEmail.delete(email);
+    }
+    const valid = [...byEmail.values()];
+    for (const row of valid) {
         jurisdictions.add(row.jurisdiction);
-        valid.push(entry);
+        const email = row.manager_email;
+        if (!email) continue;
+        const manager = existing.get(email);
+        if (WORKING_STATUSES.includes(manager?.status)) row.manager_person_id = manager.person_id;
+        else if (WORKING_STATUSES.includes(byEmail.get(email)?.employment_status)) row.manager_in_batch = true;
+        else warnings.push({row: row.row, reason: `Manager ${email} is unavailable in this organization. Imported unassigned.`});
     }
 
+    const scopes = await query("SELECT scope_key FROM leave_policy_pointer WHERE org_id=?", [org_id]);
+    for (const scope of scopes) jurisdictions.delete(scope.scope_key.split("|")[0]);
     for (const jurisdiction of jurisdictions) warnings.push(
-        {row: null, reason: `No leave policy exists for ${jurisdiction} yet — leave will refuse for these people until one is published (A8).`});
-    return {valid, failures, warnings};
+        {row: null, reason: `No leave policy exists for ${jurisdiction} yet. Publish one before requesting leave.`});
+    return {valid, failures: failures.sort((a,b) => a.row - b.row), warnings};
 }
 
 /**
@@ -344,12 +448,32 @@ exports.rollbackImportAsync = async function(request) {
             "The 24-hour rollback window has closed. The imported data has been in place too long.");
 
         if (batch.kind == "people") {
-            const used = await exec.getQuery(
-                `SELECT COUNT(*) AS c FROM time_entry_event t JOIN person p ON p.person_id=t.person_id
-                    WHERE p.import_batch_id=? AND t.recorded_at >= ?`,
-                [batch.import_batch_id, batch.committed_at]);
-            if (used[0].c > 0) throw new Error(
-                "Time has been recorded against the imported people. Rollback is no longer offered because it would destroy real records.");
+            const [used] = await exec.getQuery(
+                `WITH imported AS (SELECT person_id FROM person WHERE import_batch_id=?)
+                 SELECT 1 FROM people_invite WHERE import_batch_id=?
+                 UNION ALL SELECT 1 FROM session WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM working_window WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM time_entry_event WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM task WHERE assignee_person_id IN imported OR created_by IN imported
+                 UNION ALL SELECT 1 FROM opening_balance_entry WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM leave_request WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM leave_ledger_entry WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM course_assignment WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM survey_invitation WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM chat_member WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM notification WHERE recipient_person_id IN imported
+                 UNION ALL SELECT 1 FROM employment WHERE (person_id IN imported OR manager_person_id IN imported)
+                    AND (import_batch_id IS NULL OR import_batch_id != ?)
+                 UNION ALL SELECT 1 FROM capability_grant WHERE person_id IN imported
+                    AND (org_id != ? OR source_role IS NULL OR source_role != 'employee'
+                        OR granted_by IS NULL OR granted_by != ? OR revoked_at IS NOT NULL OR last_used_at IS NOT NULL)
+                 LIMIT 1`, [batch.import_batch_id, batch.import_batch_id, batch.import_batch_id, batch.org_id, batch.created_by]);
+            if (used) throw new Error(
+                "People in this import have invitations, account activity or related data. Rollback would destroy real records.");
+            await exec.runCmd(
+                `DELETE FROM capability_grant WHERE org_id=? AND source_role='employee'
+                    AND person_id IN (SELECT person_id FROM person WHERE import_batch_id=?)`,
+                [batch.org_id, batch.import_batch_id]);
             await exec.runCmd("DELETE FROM employment WHERE import_batch_id=?", [batch.import_batch_id]);
             await exec.runCmd("DELETE FROM person WHERE import_batch_id=?", [batch.import_batch_id]);
         } else {
