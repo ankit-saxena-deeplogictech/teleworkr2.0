@@ -4,6 +4,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -12,7 +13,7 @@ const API = "officedays";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 
-const STATUS_LABELS = {home: "Home", office: "Office", elsewhere: "Elsewhere"};
+const STATUS_LABELS = {home: trUI("Home"), office: trUI("Office"), elsewhere: trUI("Elsewhere")};
 
 let state = null;
 
@@ -36,7 +37,7 @@ async function _view() {
         _render(root, data);
     } catch (err) {
         if (!root.isConnected || !root.querySelector(".od")) return;
-        root.innerHTML = states.error({title: "Couldn't load Office days", what: err.message});
+        root.innerHTML = states.error({title: trUI("Couldn't load Office days"), what: err.message});
         states.bind(root, {retry: _view});
     }
 }
@@ -44,22 +45,22 @@ async function _view() {
 function _render(root, data) {
     root.innerHTML = `<div class="page od">
         <div class="od-head">
-            <button class="btn sm" aria-label="Previous week" data-od="prev">‹</button>
+            <button class="btn sm" aria-label="${trUI("Previous week")}" data-od="prev">‹</button>
             <div class="grow od-week">
-                <div class="up t3">Office days</div>
+                <div class="up t3">${trUI("Office days")}</div>
                 <div class="sm t2">${_dateRange(state.weekStart)}</div>
             </div>
-            <button class="btn sm" aria-label="Next week" data-od="next">›</button>
+            <button class="btn sm" aria-label="${trUI("Next week")}" data-od="next">›</button>
         </div>
 
         <div class="od-stats">
-            <div class="tr-card"><span class="up t3">Your office days</span><b>${data.my_days} / ${data.days.length}</b></div>
-            <div class="tr-card"><span class="up t3">Team average</span><b>${Number(data.team_average).toFixed(1)} days</b></div>
-            <div class="tr-card"><span class="up t3">Desks free · ${_shortDate(state.date)}</span>
+            <div class="tr-card"><span class="up t3">${trUI("Your office days")}</span><b>${data.my_days} / ${data.days.length}</b></div>
+            <div class="tr-card"><span class="up t3">${trUI("Team average")}</span><b>${trUI`${Number(data.team_average).toFixed(1)} days`}</b></div>
+            <div class="tr-card"><span class="up t3">${trUI`Desks free · ${_shortDate(state.date)}`}</span>
                 <b>${data.office ? data.office.capacity[state.date].available + " / " + data.office.capacity[state.date].total : "—"}</b></div>
         </div>
         <div class="tr-card od-schedule">
-            <div class="sm t2">Select a day in your row to set your work location.</div>
+            <div class="sm t2">${trUI("Select a day in your row to set your work location.")}</div>
             <div class="od-grid od-header">
                 <span></span>
                 ${data.days.map(d => `<span class="t3 xs up">${_shortDate(d)}</span>`).join("")}
@@ -72,8 +73,8 @@ function _render(root, data) {
         ${_deskPanel(data)}
         ${data.can_configure ? _officeSetup(data.office) : ""}
         ${data.co_location.length ? `<div class="tr-panel" style="margin-top:10px">
-            ${data.co_location.map(c => `<p class="sm">You and ${states.esc(c.with.join(", "))} are in the
-                office on ${states.esc(_shortDate(c.date))}.</p>`).join("")}
+            ${data.co_location.map(c => `<p class="sm">${trUI`You and ${states.esc(c.with.join(", "))} are in the
+                office on ${states.esc(_shortDate(c.date))}.`}</p>`).join("")}
         </div>` : ""}
     </div>`;
     _wire(root, data);
@@ -82,7 +83,7 @@ function _render(root, data) {
 
 function _personRowHtml(person, days) {
     return `<div class="od-grid od-row">
-        <span class="sm od-name">${states.esc(person.display_name)}${person.is_self ? " (you)" : ""}</span>
+        <span class="sm od-name">${states.esc(person.display_name)}${person.is_self ? trUI(" (you)") : ""}</span>
         ${days.map(d => _cellHtml(person, d)).join("")}
     </div>`;
 }
@@ -92,7 +93,7 @@ function _cellHtml(person, date) {
     const chip = entry ? `<span class="od-chip ${entry.status}">${STATUS_LABELS[entry.status]}${
         entry.location ? ` · ${states.esc(entry.location)}` : ""}</span>` : `<span class="t3 xs">—</span>`;
     if (!person.is_self) return `<span class="od-cell">${chip}</span>`;
-    return `<button class="od-cell od-cell-self" data-od="cell" aria-label="Edit ${_shortDate(date)}" data-date="${states.esc(date)}">${chip}</button>`;
+    return `<button class="od-cell od-cell-self" data-od="cell" aria-label="${trUI`Edit ${_shortDate(date)}`}" data-date="${states.esc(date)}">${chip}</button>`;
 }
 
 function _editPanelHtml(data) {
@@ -100,51 +101,51 @@ function _editPanelHtml(data) {
     const booking = data.office?.bookings[state.editingDate];
     return `<div class="tr-panel" style="margin-top:10px">
         <div class="up t3">${states.esc(_shortDate(state.editingDate))}</div>
-        ${booking && booking.status != "released" ? '<p class="sm">Changing to Home or Elsewhere releases your desk.</p>' : ""}
+        ${booking && booking.status != "released" ? `<p class="sm">${trUI("Changing to Home or Elsewhere releases your desk.")}</p>` : ""}
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <select class="inp" id="od-status">
                 ${["home", "office", "elsewhere"].map(s => `<option value="${s}"${entry?.status == s ? " selected" : ""}>${STATUS_LABELS[s]}</option>`).join("")}
             </select>
-            <input class="inp grow" id="od-location" placeholder="Where, optional — e.g. SF, LDN" value="${states.esc(entry?.location || "")}">
-            <button class="btn sm pri" data-od="save">Save</button>
-            <button class="btn sm" data-od="cancel-edit">Cancel</button>
+            <input class="inp grow" id="od-location" placeholder="${trUI("Where, optional — e.g. SF, LDN")}" value="${states.esc(entry?.location || "")}">
+            <button class="btn sm pri" data-od="save">${trUI("Save")}</button>
+            <button class="btn sm" data-od="cancel-edit">${trUI("Cancel")}</button>
         </div>
     </div>`;
 }
 
 function _deskPanel(data) {
     const office = data.office;
-    if (!office) return `<div class="tr-card"><b>No office configured</b>
-        <p class="sm t2">You can still set your location for each day. Desk booking needs an office and desk list.</p></div>`;
+    if (!office) return `<div class="tr-card"><b>${trUI("No office configured")}</b>
+        <p class="sm t2">${trUI("You can still set your location for each day. Desk booking needs an office and desk list.")}</p></div>`;
     const date = state.date;
     const capacity = office.capacity[date], mine = office.bookings[date];
     const active = mine && mine.status != "released";
     return `<div class="tr-card">
         <div class="row wrap"><b>${states.esc(office.name)}</b>
             <span class="sm t2">${states.esc(office.timezone)}${office.release_time ?
-                " · Check in by " + states.esc(office.release_time) + " or your desk will be released." : ""}</span></div>
+                trUI(" · Check in by ") + states.esc(office.release_time) + trUI(" or your desk will be released.") : ""}</span></div>
         <div class="od-dates">${data.days.map(d => {
             const day = office.capacity[d];
             return `<button class="btn" data-od="date" data-date="${d}" aria-pressed="${date == d}">
-                ${_shortDate(d)}<b>${day.available ? day.available + " / " + day.total + " free" : "At capacity"}</b></button>`;
+                ${_shortDate(d)}<b>${day.available ? day.available + " / " + day.total + " free" : trUI("At capacity")}</b></button>`;
         }).join("")}</div>
-        ${mine ? `<div class="row wrap od-booking"><b>Desk ${states.esc(mine.label)}</b>
-            ${mine.status == "released" ? "Automatically released" : mine.status == "checked_in" ? "Checked in" : "Reserved"}
+        ${mine ? `<div class="row wrap od-booking"><b>${trUI`Desk ${states.esc(mine.label)}`}</b>
+            ${mine.status == "released" ? trUI("Automatically released") : mine.status == "checked_in" ? trUI("Checked in") : trUI("Reserved")}
             ${active && capacity.bookable ? `
-                ${capacity.can_check_in && mine.status == "reserved" ? '<button class="btn pri" data-od="check_in">Check in</button>' : ""}
-                <button class="btn" data-od="cancel_desk">Cancel booking</button>` : ""}</div>` : ""}
-        <div class="row wrap"><strong class="sm">${_shortDate(date)} · Desks</strong>
-            <span class="sm t2">${!capacity.bookable ? "Past date" : !capacity.available ?
-                "Office at capacity" : capacity.requires_check_in ? "Book only if you are at the office now." :
-                "Booking sets your location to Office."}</span></div>
+                ${capacity.can_check_in && mine.status == "reserved" ? `<button class="btn pri" data-od="check_in">${trUI("Check in")}</button>` : ""}
+                <button class="btn" data-od="cancel_desk">${trUI("Cancel booking")}</button>` : ""}</div>` : ""}
+        <div class="row wrap"><strong class="sm">${trUI`${_shortDate(date)} · Desks`}</strong>
+            <span class="sm t2">${!capacity.bookable ? trUI("Past date") : !capacity.available ?
+                trUI("Office at capacity") : capacity.requires_check_in ? trUI("Book only if you are at the office now.") :
+                trUI("Booking sets your location to Office.")}</span></div>
         <div class="od-desks">${office.desks.map(desk => {
             const free = desk.available.includes(date);
             return `<div class="od-desk"><div class="grow"><b>${states.esc(desk.label)}</b>
-                <div class="sm t2">${states.esc(desk.facilities || "No facilities listed")}</div></div>
+                <div class="sm t2">${states.esc(desk.facilities || trUI("No facilities listed"))}</div></div>
                 ${free && capacity.bookable && !active ?
                     `<button class="btn pri" data-od="book_desk" data-id="${states.esc(desk.desk_id)}">
-                        ${capacity.requires_check_in ? "Book and check in" : "Book desk"}</button>` :
-                    `<span class="sm">${free ? "Available" : active && desk.desk_id == mine.desk_id ? "Your desk" : "Booked"}</span>`}
+                        ${capacity.requires_check_in ? trUI("Book and check in") : trUI("Book desk")}</button>` :
+                    `<span class="sm">${free ? trUI("Available") : active && desk.desk_id == mine.desk_id ? trUI("Your desk") : trUI("Booked")}</span>`}
             </div>`;
         }).join("")}</div>
     </div>`;
@@ -152,23 +153,23 @@ function _deskPanel(data) {
 
 function _deskInputs(desk = {}) {
     return `<div class="row wrap od-inputs">
-        <input class="inp" required placeholder="Desk label" aria-label="Desk label" value="${states.esc(desk.label || "")}">
-        <input class="inp grow" placeholder="Facilities" aria-label="Facilities" value="${states.esc(desk.facilities || "")}">
-        <button type="button" class="btn" data-od="remove">Remove</button></div>`;
+        <input class="inp" required placeholder="${trUI("Desk label")}" aria-label="${trUI("Desk label")}" value="${states.esc(desk.label || "")}">
+        <input class="inp grow" placeholder="${trUI("Facilities")}" aria-label="${trUI("Facilities")}" value="${states.esc(desk.facilities || "")}">
+        <button type="button" class="btn" data-od="remove">${trUI("Remove")}</button></div>`;
 }
 
 function _officeSetup(office) {
-    return `<details class="tr-card"><summary>Configure office</summary><form id="od-setup">
+    return `<details class="tr-card"><summary>${trUI("Configure office")}</summary><form id="od-setup">
         <div class="row wrap od-inputs">
-            <label>Office name <input class="inp" name="office" required value="${states.esc(office?.name || "")}"></label>
-            <label>Time zone <input class="inp" name="timezone" required value="${states.esc(office?.timezone ||
+            <label>${trUI("Office name")} <input class="inp" name="office" required value="${states.esc(office?.name || "")}"></label>
+            <label>${trUI("Time zone")} <input class="inp" name="timezone" required value="${states.esc(office?.timezone ||
                 Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label>
-            <label>Release unclaimed desks at <input class="inp" type="time" name="release" value="${states.esc(office?.release_time || "")}"></label>
+            <label>${trUI("Release unclaimed desks at")} <input class="inp" type="time" name="release" value="${states.esc(office?.release_time || "")}"></label>
         </div>
-        <p class="sm t2">Leave the time blank to disable automatic release. Keep existing desk labels to preserve reservations.</p>
+        <p class="sm t2">${trUI("Leave the time blank to disable automatic release. Keep existing desk labels to preserve reservations.")}</p>
         <div id="od-desks">${(office?.desks || [{}]).map(_deskInputs).join("")}</div>
-        <div class="row od-inputs"><button type="button" class="btn" data-od="add">Add desk</button>
-            <button class="btn pri" type="submit">Save office</button></div></form></details>`;
+        <div class="row od-inputs"><button type="button" class="btn" data-od="add">${trUI("Add desk")}</button>
+            <button class="btn pri" type="submit">${trUI("Save office")}</button></div></form></details>`;
 }
 
 function _wireDesks(root, data) {
@@ -184,7 +185,7 @@ function _wireDesks(root, data) {
             const [label, facilities] = row.querySelectorAll("input");
             return {label: label.value.trim(), facilities: facilities.value.trim()};
         });
-        if (!desks.length) return states.toast({message: "Add at least one desk."});
+        if (!desks.length) return states.toast({message: trUI("Add at least one desk.")});
         await _save(root, "configure_office", {name: form.elements.office.value.trim(), timezone: form.elements.timezone.value.trim(),
             release_time: form.elements.release.value || null, desks});
     });
@@ -204,7 +205,7 @@ async function _save(root, op, payload) {
     try {
         await _rest(op, payload);
         if (!screen.isConnected) return;
-        states.toast({message: "Saved."});
+        states.toast({message: trUI("Saved.")});
         state.editingDate = null;
         await _view();
     } catch (err) {
@@ -254,15 +255,15 @@ const _dateFor = (weekStart, i) => {
     return d.toISOString().substring(0, 10);
 };
 const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {timeZone: "UTC", day: "numeric", month: "short"});
+    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {timeZone: "UTC", day: "numeric", month: "short"});
     return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 4))}`;
 };
-const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {timeZone: "UTC", weekday: "short", day: "numeric"});
+const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {timeZone: "UTC", weekday: "short", day: "numeric"});
 
 async function _rest(op, extra = {}) {
     const read = op == "week_status";
     const response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/" + API + (read ? "" : "post"),
         type: read ? "GET" : "POST", req: {op, ..._me(), ...extra}, sendToken: true, sendErrResp: true, timeout: 20000});
-    if (!response?.result) throw new Error(response?.reason || "The office service did not respond. Please try again.");
+    if (!response?.result) throw new Error(response?.reason || trUI("The office service did not respond. Please try again."));
     return response;
 }

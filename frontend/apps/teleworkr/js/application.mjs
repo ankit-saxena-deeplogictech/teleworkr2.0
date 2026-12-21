@@ -3,6 +3,7 @@
  * License: See enclosed license.txt file.
  */
 
+import {i18n} from "/framework/js/i18n.mjs";
 import {util} from "/framework/js/util.mjs";
 import {router} from "/framework/js/router.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -32,7 +33,11 @@ const init = async hostname => {
 
 const main = async (desiredURL, desiredData) => {
 	await _addPageLoadInterceptors(); await _readConfig(); await _registerComponents();
-	const decodedURL = new URL(desiredURL || router.decodeURL(window.location.href)), justURL = util.baseURL(decodedURL);
+	const language = i18n.getSessionLang();
+    document.documentElement.lang = language;
+    // Existing sessions may still cache the original sign-in-only bundle.
+    if (!(await i18n.getI18NObject(language)).Sections) await i18n.getI18NObject(language, true);
+    const decodedURL = new URL(desiredURL || router.decodeURL(window.location.href)), justURL = util.baseURL(decodedURL);
 
 	if (justURL == APP_CONSTANTS.INDEX_HTML) router.loadPage(APP_CONSTANTS.LOGIN_HTML);
 	else if (securityguard.isAllowed(justURL)) {

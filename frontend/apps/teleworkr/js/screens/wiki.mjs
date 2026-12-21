@@ -10,6 +10,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -46,9 +47,9 @@ async function _view() {
     const root = state.root;
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">
-            <button class="tr-tab${state.tab == "browse" ? " on" : ""}" data-wk="tab" data-tab="browse">Browse</button>
-            ${state.canPublishPublic ? `<button class="tr-tab${state.tab == "requests" ? " on" : ""}" data-wk="tab" data-tab="requests">Public requests</button>` : ""}
-            ${state.canPublishPublic ? `<button class="tr-tab${state.tab == "review" ? " on" : ""}" data-wk="tab" data-tab="review">Standing review</button>` : ""}
+            <button class="tr-tab${state.tab == "browse" ? " on" : ""}" data-wk="tab" data-tab="browse">${trUI("Browse")}</button>
+            ${state.canPublishPublic ? `<button class="tr-tab${state.tab == "requests" ? " on" : ""}" data-wk="tab" data-tab="requests">${trUI("Public requests")}</button>` : ""}
+            ${state.canPublishPublic ? `<button class="tr-tab${state.tab == "review" ? " on" : ""}" data-wk="tab" data-tab="review">${trUI("Standing review")}</button>` : ""}
         </div>
         <div class="tr-view" id="wk-view"></div>
     </div>`;
@@ -61,8 +62,8 @@ async function _view() {
         if (state.tab == "review" && state.canPublishPublic) return await _standingReview(view);
         return await _browse(view);
     } catch (err) {
-        view.innerHTML = states.error({title: "Couldn't load the wiki", what: err.message,
-            safe: "Nothing you have written is affected.", reference: `N-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        view.innerHTML = states.error({title: trUI("Couldn't load the wiki"), what: err.message,
+            safe: trUI("Nothing you have written is affected."), reference: `N-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _view()});
     }
 }
@@ -90,8 +91,8 @@ async function _browse(root) {
 }
 
 function _loadFailed(root) {
-    root.innerHTML = states.error({title: "Couldn't load the wiki", what: "Check your connection and try again.",
-        safe: "Your saved pages are unchanged."});
+    root.innerHTML = states.error({title: trUI("Couldn't load the wiki"), what: trUI("Check your connection and try again."),
+        safe: trUI("Your saved pages are unchanged.")});
     states.bind(root, {retry: () => _view()});
 }
 
@@ -102,9 +103,9 @@ function _renderBrowse(root, pages) {
                 ${state.spaces.map(s => `<option value="${states.esc(s.space_id)}"${
                     s.space_id == state.selectedSpaceId ? " selected" : ""}>${states.esc(s.name)}</option>`).join("")}
             </select>
-            <input class="inp" id="wk-search" placeholder="Search this space…" value="${states.esc(state.searchQuery)}" style="width:220px">
-            <button class="btn pri push" data-wk="new-space">${state.newSpaceOpen ? "Close" : "+ New space"}</button>
-            <button class="btn" data-wk="new-page">${state.newPageOpen ? "Close" : "+ New page"}</button>
+            <input class="inp" id="wk-search" placeholder="${trUI("Search this space…")}" value="${states.esc(state.searchQuery)}" style="width:220px">
+            <button class="btn pri push" data-wk="new-space">${state.newSpaceOpen ? trUI("Close") : trUI("+ New space")}</button>
+            <button class="btn" data-wk="new-page">${state.newPageOpen ? trUI("Close") : trUI("+ New page")}</button>
         </div>
         ${state.newSpaceOpen ? _newSpaceHtml() : ""}
         ${state.newPageOpen ? _newPageHtml() : ""}
@@ -112,10 +113,10 @@ function _renderBrowse(root, pages) {
         <div class="tr-card" style="margin-top:10px">
             ${pages.length ? pages.map(page => `<div class="tr-track-row" data-wk="open-page" data-page="${states.esc(page.page_id)}" style="cursor:pointer">
                 <span class="grow"><b>${states.esc(page.title)}</b>
-                    ${page.status == "deprecated" ? ` <span class="sm t3">— deprecated</span>` : ""}
-                    <br><span class="sm t3">${states.esc(page.owner_person_id ? "" : "no owner · ")}${
-                        states.esc(page.visibility || "inherits space")} · ${states.esc(_status(page.status))}</span></span>
-            </div>`).join("") : `<div class="tr-empty">No pages here yet.</div>`}
+                    ${page.status == "deprecated" ? ` <span class="sm t3">${trUI("— deprecated")}</span>` : ""}
+                    <br><span class="sm t3">${states.esc(page.owner_person_id ? "" : trUI("no owner · "))}${
+                        states.esc(statusLabel(page.visibility) || trUI("inherits space"))} · ${states.esc(_status(page.status))}</span></span>
+            </div>`).join("") : `<div class="tr-empty">${trUI("No pages here yet.")}</div>`}
         </div>
         <div id="wk-drawer"></div>`;
 
@@ -143,14 +144,14 @@ function _selectPage(id, edit = false) {
 }
 
 const _newSpaceHtml = _ => `<div class="tr-card" style="margin-top:10px">
-    <div class="up t3">New space</div>
+    <div class="up t3">${trUI("New space")}</div>
     <div class="row wrap" style="gap:6px;margin-top:6px">
-        <input class="inp" id="wk-space-name" placeholder="Name">
+        <input class="inp" id="wk-space-name" placeholder="${trUI("Name")}">
         <input class="inp" id="wk-space-slug" placeholder="slug-like-this" style="width:160px">
         <select class="inp" id="wk-space-visibility">
-            <option value="space">space members</option><option value="private">private</option><option value="org">whole org</option>
+            <option value="space">${trUI("space members")}</option><option value="private">${trUI("private")}</option><option value="org">${trUI("whole org")}</option>
         </select>
-        <button class="btn pri" data-wk="do-new-space">Create</button>
+        <button class="btn pri" data-wk="do-new-space">${trUI("Create")}</button>
     </div>
 </div>`;
 
@@ -161,29 +162,29 @@ function _wireNewSpace(root, pages) {
         const default_visibility = root.querySelector("#wk-space-visibility").value;
         if (!name || !slug) return;
         const result = await _rest("create_space", {name, slug, default_visibility});
-        if (result) {states.toast({message: "Space created."}); state.newSpaceOpen = false;
+        if (result) {states.toast({message: trUI("Space created.")}); state.newSpaceOpen = false;
             state.selectedSpaceId = result.space_id; _selectPage(null); await _browse(root);}
     });
 }
 
 const _newPageHtml = _ => `<div class="tr-card" style="margin-top:10px">
-    <div class="up t3">New page</div>
+    <div class="up t3">${trUI("New page")}</div>
     <div class="row wrap" style="gap:6px;margin-top:6px">
-        <input class="inp" id="wk-page-title" placeholder="Title">
+        <input class="inp" id="wk-page-title" placeholder="${trUI("Title")}">
         <input class="inp" id="wk-page-slug" placeholder="slug-like-this" style="width:160px">
-        <button class="btn pri" data-wk="do-new-page">Create draft</button>
+        <button class="btn pri" data-wk="do-new-page">${trUI("Create draft")}</button>
     </div>
-    <div class="sm t3" style="margin-top:6px">Templates: ${(state.templates||[]).join(" · ")}</div>
+    <div class="sm t3" style="margin-top:6px">${trUI`Templates: ${(state.templates||[]).join(" · ")}`}</div>
 </div>`;
 
 function _wireNewPage(root, pages) {
     root.querySelector("[data-wk=\"do-new-page\"]").addEventListener("click", async _ => {
         const title = root.querySelector("#wk-page-title").value.trim();
         const slug = root.querySelector("#wk-page-slug").value.trim();
-        if (!title || !slug || !state.selectedSpaceId) return states.toast({message: "Select a space and enter a title and slug."});
+        if (!title || !slug || !state.selectedSpaceId) return states.toast({message: trUI("Select a space and enter a title and slug.")});
         if (state.creating) return;
         if (pages.some(page => page.slug === slug)) return states.toast({
-            message: "This slug is already in use in this space. Choose a different slug."});
+            message: trUI("This slug is already in use in this space. Choose a different slug.")});
         const screen = state;
         const space_id = state.selectedSpaceId;
         state.creating = true;
@@ -191,7 +192,7 @@ function _wireNewPage(root, pages) {
         screen.creating = false;
         if (!root.isConnected || screen !== state) return;
         if (space_id != state.selectedSpaceId) return;
-        if (result) {states.toast({message: "Draft created."}); state.newPageOpen = false;
+        if (result) {states.toast({message: trUI("Draft created.")}); state.newPageOpen = false;
             state.searchQuery = ""; _selectPage(result.page_id, true); await _browse(root);}
     });
 }
@@ -218,7 +219,7 @@ async function _renderDrawer(root) {
         if (Number.isInteger(file.file_index)) {
             const target = data.embedded_file_names?.[file.file_index] === file.label ?
                 drawer.querySelector(`[data-file-index="${file.file_index}"]`) : null;
-            revealResult(target, "This file reference has changed or is no longer available.");
+            revealResult(target, trUI("This file reference has changed or is no longer available."));
         } else revealResult(drawer);
     }
 }
@@ -229,24 +230,24 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
         <div class="row wrap">
             <div><div class="up t3">${states.esc(page.title)}</div>
                 <span class="sm t3">${states.esc(space.name)} · ${states.esc(_status(page.status))} · ${
-                    states.esc(page.visibility || `inherits ${space.default_visibility}`)}${
-                    page.owner_person_id ? "" : " · no owner"}</span></div>
+                    states.esc(page.visibility || trUI`inherits ${space.default_visibility}`)}${
+                    page.owner_person_id ? "" : trUI(" · no owner")}</span></div>
             <div class="push row wrap" style="gap:6px">
-                <button class="btn" data-wk="toggle-watch">${data.watching ? "Watching" : "Watch"}</button>
+                <button class="btn" data-wk="toggle-watch">${data.watching ? trUI("Watching") : trUI("Watch")}</button>
                 ${isOwner && !page.source_type && page.status != "archived" && page.status != "deprecated" ?
-                    `<button class="btn" data-wk="toggle-edit">${state.editMode ? "View" : "Edit"}</button>` : ""}
-                ${isOwner ? `<button class="btn" data-wk="still-correct" style="padding:3px 7px">Still correct</button>` : ""}
+                    `<button class="btn" data-wk="toggle-edit">${state.editMode ? trUI("View") : trUI("Edit")}</button>` : ""}
+                ${isOwner ? `<button class="btn" data-wk="still-correct" style="padding:3px 7px">${trUI("Still correct")}</button>` : ""}
             </div>
         </div>
 
         ${state.editMode ? _editorHtml(data) : _viewerHtml({...data, sections: data.viewSections})}
         ${_reviewHtml(data, isOwner)}
 
-        <div class="sm t3" style="margin-top:8px">Reviewed ${page.last_reviewed_at ?
-            new Date(page.last_reviewed_at*1000).toLocaleDateString() : "never"} by ${states.esc(page.last_reviewed_by || "—")}
-            · review every ${page.review_cadence_months || "—"} month(s)</div>
+        <div class="sm t3" style="margin-top:8px">${trUI`Reviewed ${page.last_reviewed_at ?
+            new Date(page.last_reviewed_at*1000).toLocaleDateString(uiLanguage) : "never"} by ${states.esc(page.last_reviewed_by || "—")}
+            · review every ${page.review_cadence_months || "—"} month(s)`}</div>
 
-        ${taskRefs.length ? `<div class="sm t3" style="margin-top:6px">Linked tasks: ${taskRefs.map(t => states.esc(t)).join(", ")}</div>` : ""}
+        ${taskRefs.length ? `<div class="sm t3" style="margin-top:6px">${trUI`Linked tasks: ${taskRefs.map(t => states.esc(t)).join(", ")}`}</div>` : ""}
 
         ${isOwner ? _ownerControlsHtml(page, shares) : ""}
     </div>`;
@@ -259,7 +260,7 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
         state.editMode = !state.editMode; _paintDrawer(drawer, data, taskRefs, shares);});
     drawer.querySelector("[data-wk=\"still-correct\"]")?.addEventListener("click", async _ => {
         const result = await _rest("mark_still_correct", {page_id: page.page_id});
-        if (result) {states.toast({message: "Marked still correct."}); await _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);}
+        if (result) {states.toast({message: trUI("Marked still correct.")}); await _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);}
     });
     if (state.editMode) _wireEditor(drawer, data);
     _wireReview(drawer, data);
@@ -269,9 +270,9 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
 const _viewerHtml = data => `<div style="margin-top:8px">
     ${data.sections.map(s => `<div class="up t3" style="margin-top:8px">${states.esc(s.heading)}</div>
         <div class="sm" style="white-space:pre-wrap">${states.esc(s.body)}</div>`).join("")}
-    ${data.embedded_file_names?.length ? `<div class="up t3" style="margin-top:8px">Referenced files</div>
+    ${data.embedded_file_names?.length ? `<div class="up t3" style="margin-top:8px">${trUI("Referenced files")}</div>
         ${data.embedded_file_names.map((name, index) => `<div class="sm" data-file-index="${index}">${states.esc(name)}</div>`).join("")}` :
-        !data.sections.length ? `<div class="tr-empty">No content yet.</div>` : ""}
+        !data.sections.length ? `<div class="tr-empty">${trUI("No content yet.")}</div>` : ""}
 </div>`;
 
 function _editorHtml(data) {
@@ -282,14 +283,14 @@ function _editorHtml(data) {
     const editor = state.editors.get(id);
     return `<div style="margin-top:8px" id="wk-sections">
         ${editor.sections.map((s, i) => `<div class="row wrap" style="margin-top:6px;align-items:flex-start">
-            <input class="inp" data-wk-heading="${i}" placeholder="Heading" value="${states.esc(s.heading)}" style="width:200px">
-            <textarea class="inp grow" data-wk-body="${i}" placeholder="Body" rows="3">${states.esc(s.body)}</textarea>
-            <button class="btn" data-wk="remove-section" data-i="${i}" style="padding:3px 7px">Remove</button>
+            <input class="inp" data-wk-heading="${i}" placeholder="${trUI("Heading")}" value="${states.esc(s.heading)}" style="width:200px">
+            <textarea class="inp grow" data-wk-body="${i}" placeholder="${trUI("Body")}" rows="3">${states.esc(s.body)}</textarea>
+            <button class="btn" data-wk="remove-section" data-i="${i}" style="padding:3px 7px">${trUI("Remove")}</button>
         </div>`).join("")}
-        <button class="btn" data-wk="add-section" style="margin-top:6px">+ Section</button>
+        <button class="btn" data-wk="add-section" style="margin-top:6px">${trUI("+ Section")}</button>
         <div class="row wrap" style="margin-top:8px;gap:6px">
-            <input class="inp grow" id="wk-save-reason" value="${states.esc(editor.reason)}" placeholder="Reason for this change">
-            <button class="btn pri" data-wk="save-draft">Save draft</button>
+            <input class="inp grow" id="wk-save-reason" value="${states.esc(editor.reason)}" placeholder="${trUI("Reason for this change")}">
+            <button class="btn pri" data-wk="save-draft">${trUI("Save draft")}</button>
             <span role="alert" class="sm" style="color:var(--ember)"></span>
         </div>
     </div>`;
@@ -316,63 +317,63 @@ function _wireEditor(drawer, data) {
         if (!container.isConnected) return;
         controls.forEach(control => control.disabled = false);
         if (!result) {
-            container.querySelector("[role=alert]").textContent = "Draft not saved. Your changes are still in the editor.";
+            container.querySelector("[role=alert]").textContent = trUI("Draft not saved. Your changes are still in the editor.");
             return;
         }
-        states.toast({message: `Draft v${result.version} saved.`}); state.editors.delete(data.page.page_id); state.editMode = false;
+        states.toast({message: trUI`Draft v${result.version} saved.`}); state.editors.delete(data.page.page_id); state.editMode = false;
         await _browse(drawer.closest(".tr-view") || drawer.parentElement);
     });
 }
 
-const _status = value => ({draft: "Draft", in_review: "In review", published: "Published"}[value] || value);
+const _status = value => ({draft: trUI("Draft"), in_review: trUI("In review"), published: trUI("Published")}[value] || value);
 
 function _reviewHtml(data, isOwner) {
     const {page, reviews = [], reviewers = [], version_history = []} = data;
     if (page.source_type || state.editMode) return "";
     const history = isOwner && version_history.length ? `
-        <details style="margin-top:10px" id="wk-history"><summary>Version history (${version_history.length})</summary>
+        <details style="margin-top:10px" id="wk-history"><summary>${trUI`Version history (${version_history.length})`}</summary>
             ${version_history.map(v => `<details style="margin:6px 16px">
-                <summary>v${v.version} · ${v.published ? "Published" : "Draft"} · ${new Date(v.created_at*1000).toLocaleString()}
+                <summary>v${v.version} · ${v.published ? trUI("Published") : trUI("Draft")} · ${new Date(v.created_at*1000).toLocaleString(uiLanguage)}
                     ${states.esc(v.reason || "")}</summary>${_viewerHtml(v)}</details>`).join("")}
         </details>` : "";
     if (!["draft", "in_review"].includes(page.status)) return history;
     const mine = reviews.find(r => r.reviewer_person_id == _myId());
     if (!isOwner && !mine) return "";
-    if (!data.latest_version_id) return '<p class="sm">Save a draft before requesting review.</p>';
+    if (!data.latest_version_id) return `<p class="sm">${trUI("Save a draft before requesting review.")}</p>`;
     const pending = reviews.filter(r => r.status == "pending");
     const eligible = reviewers.filter(p => !reviews.some(r => r.reviewer_person_id == p.person_id));
     const ready = page.status == "in_review" && reviews.length && reviews.every(r => r.status == "approved");
     return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--stroke)">
-        <div class="row wrap"><b>Review · v${data.latest_version_number}</b>
-            <span class="sm">${ready ? "All reviews approved" : reviews.length ?
-                pending.length + " outstanding" : "At least one reviewer must approve before publishing."}</span>
-            <button class="btn push" data-wk="refresh">Refresh reviews</button></div>
+        <div class="row wrap"><b>${trUI`Review · v${data.latest_version_number}`}</b>
+            <span class="sm">${ready ? trUI("All reviews approved") : reviews.length ?
+                pending.length + " outstanding" : trUI("At least one reviewer must approve before publishing.")}</span>
+            <button class="btn push" data-wk="refresh">${trUI("Refresh reviews")}</button></div>
         ${reviews.map(r => `<div class="row wrap sm" style="margin-top:5px">
-            <b>${states.esc(r.display_name)}</b> · ${r.status == "approved" ? "Approved" : "Pending"}
-            ${mine == r && r.status == "pending" ? '<button class="btn pri" data-wk="approve">Approve this version</button>' : ""}
+            <b>${states.esc(r.display_name)}</b> · ${r.status == "approved" ? trUI("Approved") : trUI("Pending")}
+            ${mine == r && r.status == "pending" ? `<button class="btn pri" data-wk="approve">${trUI("Approve this version")}</button>` : ""}
             </div>`).join("")}
         ${isOwner ? `<div class="row wrap" style="margin-top:8px">
-            ${eligible.length ? `<select class="inp" id="wk-reviewer" aria-label="Reviewer">
+            ${eligible.length ? `<select class="inp" id="wk-reviewer" aria-label="${trUI("Reviewer")}">
                 ${eligible.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-                <button class="btn" data-wk="request-review">Request review</button>` :
-                !reviews.length ? '<span class="sm">No other eligible readers have access to this page.</span>' : ""}
-            <select class="inp push" id="wk-cadence" aria-label="Review cadence">
-                ${[3,6,12].map(m => `<option value="${m}" ${page.review_cadence_months == m ? "selected" : ""}>Review every ${m} months</option>`).join("")}
-            </select><button class="btn pri" data-wk="publish" ${ready ? "" : "disabled"}>Publish</button>
+                <button class="btn" data-wk="request-review">${trUI("Request review")}</button>` :
+                !reviews.length ? `<span class="sm">${trUI("No other eligible readers have access to this page.")}</span>` : ""}
+            <select class="inp push" id="wk-cadence" aria-label="${trUI("Review cadence")}">
+                ${[3,6,12].map(m => `<option value="${m}" ${page.review_cadence_months == m ? "selected" : ""}>${trUI`Review every ${m} months`}</option>`).join("")}
+            </select><button class="btn pri" data-wk="publish" ${ready ? "" : "disabled"}>${trUI("Publish")}</button>
         </div>` : ""}
         ${isOwner && data.space_candidates?.length ? `<details style="margin-top:10px">
-            <summary>Add a reviewer to the space</summary>
-            <p class="sm">Space members can read and contribute to this space. Add a member only if they should have that access.</p>
-            <select class="inp" id="wk-member" aria-label="New space member">
+            <summary>${trUI("Add a reviewer to the space")}</summary>
+            <p class="sm">${trUI("Space members can read and contribute to this space. Add a member only if they should have that access.")}</p>
+            <select class="inp" id="wk-member" aria-label="${trUI("New space member")}">
                 ${data.space_candidates.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
-            </select><button class="btn" data-wk="add-member">Add space member</button>
+            </select><button class="btn" data-wk="add-member">${trUI("Add space member")}</button>
         </details>` : ""}
         ${data.published_version_id ? `<details style="margin-top:10px" id="wk-compare">
-            <summary>Compare with published version</summary>
+            <summary>${trUI("Compare with published version")}</summary>
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px;overflow-wrap:anywhere">
-                <div class="tr-card"><b>Published · v${data.version}</b>${_viewerHtml({sections:data.sections})}</div>
-                <div class="tr-card"><b>Draft · v${data.latest_version_number}</b>${_viewerHtml({sections:data.draft_sections || []})}</div>
-            </div></details>` : '<p class="sm t3">No previous publication to compare.</p>'}
+                <div class="tr-card"><b>${trUI`Published · v${data.version}`}</b>${_viewerHtml({sections:data.sections})}</div>
+                <div class="tr-card"><b>${trUI`Draft · v${data.latest_version_number}`}</b>${_viewerHtml({sections:data.draft_sections || []})}</div>
+            </div></details>` : `<p class="sm t3">${trUI("No previous publication to compare.")}</p>`}
         ${history}</div>`;
 }
 
@@ -391,22 +392,22 @@ function _wireReview(drawer, data) {
     };
     const target = {page_id: data.page.page_id, wiki_page_version_id: data.latest_version_id};
     action("add-member", "add_space_member", () => ({space_id: data.page.space_id,
-        person_id: drawer.querySelector("#wk-member").value}), "Space member added. You can request their review.");
+        person_id: drawer.querySelector("#wk-member").value}), trUI("Space member added. You can request their review."));
     action("request-review", "request_review", () => ({...target,
-        reviewer_person_id: drawer.querySelector("#wk-reviewer").value}), "Review requested.");
+        reviewer_person_id: drawer.querySelector("#wk-reviewer").value}), trUI("Review requested."));
     action("approve", "approve_review", () => ({
-        review_id: data.reviews.find(r => r.reviewer_person_id == _myId()).review_id}), "Review approved.");
+        review_id: data.reviews.find(r => r.reviewer_person_id == _myId()).review_id}), trUI("Review approved."));
     action("publish", "publish_page", () => ({...target,
-        review_cadence_months: Number(drawer.querySelector("#wk-cadence").value)}), "Published.");
+        review_cadence_months: Number(drawer.querySelector("#wk-cadence").value)}), trUI("Published."));
 }
 
 function _ownerControlsHtml(page, shares) {
     return `<div class="row wrap" style="margin-top:10px;gap:6px;border-top:1px solid var(--stroke);padding-top:8px">
-        ${page.status == "published" ? `<button class="btn" data-wk="change-vis">Change visibility</button>` : ""}
-        ${page.status == "published" && page.visibility != "public" ? `<button class="btn" data-wk="request-public">Request public…</button>` : ""}
-        ${page.visibility == "public" ? `<button class="btn danger" data-wk="unpublish-public">Unpublish (irreversible copies may remain)</button>` : ""}
-        <button class="btn" data-wk="share">Share a link…</button>
-        <button class="btn" data-wk="archive">Archive</button>
+        ${page.status == "published" ? `<button class="btn" data-wk="change-vis">${trUI("Change visibility")}</button>` : ""}
+        ${page.status == "published" && page.visibility != "public" ? `<button class="btn" data-wk="request-public">${trUI("Request public…")}</button>` : ""}
+        ${page.visibility == "public" ? `<button class="btn danger" data-wk="unpublish-public">${trUI("Unpublish (irreversible copies may remain)")}</button>` : ""}
+        <button class="btn" data-wk="share">${trUI("Share a link…")}</button>
+        <button class="btn" data-wk="archive">${trUI("Archive")}</button>
     </div>
     ${state.shareOpen ? _shareHtml(shares) : ""}
     ${state.publicRequestOpen ? _publicRequestHtml() : ""}`;
@@ -414,39 +415,39 @@ function _ownerControlsHtml(page, shares) {
 
 function _shareHtml(shares) {
     return `<div class="tr-card" style="margin-top:8px">
-        <div class="up t3">Share a link</div>
+        <div class="up t3">${trUI("Share a link")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="wk-share-name" placeholder="Recipient name">
-            <button class="btn pri" data-wk="do-share">Create link</button>
+            <input class="inp" id="wk-share-name" placeholder="${trUI("Recipient name")}">
+            <button class="btn pri" data-wk="do-share">${trUI("Create link")}</button>
         </div>
         ${shares.map(s => `<div class="tr-track-row"><span class="grow">${states.esc(s.recipient_name)}${
-            s.revoked_at ? " (revoked)" : ""}</span>
-            <span class="sm t3">expires ${new Date(s.expires_at*1000).toLocaleDateString()}</span>
-            ${!s.revoked_at ? `<button class="btn" data-wk="revoke-share" data-id="${states.esc(s.share_link_id)}" style="padding:3px 7px">Revoke</button>` : ""}
+            s.revoked_at ? trUI(" (revoked)") : ""}</span>
+            <span class="sm t3">${trUI`expires ${new Date(s.expires_at*1000).toLocaleDateString(uiLanguage)}`}</span>
+            ${!s.revoked_at ? `<button class="btn" data-wk="revoke-share" data-id="${states.esc(s.share_link_id)}" style="padding:3px 7px">${trUI("Revoke")}</button>` : ""}
         </div>`).join("")}
     </div>`;
 }
 
 function _publicRequestHtml() {
     return `<div class="tr-card" style="margin-top:8px">
-        <div class="up t3">Request public visibility</div>
+        <div class="up t3">${trUI("Request public visibility")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <input class="inp" id="wk-public-slug" placeholder="public-url-slug">
-            <input class="inp grow" id="wk-public-reason" placeholder="Reason">
-            <label class="sm t3"><input type="checkbox" id="wk-public-indexing"> allow search engines</label>
-            <button class="btn pri" data-wk="do-request-public">Submit</button>
+            <input class="inp grow" id="wk-public-reason" placeholder="${trUI("Reason")}">
+            <label class="sm t3"><input type="checkbox" id="wk-public-indexing"> ${trUI("allow search engines")}</label>
+            <button class="btn pri" data-wk="do-request-public">${trUI("Submit")}</button>
         </div>
-        <div class="sm t3" style="margin-top:6px">The scan runs on submit — a link to a non-public page or any embedded file reference blocks it.</div>
+        <div class="sm t3" style="margin-top:6px">${trUI("The scan runs on submit — a link to a non-public page or any embedded file reference blocks it.")}</div>
     </div>`;
 }
 
 function _wireOwnerControls(drawer, page, shares) {
     const rerender = _ => _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);
     drawer.querySelector("[data-wk=\"change-vis\"]")?.addEventListener("click", async _ => {
-        const level = prompt("Set visibility to private, space or org:");
+        const level = prompt(trUI("Set visibility to private, space or org:"));
         if (!level) return;
         const result = await _rest("change_visibility", {page_id: page.page_id, visibility: level});
-        if (result) {states.toast({message: "Visibility changed."}); await rerender();}
+        if (result) {states.toast({message: trUI("Visibility changed.")}); await rerender();}
     });
     drawer.querySelector("[data-wk=\"request-public\"]")?.addEventListener("click", _ => {
         state.publicRequestOpen = !state.publicRequestOpen; state.shareOpen = false; rerender();});
@@ -456,12 +457,12 @@ function _wireOwnerControls(drawer, page, shares) {
         const allow_indexing = drawer.querySelector("#wk-public-indexing")?.checked;
         if (!slug || !reason) return;
         const result = await _rest("request_public_publish", {page_id: page.page_id, slug, reason, allow_indexing});
-        if (result) {states.toast({message: "Request submitted for approval."}); state.publicRequestOpen = false; await rerender();}
+        if (result) {states.toast({message: trUI("Request submitted for approval.")}); state.publicRequestOpen = false; await rerender();}
     });
     drawer.querySelector("[data-wk=\"unpublish-public\"]")?.addEventListener("click", async _ => {
-        if (!confirm("This page will stop being served publicly. Copies already made (search caches, archives) are not removed. Continue?")) return;
+        if (!confirm(trUI("This page will stop being served publicly. Copies already made (search caches, archives) are not removed. Continue?"))) return;
         const result = await _rest("unpublish_public", {page_id: page.page_id});
-        if (result) {states.toast({message: "Unpublished."}); await rerender();}
+        if (result) {states.toast({message: trUI("Unpublished.")}); await rerender();}
     });
     drawer.querySelector("[data-wk=\"share\"]")?.addEventListener("click", _ => {
         state.shareOpen = !state.shareOpen; state.publicRequestOpen = false; rerender();});
@@ -469,17 +470,17 @@ function _wireOwnerControls(drawer, page, shares) {
         const recipient_name = drawer.querySelector("#wk-share-name")?.value.trim();
         if (!recipient_name) return;
         const result = await _rest("create_share_link", {page_id: page.page_id, recipient_name});
-        if (result) {states.toast({message: "Link created."}); await rerender();}
+        if (result) {states.toast({message: trUI("Link created.")}); await rerender();}
     });
     for (const button of drawer.querySelectorAll("[data-wk=\"revoke-share\"]")) button.addEventListener("click", async _ => {
         const result = await _rest("revoke_share_link", {share_link_id: button.getAttribute("data-id")});
-        if (result) {states.toast({message: "Revoked."}); await rerender();}
+        if (result) {states.toast({message: trUI("Revoked.")}); await rerender();}
     });
     drawer.querySelector("[data-wk=\"archive\"]")?.addEventListener("click", async _ => {
-        const reason = prompt("Reason for archiving:");
+        const reason = prompt(trUI("Reason for archiving:"));
         if (!reason) return;
         const result = await _rest("archive_page", {page_id: page.page_id, reason});
-        if (result) {states.toast({message: "Archived."}); state.selectedPageId = null; await _view();}
+        if (result) {states.toast({message: trUI("Archived.")}); state.selectedPageId = null; await _view();}
     });
 }
 
@@ -496,35 +497,35 @@ async function _requests(root) {
 
 function _renderRequests(root, requests) {
     root.innerHTML = `<div class="tr-card">
-        <div class="up t3">Pending public-publish requests</div>
+        <div class="up t3">${trUI("Pending public-publish requests")}</div>
         ${requests.length ? requests.map(r => `<div class="tr-track-row" style="align-items:flex-start;flex-direction:column;gap:4px">
             <div class="row wrap" style="width:100%">
                 <span class="grow"><b>${states.esc(r.page_title || r.page_id)}</b> — ${states.esc(r.space_name || "")}
-                    <br><span class="sm t3">Requested: ${states.esc(r.reason)} · slug: ${states.esc(r.slug)}</span></span>
-                ${!r.is_approver ? `<span class="sm t3">not this space's approver</span>` : ""}
+                    <br><span class="sm t3">${trUI`Requested: ${states.esc(r.reason)} · slug: ${states.esc(r.slug)}`}</span></span>
+                ${!r.is_approver ? `<span class="sm t3">${trUI("not this space's approver")}</span>` : ""}
             </div>
-            <div class="sm t3">Scan — blocks: ${r.scan_result.blocks.length ? r.scan_result.blocks.join("; ") : "none"}${
-                r.scan_result.warnings.length ? ` · warns: ${r.scan_result.warnings.join("; ")}` : ""}</div>
+            <div class="sm t3">${trUI`Scan — blocks: ${r.scan_result.blocks.length ? r.scan_result.blocks.join("; ") : "none"}${
+                r.scan_result.warnings.length ? trUI` · warns: ${r.scan_result.warnings.join("; ")}` : ""}`}</div>
             ${r.is_approver ? `<div class="row wrap" style="gap:6px">
-                <label class="sm t3"><input type="checkbox" data-wk="step-up" data-id="${states.esc(r.request_id)}"> I have re-authenticated for this approval</label>
-                <button class="btn pri" data-wk="approve" data-id="${states.esc(r.request_id)}" style="padding:3px 7px">Approve</button>
-                <button class="btn" data-wk="decline" data-id="${states.esc(r.request_id)}" style="padding:3px 7px">Decline</button>
+                <label class="sm t3"><input type="checkbox" data-wk="step-up" data-id="${states.esc(r.request_id)}"> ${trUI("I have re-authenticated for this approval")}</label>
+                <button class="btn pri" data-wk="approve" data-id="${states.esc(r.request_id)}" style="padding:3px 7px">${trUI("Approve")}</button>
+                <button class="btn" data-wk="decline" data-id="${states.esc(r.request_id)}" style="padding:3px 7px">${trUI("Decline")}</button>
             </div>` : ""}
-        </div>`).join("") : `<div class="tr-empty">No pending requests.</div>`}
+        </div>`).join("") : `<div class="tr-empty">${trUI("No pending requests.")}</div>`}
     </div>`;
 
     for (const button of root.querySelectorAll("[data-wk=\"approve\"]")) button.addEventListener("click", async _ => {
         const id = button.getAttribute("data-id");
         const step_up_verified = root.querySelector(`[data-wk="step-up"][data-id="${id}"]`)?.checked;
-        if (!step_up_verified) {states.toast({message: "Confirm re-authentication before approving — this is irreversible."}); return;}
+        if (!step_up_verified) {states.toast({message: trUI("Confirm re-authentication before approving — this is irreversible.")}); return;}
         const result = await _rest("decide_public_request", {request_id: id, decision: "approved", step_up_verified: true});
-        if (result) {states.toast({message: `Published — ${result.public_slug}.`}); await _requests(root);}
+        if (result) {states.toast({message: trUI`Published — ${result.public_slug}.`}); await _requests(root);}
     });
     for (const button of root.querySelectorAll("[data-wk=\"decline\"]")) button.addEventListener("click", async _ => {
-        const decision_reason = prompt("Reason for declining:");
+        const decision_reason = prompt(trUI("Reason for declining:"));
         if (!decision_reason) return;
         const result = await _rest("decide_public_request", {request_id: button.getAttribute("data-id"), decision: "declined", decision_reason});
-        if (result) {states.toast({message: "Declined."}); await _requests(root);}
+        if (result) {states.toast({message: trUI("Declined.")}); await _requests(root);}
     });
 }
 
@@ -533,14 +534,14 @@ async function _standingReview(root) {
     const report = await _rest("standing_review");
     if (!report) return;
     root.innerHTML = `<div class="tr-card">
-        <div class="up t3">Standing review — external exposure</div>
-        <div class="tr-track-row"><span class="grow">Public pages</span><span class="sm t3">${report.public_pages}</span></div>
-        <div class="tr-track-row"><span class="grow">Shared links live</span><span class="sm t3">${report.share_links_live}</span></div>
-        <div class="tr-track-row"><span class="grow">Links past expiry, still enabled</span>
+        <div class="up t3">${trUI("Standing review — external exposure")}</div>
+        <div class="tr-track-row"><span class="grow">${trUI("Public pages")}</span><span class="sm t3">${report.public_pages}</span></div>
+        <div class="tr-track-row"><span class="grow">${trUI("Shared links live")}</span><span class="sm t3">${report.share_links_live}</span></div>
+        <div class="tr-track-row"><span class="grow">${trUI("Links past expiry, still enabled")}</span>
             <span class="sm" style="color:${report.links_past_expiry_still_enabled ? "var(--ember)" : "var(--mint)"}">${report.links_past_expiry_still_enabled}</span></div>
-        <div class="tr-track-row"><span class="grow">Public pages not reviewed in 12 months</span>
+        <div class="tr-track-row"><span class="grow">${trUI("Public pages not reviewed in 12 months")}</span>
             <span class="sm" style="color:${report.public_pages_not_reviewed_12m ? "var(--ember)" : "var(--mint)"}">${report.public_pages_not_reviewed_12m}</span></div>
-        <div class="sm t3" style="margin-top:6px">External exposure needs a standing report or it accumulates silently.</div>
+        <div class="sm t3" style="margin-top:6px">${trUI("External exposure needs a standing report or it accumulates silently.")}</div>
     </div>`;
 }
 
@@ -558,7 +559,7 @@ async function _call(api, op, extra = {}) {
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
         const failedInsert = op == "create_page" && /database write failed/i.test(response?.reason);
-        states.toast({message: failedInsert ? "Draft creation failed. Check the slug is unique and try again." : response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: failedInsert ? trUI("Draft creation failed. Check the slug is unique and try again.") : response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

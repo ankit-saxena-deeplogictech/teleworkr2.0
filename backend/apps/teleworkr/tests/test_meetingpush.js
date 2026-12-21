@@ -6,6 +6,7 @@
 const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const push = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetingpush.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/meetingpush.js`);
 
 exports.runTestsAsync = async function(argv) {
@@ -54,8 +55,11 @@ exports.runTestsAsync = async function(argv) {
         for (const change of [{status:"muted"}, {status:"digest"}, {status:"brief"}, {category:"task_assigned"},
             {recipient_person_id:bob.person_id}, {payload:{starts_at:1}}]) await push.sendAsync({...row, ...change}, sender);
         check("filter muted, expired, unrelated and other recipients", !sent.length);
+        await languages.setOwnAsync(org, alice.person_id, "ja");
         await push.sendAsync(row, sender);
         check("only the recipient can remove a subscription", sent.length == 1 && sent[0].payload.title == "Standup");
+        check("push labels follow the recipient and meeting names are unchanged",
+            sent[0].language == "ja" && sent[0].label.includes("会議") && sent[0].body == "Standup");
         await push.sendAsync(row, {sendNotification: async () => {throw {statusCode:410};}});
         await push.sendAsync(row, sender);
         check("expired endpoint removed", sent.length == 1);
@@ -73,7 +77,7 @@ exports.runTestsAsync = async function(argv) {
             if (value === undefined) delete process.env[k];
             else process.env[k] = value;
         }
-        for (const table of ["meeting_push_subscription", "employment", "org"])
+        for (const table of ["language_preference", "meeting_push_subscription", "employment", "org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org]);
         for (const p of people) await db.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [p.person_id]);
     }

@@ -106,7 +106,13 @@ exports.mirrorAsync = async function(request) {
     for (const view of VIEWS) {
         const decision = await permissions.checkAsync({org_id, actor_person_id: viewer_person_id,
             capability: view.capability, subject_person_id: person_id});
-        if (!decision.allowed) {does_not_see.push({item: view.label, why: decision.reason}); continue;}
+        if (!decision.allowed) {
+            // Keep the original explanation for older clients and expose the
+            // message parameters so translated views need not parse prose.
+            does_not_see.push({key: view.key, item: view.label, why: decision.reason,
+                outcome: decision.outcome, capability: view.capability, as_of: decision.asOf});
+            continue;
+        }
         sees[view.key] = await view.render(org_id, viewer_person_id, person_id);
     }
 

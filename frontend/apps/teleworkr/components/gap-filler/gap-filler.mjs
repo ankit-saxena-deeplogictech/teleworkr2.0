@@ -18,6 +18,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, uiLanguage} from "../../js/messages.mjs";
 import {apimanager as apiman} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../../js/states.mjs";
@@ -39,9 +40,9 @@ function open(options={}) {
         const back = document.createElement("div");
         back.className = "confirm-back";
         back.innerHTML = `<div class="confirm gap-filler" role="dialog" aria-modal="true">
-            <h3>Reconstruct ${states.esc(date)}</h3>
+            <h3>${trUI`Reconstruct ${states.esc(date)}`}</h3>
             <div class="gap-filler-body">${states.loading({rows: 3})}</div>
-            <div class="actions"><button class="btn" data-x="close">Close</button></div>
+            <div class="actions"><button class="btn" data-x="close">${trUI("Close")}</button></div>
         </div>`;
 
         const done = _ => {back.remove(); document.removeEventListener("keydown", onKey); resolve(changed);};
@@ -60,20 +61,19 @@ async function _load(body, date, onChange) {
     body.innerHTML = states.loading({rows: 3});
 
     const week = await _call(API_TIME, "week", {week_start: _mondayOf(date)});
-    if (!week) {body.innerHTML = `<p class="t2 sm">Couldn't load this week.</p>`; return;}
+    if (!week) {body.innerHTML = `<p class="t2 sm">${trUI("Couldn't load this week.")}</p>`; return;}
     const status = week.timesheet?.status || "open";
     if (["submitted", "approved", "locked"].includes(status)) {
-        body.innerHTML = `<p class="t2 sm">This week is already ${states.esc(status)} — read-only.
-            Reconstructed entries can't be added to it.</p>`;
+        body.innerHTML = `<p class="t2 sm">${trUI`This week is already ${states.esc(status)} — read-only.
+            Reconstructed entries can't be added to it.`}</p>`;
         return;
     }
 
     const result = await _call(API_TIME, "gaps", {entry_date: date});
-    if (!result) {body.innerHTML = `<p class="t2 sm">Couldn't load the day's gaps.</p>`; return;}
+    if (!result) {body.innerHTML = `<p class="t2 sm">${trUI("Couldn't load the day's gaps.")}</p>`; return;}
 
     if (!result.window) {
-        body.innerHTML = `<p class="t2 sm">Your working hours aren't declared for this date, so there's
-            nothing to measure the timer against. <a data-gf="declare" style="cursor:pointer">Declare them</a>.</p>`;
+        body.innerHTML = `<p class="t2 sm">${trUI("Your working hours aren't declared for this date, so there's\n            nothing to measure the timer against.")} <a data-gf="declare" style="cursor:pointer">${trUI("Declare them")}</a>.</p>`;
         body.querySelector('[data-gf="declare"]').addEventListener("click", async _ => {
             const {shell} = await import("../../js/shell.mjs"); shell.setSurface("windows");
         });
@@ -81,21 +81,20 @@ async function _load(body, date, onChange) {
     }
 
     if (!result.gaps.length) {
-        body.innerHTML = `<p class="t2 sm">Nothing missing — the timer covers the window.</p>`;
+        body.innerHTML = `<p class="t2 sm">${trUI("Nothing missing — the timer covers the window.")}</p>`;
         return;
     }
 
     body.innerHTML = `<div class="gap-filler-list">${result.gaps.map((gap, index) => _gapRowHtml(gap, index)).join("")}</div>
-        <p class="t3 xs" style="margin-top:10px">Every entry logged here is marked reconstructed and keeps
-            this signal — shown in the timesheet and in exports.</p>`;
+        <p class="t3 xs" style="margin-top:10px">${trUI("Every entry logged here is marked reconstructed and keeps\n            this signal — shown in the timesheet and in exports.")}</p>`;
 
     for (const row of body.querySelectorAll("[data-gap]")) {
         const gap = result.gaps[Number(row.getAttribute("data-gap"))];
         row.querySelector('[data-gf="task"]').addEventListener("click", async _ => {
             const tasksResponse = await _call(API_TASKS, "list", {filters: {}, page_size: 200});
             const openTasks = (tasksResponse?.rows || []).filter(task => task.status != "done" && task.status != "blocked");
-            if (!openTasks.length) {states.toast({message: "No open tasks. Create one in Tasks."}); return;}
-            const taskRef = await taskPicker.pick({title: "Log this gap to", tasks: openTasks});
+            if (!openTasks.length) {states.toast({message: trUI("No open tasks. Create one in Tasks.")}); return;}
+            const taskRef = await taskPicker.pick({title: trUI("Log this gap to"), tasks: openTasks});
             if (!taskRef) return;
             await _fill(body, date, gap, {task_ref: taskRef}, onChange);
         });
@@ -110,7 +109,7 @@ async function _fill(body, date, gap, extra, onChange) {
     const result = await _call(API_TIME, "fill_gap",
         {entry_date: date, started_at: gap.start_epoch, ended_at: gap.end_epoch, ...extra});
     if (!result) return;
-    states.toast({message: "Logged — marked reconstructed."});
+    states.toast({message: trUI("Logged — marked reconstructed.")});
     onChange();
     await _load(body, date, onChange);
 }
@@ -120,14 +119,14 @@ function _gapRowHtml(gap, index) {
         <span class="mono sm">${_clock(gap.start_epoch)}–${_clock(gap.end_epoch)}</span>
         <span class="t3 xs">${states.esc(_hm(gap.end_epoch - gap.start_epoch))}</span>
         <span class="push"></span>
-        <button class="btn sm" data-gf="task">Log to a task</button>
-        <button class="btn sm" data-gf="break">Break</button>
-        <button class="btn sm" data-gf="notwork">Not work</button>
+        <button class="btn sm" data-gf="task">${trUI("Log to a task")}</button>
+        <button class="btn sm" data-gf="break">${trUI("Break")}</button>
+        <button class="btn sm" data-gf="notwork">${trUI("Not work")}</button>
     </div>`;
 }
 
 const _clock = epochSeconds =>
-    new Date(epochSeconds*1000).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"});
+    new Date(epochSeconds*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
 const _hm = seconds => `${Math.floor(seconds/3600)}h ${String(Math.floor((seconds%3600)/60)).padStart(2, "0")}m`;
 const _mondayOf = isoDate => {
     const d = new Date(`${isoDate}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay()+6)%7));
@@ -139,7 +138,7 @@ async function _call(api, op, extra={}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || "The service did not respond.", ms: 8000});
+        states.toast({message: response?.reason || trUI("The service did not respond."), ms: 8000});
         return null;
     }
     return response;

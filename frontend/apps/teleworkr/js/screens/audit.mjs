@@ -14,6 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -21,33 +22,33 @@ import {states} from "../states.mjs";
 const API = "audit";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _when = ts => ts ? new Date(ts*1000).toLocaleString() : "—";
+const _when = ts => ts ? new Date(ts*1000).toLocaleString(uiLanguage) : "—";
 const _hm = seconds => seconds == null ? "—" : `${Math.floor(seconds/3600)}h ${Math.floor((seconds%3600)/60)}m`;
 
 /** A handful of common, real actions get a real sentence; everything else falls back honestly. */
 const TEMPLATES = {
     "time_entry.edited": row => row.detail.to ?
-        `Changed a time entry on ${states.esc(row.detail.to.task_ref || "a task")} from ${_hm(row.detail.from?.duration_seconds)} to ${_hm(row.detail.to.duration_seconds)}` :
-        `Edited ${states.esc((row.detail.changed||[]).join(", ") || "a field")} on a time entry`,
-    "timesheet.approved": row => `Approved the ${states.esc(row.detail.week_start)} timesheet — ${_hm(row.detail.total_seconds)} (${_hm(row.detail.billable_seconds)} billable)`,
-    "timesheet.returned": row => `Returned the ${states.esc(row.detail.week_start || "")} timesheet for changes`,
-    "role.assigned": row => `Assigned the ${states.esc(row.detail.role)} role`,
-    "capability.granted": row => `Granted ${states.esc(row.detail.capability)} at ${states.esc(row.detail.scope_type)}${row.detail.scope_ref ? `:${states.esc(row.detail.scope_ref)}` : ""}`,
-    "capability.revoked": row => `Revoked ${states.esc(row.detail.capability || "a capability")}`,
-    "task.deleted": row => `Deleted task ${states.esc(row.detail.task_ref || row.object_ref)}`,
-    "session.revoked": row => `Revoked sessions for ${row.detail.target?.person_id ? "one person" :
-        row.detail.target?.role_name ? `everyone holding ${states.esc(row.detail.target.role_name)}` : "the whole org"}`,
-    "activity.viewed": row => `Viewed ${{login_log: "the login log", person_days: "day-level activity", app_log: "the app log"}[row.detail.view] || "activity"}` +
-        ` for ${states.esc(row.detail.from)} to ${states.esc(row.detail.to)}`,
-    "leave_policy.published": row => `Published a leave policy for ${states.esc(row.object_ref)} — effective ${states.esc(row.detail.effective_from)}`,
-    "person.erased": row => `Executed an erasure${row.reason ? ` — ${states.esc(row.reason)}` : ""}`,
-    "user.impersonated": row => `Impersonated a user${row.reason ? ` — ${states.esc(row.reason)}` : ""}`
+        trUI`Changed a time entry on ${states.esc(row.detail.to.task_ref || trUI("a task"))} from ${_hm(row.detail.from?.duration_seconds)} to ${_hm(row.detail.to.duration_seconds)}` :
+        trUI`Edited ${states.esc((row.detail.changed||[]).join(", ") || trUI("a field"))} on a time entry`,
+    "timesheet.approved": row => trUI`Approved the ${states.esc(row.detail.week_start)} timesheet — ${_hm(row.detail.total_seconds)} (${_hm(row.detail.billable_seconds)} billable)`,
+    "timesheet.returned": row => trUI`Returned the ${states.esc(row.detail.week_start || "")} timesheet for changes`,
+    "role.assigned": row => trUI`Assigned the ${states.esc(row.detail.role)} role`,
+    "capability.granted": row => trUI`Granted ${states.esc(row.detail.capability)} at ${states.esc(row.detail.scope_type)}${row.detail.scope_ref ? `:${states.esc(row.detail.scope_ref)}` : ""}`,
+    "capability.revoked": row => trUI`Revoked ${states.esc(row.detail.capability || trUI("a capability"))}`,
+    "task.deleted": row => trUI`Deleted task ${states.esc(row.detail.task_ref || row.object_ref)}`,
+    "session.revoked": row => trUI`Revoked sessions for ${row.detail.target?.person_id ? trUI("one person") :
+        row.detail.target?.role_name ? trUI`everyone holding ${states.esc(row.detail.target.role_name)}` : trUI("the whole org")}`,
+    "activity.viewed": row => trUI`Viewed ${{login_log: trUI("the login log"), person_days: trUI("day-level activity"), app_log: trUI("the app log")}[row.detail.view] || "activity"}` +
+        trUI` for ${states.esc(row.detail.from)} to ${states.esc(row.detail.to)}`,
+    "leave_policy.published": row => trUI`Published a leave policy for ${states.esc(row.object_ref)} — effective ${states.esc(row.detail.effective_from)}`,
+    "person.erased": row => trUI`Executed an erasure${row.reason ? ` — ${states.esc(row.reason)}` : ""}`,
+    "user.impersonated": row => trUI`Impersonated a user${row.reason ? ` — ${states.esc(row.reason)}` : ""}`
 };
 
 function _sentence(row) {
     const template = TEMPLATES[row.action];
     if (template) try {return template(row);} catch (err) {/* fall through to the generic line */}
-    return `${states.esc(row.action)} on ${states.esc(row.object_type)}${row.object_ref ? ` ${states.esc(row.object_ref)}` : ""}`;
+    return trUI`${states.esc(row.action)} on ${states.esc(row.object_type)}${row.object_ref ? ` ${states.esc(row.object_ref)}` : ""}`;
 }
 
 let state = null;
@@ -66,8 +67,8 @@ async function _view() {
     const canFull = state.canReadAll || state.canReadPolicy;
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">
-            <button class="tr-tab${state.tab == "mine" ? " on" : ""}" data-au="tab" data-tab="mine">My activity</button>
-            ${canFull ? `<button class="tr-tab${state.tab == "full" ? " on" : ""}" data-au="tab" data-tab="full">Full log</button>` : ""}
+            <button class="tr-tab${state.tab == "mine" ? " on" : ""}" data-au="tab" data-tab="mine">${trUI("My activity")}</button>
+            ${canFull ? `<button class="tr-tab${state.tab == "full" ? " on" : ""}" data-au="tab" data-tab="full">${trUI("Full log")}</button>` : ""}
         </div>
         <div class="tr-view" id="au-view"></div>
     </div>`;
@@ -79,8 +80,8 @@ async function _view() {
         if (state.tab == "full" && canFull) return await _full(view);
         return await _mine(view);
     } catch (err) {
-        view.innerHTML = states.error({title: "Couldn't load the audit log", what: err.message,
-            safe: "Nothing was changed.", reference: `H4-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        view.innerHTML = states.error({title: trUI("Couldn't load the audit log"), what: err.message,
+            safe: trUI("Nothing was changed."), reference: `H4-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _view()});
     }
 }
@@ -94,9 +95,9 @@ async function _mine(root) {
     const result = await _rest("query", {});
     if (!result) return;
     root.innerHTML = `<div class="tr-card">
-        <div class="up t3">Entries about you, and your own actions</div>
+        <div class="up t3">${trUI("Entries about you, and your own actions")}</div>
         ${result.entries.length ? result.entries.map(row => _rowHtml(row)).join("") :
-            `<div class="tr-empty">Nothing recorded yet.</div>`}
+            `<div class="tr-empty">${trUI("Nothing recorded yet.")}</div>`}
     </div>`;
 }
 
@@ -122,25 +123,25 @@ function _renderFull(root) {
 
     root.innerHTML = `
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="au-search" placeholder="Search actor, object or id" value="${states.esc(state.searchText)}">
+            <input class="inp grow" id="au-search" placeholder="${trUI("Search actor, object or id")}" value="${states.esc(state.searchText)}">
             <select class="inp" id="au-category" style="width:160px">
-                <option value="">All types</option>
+                <option value="">${trUI("All types")}</option>
                 ${state.coverage.categories.map(c => `<option value="${states.esc(c.name)}"${c.name == state.category ? " selected" : ""}>${states.esc(c.label)}</option>`).join("")}
             </select>
             <input class="inp" id="au-from" type="date" value="${states.esc(state.fromDate)}">
             <input class="inp" id="au-to" type="date" value="${states.esc(state.toDate)}">
-            <button class="btn" data-au="export">Export</button>
-            ${state.canReadAll ? `<button class="btn" data-au="verify">Integrity check</button>` : ""}
+            <button class="btn" data-au="export">${trUI("Export")}</button>
+            ${state.canReadAll ? `<button class="btn" data-au="verify">${trUI("Integrity check")}</button>` : ""}
         </div>
         <div id="au-integrity" class="sm t3" style="margin-top:6px"></div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Immutable · retained 7 years · ${filtered.length} of ${state.entries.length} shown</div>
-            ${filtered.length ? filtered.map(row => _rowHtml(row)).join("") : `<div class="tr-empty">No entries match.</div>`}
+            <div class="up t3">${trUI`Immutable · retained 7 years · ${filtered.length} of ${state.entries.length} shown`}</div>
+            ${filtered.length ? filtered.map(row => _rowHtml(row)).join("") : `<div class="tr-empty">${trUI("No entries match.")}</div>`}
         </div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">What's always logged</div>
+            <div class="up t3">${trUI("What's always logged")}</div>
             ${state.coverage.always_audited.map(c => `<div class="sm t3">${states.esc(c.label)}</div>`).join("")}
             ${state.coverage.fixed_events.map(name => `<div class="sm t3">${states.esc(name)}</div>`).join("")}
         </div>`;
@@ -154,8 +155,8 @@ function _renderFull(root) {
         const result = await _rest("verify_integrity", {});
         if (!result) return;
         root.querySelector("#au-integrity").innerHTML = result.ok ?
-            `<span style="color:var(--mint)">Chain verified — ${result.count} entries, no tampering detected.</span>` :
-            `<span style="color:var(--ember)">Broken at ${states.esc(result.broken_at)} — ${states.esc(result.why)}</span>`;
+            `<span style="color:var(--mint)">${trUI`Chain verified — ${result.count} entries, no tampering detected.`}</span>` :
+            `<span style="color:var(--ember)">${trUI`Broken at ${states.esc(result.broken_at)} — ${states.esc(result.why)}`}</span>`;
     });
 }
 
@@ -163,7 +164,7 @@ function _rowHtml(row) {
     const escalated = row.action == "role.assigned" || row.action == "capability.granted" || row.action.startsWith("capability.");
     return `<div class="tr-track-row"${escalated ? ` style="background:var(--dawn-w)"` : ""}>
         <span class="sm t3" style="width:150px;flex-shrink:0">${states.esc(_when(row.occurred_at))}</span>
-        <span class="grow">${_sentence(row)}${row.reason && !TEMPLATES[row.action] ? `<br><span class="sm t3">Reason: ${states.esc(row.reason)}</span>` : ""}</span>
+        <span class="grow">${_sentence(row)}${row.reason && !TEMPLATES[row.action] ? `<br><span class="sm t3">${trUI`Reason: ${states.esc(row.reason)}`}</span>` : ""}</span>
     </div>`;
 }
 
@@ -185,7 +186,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

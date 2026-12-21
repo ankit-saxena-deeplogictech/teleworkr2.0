@@ -11,6 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
 const _esc = states.esc;
@@ -26,11 +27,11 @@ function pick(options={}) {
         const back = document.createElement("div");
         back.className = "confirm-back";
         back.innerHTML = `<div class="picker" role="dialog" aria-modal="true">
-            <h3>${_esc(options.title || "Pick a task")}</h3>
-            <input class="inp picker-q" placeholder="Filter by title or TASK-id">
+            <h3>${_esc(options.title || trUI("Pick a task"))}</h3>
+            <input class="inp picker-q" placeholder="${trUI("Filter by title or TASK-id")}">
             <div class="picker-list">${_rows(tasks)}</div>
             <div class="actions">
-                <button class="btn" data-x="cancel">Cancel</button>
+                <button class="btn" data-x="cancel">${trUI("Cancel")}</button>
             </div>
         </div>`;
 
@@ -56,6 +57,6 @@ function pick(options={}) {
 const _rows = tasks => tasks.length ?
     tasks.map(task => `<button class="picker-row" data-pick="${_esc(task.task_ref)}">
         <span class="mono">${_esc(task.task_ref)}</span><span class="grow">${_esc(task.title)}</span></button>`).join("") :
-    `<div class="picker-empty">No tasks match.</div>`;
+    `<div class="picker-empty">${trUI("No tasks match.")}</div>`;
 
 export const taskPicker = {pick};

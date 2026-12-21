@@ -11,13 +11,14 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
 const _esc = states.esc;
 const _hm = total => total ? `${Math.floor(total/3600)}h ${String(Math.floor((total%3600)/60)).padStart(2,"0")}m` : "";
 
-const STATUS_LABELS = {to_do: "To do", in_progress: "In progress", in_review: "In review",
-    blocked: "Blocked", done: "Done"};
+const STATUS_LABELS = {to_do: trUI("To do"), in_progress: trUI("In progress"), in_review: trUI("In review"),
+    blocked: trUI("Blocked"), done: trUI("Done")};
 
 /**
  * Renders one task row.
@@ -34,19 +35,19 @@ function render(row, context={}) {
             <div class="tk-row-top">
                 <span class="mono tk-ref">${_esc(row.task_ref)}</span>
                 <span class="tk-status-chip s-${_esc(row.status)}">${_esc(STATUS_LABELS[row.status] || row.status)}</span>
-                ${overdue ? `<span class="tk-due late">due ${_esc(row.due_date)}</span>` :
-                    row.due_date ? `<span class="tk-due">due ${_esc(row.due_date)}</span>` : ""}
+                ${overdue ? `<span class="tk-due late">${trUI`due ${_esc(row.due_date)}`}</span>` :
+                    row.due_date ? `<span class="tk-due">${trUI`due ${_esc(row.due_date)}`}</span>` : ""}
             </div>
             <div class="tk-title">${_esc(row.title)}</div>
             <div class="tk-meta t3 sm">${row.assignee_name ? `${_esc(row.assignee_name)} · ` : ""}${
-                logged ? `${_hm(logged)} logged` : "no time logged"}${
+                logged ? trUI`${_hm(logged)} logged` : trUI("no time logged")}${
                 row.project ? ` · ${_esc(row.project)}` : ""}</div>
             ${row.blocked_on?.blocker_task_ref ? `<div class="tk-blocked">
-                Blocked on <span class="mono">${_esc(row.blocked_on.blocker_task_ref)}</span> — ${
-                    _esc(row.blocked_on.reason || "no reason given")} · ${_esc(_ago(row.blocked_on.since))}</div>` : ""}
+                ${trUI("Blocked on")} <span class="mono">${_esc(row.blocked_on.blocker_task_ref)}</span> — ${
+                    _esc(row.blocked_on.reason || trUI("no reason given"))} · ${_esc(_ago(row.blocked_on.since))}</div>` : ""}
         </div>
-        <button class="btn sm" data-tk="timer" data-task="${_esc(row.task_ref)}">Start timer</button>
-        <button class="btn pri sm" data-tk="open" data-task="${_esc(row.task_ref)}">Open</button>
+        <button class="btn sm" data-tk="timer" data-task="${_esc(row.task_ref)}">${trUI("Start timer")}</button>
+        <button class="btn pri sm" data-tk="open" data-task="${_esc(row.task_ref)}">${trUI("Open")}</button>
     </div>`;
 }
 
@@ -63,9 +64,9 @@ function wire(root, handlers={}) {
 const _ago = epochSeconds => {
     if (!epochSeconds) return "";
     const minutes = Math.max(0, Math.round((Date.now()/1000 - epochSeconds) / 60));
-    if (minutes < 60) return `${minutes}m ago`;
+    if (minutes < 60) return trUI`${minutes}m ago`;
     const hours = Math.round(minutes/60);
-    return hours < 24 ? `${hours}h ago` : `${Math.round(hours/24)}d ago`;
+    return hours < 24 ? trUI`${hours}h ago` : trUI`${Math.round(hours/24)}d ago`;
 };
 
 export const taskRow = {render, wire};

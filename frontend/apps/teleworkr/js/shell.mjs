@@ -13,6 +13,8 @@
  * License: See enclosed LICENSE file.
  */
 
+import {language} from "./language.mjs";
+import {trUI, englishSuffix, uiLanguage, statusLabel} from "./messages.mjs";
 import {session} from "/framework/js/session.mjs";
 import {apiman} from "./apiclient.mjs";
 import {states} from "./states.mjs";
@@ -77,17 +79,17 @@ const A11Y_KEY = "__teleworkr_a11y_prefs";   // I2 slice 1 — client-local, sam
 
 /** A9: category label and whether the person may change its volume — mirrors lib/notifications.js's own CATALOGUE. */
 const CATEGORY_META = {
-    security_incident: {label: "Security incident affecting you", mutable: false},
-    account_deprovisioned: {label: "Your account was deprovisioned", mutable: false},
-    approval_sla: {label: "Approval waiting past SLA", mutable: true},
-    became_blocker: {label: "You became the blocker", mutable: true},
-    leave_decision: {label: "Leave decision on your request", mutable: false},
+    security_incident: {label: trUI("Security incident affecting you"), mutable: false},
+    account_deprovisioned: {label: trUI("Your account was deprovisioned"), mutable: false},
+    approval_sla: {label: trUI("Approval waiting past SLA"), mutable: true},
+    became_blocker: {label: trUI("You became the blocker"), mutable: true},
+    leave_decision: {label: trUI("Leave decision on your request"), mutable: false},
     ...meetingCategories,
-    page_past_review: {label: "Page you own is past review", mutable: true},
-    wellbeing_signal: {label: "Wellbeing signal lit", mutable: true},
-    task_assigned: {label: "Task assigned to you", mutable: true},
-    timesheet_reminder: {label: "Your timesheet needs submitting", mutable: true},
-    comment_mention: {label: "Comment, mention, wiki change", mutable: true}
+    page_past_review: {label: trUI("Page you own is past review"), mutable: true},
+    wellbeing_signal: {label: trUI("Wellbeing signal lit"), mutable: true},
+    task_assigned: {label: trUI("Task assigned to you"), mutable: true},
+    timesheet_reminder: {label: trUI("Your timesheet needs submitting"), mutable: true},
+    comment_mention: {label: trUI("Comment, mention, wiki change"), mutable: true}
 };
 
 let projection = null, currentSurface = null, clockState = null, clockTimer = null, pollTimer = null;
@@ -101,6 +103,7 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
  * Boots the shell into the page. Called once, from main.html.
  */
 async function initShell() {
+    document.documentElement.lang = uiLanguage;
     _applyTheme(session.get(THEME_KEY)?.toString());
     _applyA11yPrefs(_a11yPrefs());
     _wireChrome();
@@ -164,15 +167,19 @@ async function refreshProjection() {
         // The shell itself could not load. This is the one error that cannot be
         // rendered inside the shell, so it replaces it.
         const root = document.querySelector("#surface");
-        root.innerHTML = states.error({title: "TeleWorkr could not start",
-            what: response?.reason || "The server did not respond.",
-            safe: "Nothing you have recorded is affected.",
+        root.innerHTML = states.error({title: trUI("TeleWorkr could not start"),
+            what: response?.reason || trUI("The server did not respond."),
+            safe: trUI("Nothing you have recorded is affected."),
             reference: `SHELL-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(root, {retry: _ => window.location.reload()});
         document.querySelector("#tabs").innerHTML = "";
         return false;
     }
 
+    if (["en", "hi", "ja"].includes(response.language) && response.language !== uiLanguage) {
+        language.changeLanguage(response.language);
+        return false;
+    }
     projection = response;
     if (projection.org_missing) {
         // First-run, decided by the server: the org the IdP named does not
@@ -200,29 +207,28 @@ function _renderOrgBootstrap(loginResponse) {
     const orgName = loginResponse.suborg || loginResponse.org || "";
     root.innerHTML = `<div class="page">
         <div class="orgboot">
-            <div class="up t3">TeleWorkr · first sign-in</div>
-            <h2>Set up your organisation</h2>
-            <p class="t2 sm">Your identity is verified. <b>${states.esc(orgName)}</b> does not exist
-                here yet — creating it makes you its first admin.</p>
+            <div class="up t3">${trUI("TeleWorkr · first sign-in")}</div>
+            <h2>${trUI("Set up your organisation")}</h2>
+            <p class="t2 sm">${trUI("Your identity is verified.")} <b>${states.esc(orgName)}</b> ${trUI("does not exist\n                here yet — creating it makes you its first admin.")}</p>
             <div class="orgboot-form">
-                <label class="col sm t3">Organisation name
+                <label class="col sm t3">${trUI("Organisation name")}
                     <input class="inp" id="ob-name" value="${states.esc(orgName)}"></label>
-                <label class="col sm t3">Home jurisdiction
+                <label class="col sm t3">${trUI("Home jurisdiction")}
                     <input class="inp" id="ob-home" placeholder="e.g. IN"></label>
-                <label class="col sm t3">Your jurisdiction
+                <label class="col sm t3">${trUI("Your jurisdiction")}
                     <input class="inp" id="ob-jur" placeholder="e.g. IN"></label>
-                <label class="col sm t3">Start date
+                <label class="col sm t3">${trUI("Start date")}
                     <input class="inp" id="ob-start" type="date" value="${today}"></label>
-                <label class="col sm t3">Employment status
+                <label class="col sm t3">${trUI("Employment status")}
                     <select class="inp" id="ob-status">
-                        <option value="active">active</option><option value="on_probation">on probation</option>
-                        <option value="terminated">terminated</option><option value="retired">retired</option>
+                        <option value="active">${trUI("active")}</option><option value="on_probation">${trUI("on probation")}</option>
+                        <option value="terminated">${trUI("terminated")}</option><option value="retired">${trUI("retired")}</option>
                     </select></label>
-                <label class="col sm t3">Contract type
+                <label class="col sm t3">${trUI("Contract type")}
                     <select class="inp" id="ob-contract">
-                        <option value="employee">employee</option><option value="contractor">contractor</option>
+                        <option value="employee">${trUI("employee")}</option><option value="contractor">${trUI("contractor")}</option>
                     </select></label>
-                <button class="btn pri" id="ob-create">Create organisation</button>
+                <button class="btn pri" id="ob-create">${trUI("Create organisation")}</button>
             </div>
             <div id="ob-error" class="t3 sm"></div>
         </div>
@@ -242,10 +248,10 @@ function _renderOrgBootstrap(loginResponse) {
         if (!response?.result) {
             button.disabled = false;
             root.querySelector("#ob-error").textContent =
-                response?.reason || "The organisation could not be created.";
+                response?.reason || trUI("The organisation could not be created.");
             return;
         }
-        states.toast({message: "Organisation created — you are its first admin."});
+        states.toast({message: trUI("Organisation created — you are its first admin.")});
         window.location.reload();
     });
 }
@@ -271,14 +277,14 @@ function _renderWizardStep1() {
 
     root.innerHTML = `<div class="page">
         <div class="orgboot">
-            <div class="up t3">TeleWorkr · first sign-in</div>
-            <h2>Welcome, ${states.esc(person.display_name || person.email || "")}</h2>
+            <div class="up t3">${trUI("TeleWorkr · first sign-in")}</div>
+            <h2>${trUI`Welcome, ${states.esc(person.display_name || person.email || "")}`}</h2>
             <p class="t2 sm">${states.esc(person.email || "")}</p>
             <div class="orgboot-form">
-                <label class="col sm t3" style="grid-column:1/-1">Timezone
+                <label class="col sm t3" style="grid-column:1/-1">${trUI("Timezone")}
                     <input class="inp" id="wz-tz" value="${states.esc(wizardTimezone)}"></label>
-                <button class="btn pri" id="wz-continue">Continue</button>
-                <button class="btn" id="wz-skip">Skip — you can finish later</button>
+                <button class="btn pri" id="wz-continue">${trUI("Continue")}</button>
+                <button class="btn" id="wz-skip">${trUI("Skip — you can finish later")}</button>
             </div>
         </div>
     </div>`;
@@ -300,50 +306,50 @@ async function _renderWizardStep2() {
     }
 
     root.innerHTML = `<div class="page">
-        <div class="up t3">TeleWorkr · first sign-in</div>
-        <h2 style="margin-top:4px">Your working window</h2>
-        <p class="t2 sm">Declaring it is what makes the overlap board, send-later and your own capacity view work.</p>
+        <div class="up t3">${trUI("TeleWorkr · first sign-in")}</div>
+        <h2 style="margin-top:4px">${trUI("Your working window")}</h2>
+        <p class="t2 sm">${trUI("Declaring it is what makes the overlap board, send-later and your own capacity view work.")}</p>
         <div class="row wrap" style="gap:14px;margin-top:14px;align-items:flex-start">
             <div class="tr-card" style="flex:1;min-width:280px">
-                <div class="up t3">Hours</div>
+                <div class="up t3">${trUI("Hours")}</div>
                 <div class="row wrap" style="gap:8px;margin-top:8px">
                     <input class="inp" id="wz-start" type="time" value="09:00" style="width:110px">
-                    <span class="sm t3">to</span>
+                    <span class="sm t3">${trUI("to")}</span>
                     <input class="inp" id="wz-end" type="time" value="17:30" style="width:110px">
                 </div>
-                <div class="sm t3" style="margin-top:6px">Timezone</div>
+                <div class="sm t3" style="margin-top:6px">${trUI("Timezone")}</div>
                 <input class="inp" id="wz-window-tz" value="${states.esc(wizardTimezone)}" style="margin-top:4px;width:100%">
-                <div class="sm t3" style="margin-top:8px">Days</div>
+                <div class="sm t3" style="margin-top:8px">${trUI("Days")}</div>
                 <div class="row wrap" style="gap:4px;margin-top:4px">
                     ${[1,2,3,4,5,6,7].map(d => `<label class="sm"><input type="checkbox" data-wz-day="${d}"${d<=5?" checked":""}> ${["M","T","W","T","F","S","S"][d-1]}</label>`).join("")}
                 </div>
                 <div class="sm t3" style="margin-top:8px" id="wz-target"></div>
-                <button class="btn sm" id="wz-preview" style="margin-top:10px">Preview against the team</button>
+                <button class="btn sm" id="wz-preview" style="margin-top:10px">${trUI("Preview against the team")}</button>
                 <div class="sm" id="wz-preview-result" style="margin-top:6px"></div>
             </div>
             <div class="tr-card" style="flex:1;min-width:280px">
-                <div class="up t3">What TeleWorkr records</div>
+                <div class="up t3">${trUI("What TeleWorkr records")}</div>
                 <div class="sm" style="margin-top:8px">
-                    <div class="row" style="gap:8px"><span class="chip">Yes</span><span class="grow">Clock in and out times, and which task the timer is on</span></div>
-                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip">Yes</span><span class="grow">Which apps you launch from TeleWorkr, and when</span></div>
-                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip">Yes</span><span class="grow">Idle periods over 10 minutes — you always get to keep or discard them</span></div>
-                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip warn">No</span><span class="grow">Screenshots, keystrokes, your screen, or anything outside TeleWorkr</span></div>
-                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip warn">No</span><span class="grow">Your location beyond the timezone you set above</span></div>
+                    <div class="row" style="gap:8px"><span class="chip">${trUI("Yes")}</span><span class="grow">${trUI("Clock in and out times, and which task the timer is on")}</span></div>
+                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip">${trUI("Yes")}</span><span class="grow">${trUI("Which apps you launch from TeleWorkr, and when")}</span></div>
+                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip">${trUI("Yes")}</span><span class="grow">${trUI("Idle periods over 10 minutes — you always get to keep or discard them")}</span></div>
+                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip warn">${trUI("No")}</span><span class="grow">${trUI("Screenshots, keystrokes, your screen, or anything outside TeleWorkr")}</span></div>
+                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip warn">${trUI("No")}</span><span class="grow">${trUI("Your location beyond the timezone you set above")}</span></div>
                 </div>
-                <div class="sm t3" style="margin-top:10px">Your manager sees weekly totals and task time — not minute-by-minute activity.</div>
+                <div class="sm t3" style="margin-top:10px">${trUI("Your manager sees weekly totals and task time — not minute-by-minute activity.")}</div>
             </div>
         </div>
         <div class="row wrap" style="gap:8px;margin-top:14px">
-            <button class="btn" id="wz-back">Back</button>
-            <button class="btn pri" id="wz-finish">I understand — finish setup</button>
-            <button class="btn" id="wz-skip">Skip — you can finish later</button>
+            <button class="btn" id="wz-back">${trUI("Back")}</button>
+            <button class="btn pri" id="wz-finish">${trUI("I understand — finish setup")}</button>
+            <button class="btn" id="wz-skip">${trUI("Skip — you can finish later")}</button>
         </div>
     </div>`;
 
     const paintTarget = _ => {
         const start = _wzMinutes(root.querySelector("#wz-start").value), end = _wzMinutes(root.querySelector("#wz-end").value);
         const span = end > start ? end - start : (1440 - start) + end;
-        root.querySelector("#wz-target").textContent = `Daily target: ${Math.floor(span/60)}h ${String(span%60).padStart(2,"0")}m`;
+        root.querySelector("#wz-target").textContent = trUI`Daily target: ${Math.floor(span/60)}h ${String(span%60).padStart(2,"0")}m`;
     };
     root.querySelector("#wz-start").addEventListener("input", paintTarget);
     root.querySelector("#wz-end").addEventListener("input", paintTarget);
@@ -357,8 +363,8 @@ async function _renderWizardStep2() {
         const siblings = wizardRoster.filter(p => p.manager_person_id == managerId && p.person_id != myId);
         const cohort = (siblings.length ? siblings : wizardRoster.filter(p => p.person_id != myId)).slice(0, 3);
         const result = root.querySelector("#wz-preview-result");
-        if (!cohort.length) {result.textContent = "No colleagues to compare against yet."; return;}
-        result.textContent = "Checking…";
+        if (!cohort.length) {result.textContent = trUI("No colleagues to compare against yet."); return;}
+        result.textContent = trUI("Checking…");
 
         // Reads colleagues' own already-declared hours rather than simulating the
         // form's unsaved values — team_overlap only ever reads from the database,
@@ -366,11 +372,11 @@ async function _renderWizardStep2() {
         const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/windows`, "GET",
             {op: "team_overlap", person_ids: cohort.map(p => p.person_id),
                 date: new Date().toISOString().substring(0,10), ..._me()}, true);
-        if (!response?.result) {result.textContent = "Couldn't check right now."; return;}
+        if (!response?.result) {result.textContent = trUI("Couldn't check right now."); return;}
 
         const declared = response.per_person.filter(p => p.workday && p.span);
         if (!declared.length) {
-            result.textContent = `${cohort.length} nearby colleague${cohort.length==1?"":"s"}, none with hours declared yet.`;
+            result.textContent = trUI`${cohort.length} nearby colleague${englishSuffix(cohort.length)}, none with hours declared yet.`;
             return;
         }
         result.innerHTML = declared.map(p => {
@@ -381,7 +387,7 @@ async function _renderWizardStep2() {
 
     root.querySelector("#wz-finish").addEventListener("click", async _ => {
         const days = [...root.querySelectorAll("[data-wz-day]:checked")].map(b => Number(b.getAttribute("data-wz-day")));
-        if (!days.length) {states.toast({message: "Pick at least one working day."}); return;}
+        if (!days.length) {states.toast({message: trUI("Pick at least one working day.")}); return;}
         const timezone = root.querySelector("#wz-window-tz").value.trim();
         const button = root.querySelector("#wz-finish");
         button.disabled = true;
@@ -391,10 +397,10 @@ async function _renderWizardStep2() {
                 valid_from: new Date().toISOString().substring(0,10), ..._me()}, true);
         if (!response?.result) {
             button.disabled = false;
-            states.toast({message: response?.reason || "Could not save your working window."});
+            states.toast({message: response?.reason || trUI("Could not save your working window.")});
             return;
         }
-        states.toast({message: "Working window set."});
+        states.toast({message: trUI("Working window set.")});
         await refreshProjection();
         await _enterShell();
     });
@@ -402,7 +408,7 @@ async function _renderWizardStep2() {
 
 const _wzMinutes = hhmm => {const [h, m] = (hhmm||"0:0").split(":").map(Number); return h*60 + (m||0);};
 const _wzClock = epochMinutes =>
-    new Date(epochMinutes*60000).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"});
+    new Date(epochMinutes*60000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
 
 /**
  * Switches the visible surface. Refuses to open one the projection does not
@@ -413,9 +419,9 @@ function setSurface(surfaceId, item) {
     if (!projection) return;
     if (!_canReach(surfaceId)) {
         const root = document.querySelector("#surface");
-        root.innerHTML = states.denied({title: "That surface is not part of your product",
-            who_can: "Your administrator can grant the capability it needs."});
-        states.bind(root, {request: _ => states.toast({message: "Access requests are not built yet."})});
+        root.innerHTML = states.denied({title: trUI("That surface is not part of your product"),
+            who_can: trUI("Your administrator can grant the capability it needs.")});
+        states.bind(root, {request: _ => states.toast({message: trUI("Access requests are not built yet.")})});
         return;
     }
 
@@ -436,11 +442,11 @@ function setSurface(surfaceId, item) {
     // page that looks like a bug — access to the surface is already decided,
     // only the screen itself is still pending.
     root.innerHTML = `<div class="page">
-        <h2 class="disp" style="font-size:19px">${states.esc(surface.label)}</h2>
-        <p class="t2 sm" style="margin-top:4px">Wireframe ${states.esc(surface.screen)} · ${states.esc(surface.classification)} surface</p>
+        <h2 class="disp" style="font-size:19px">${states.esc(trUI(surface.label))}</h2>
+        <p class="t2 sm" style="margin-top:4px">${trUI`Wireframe ${states.esc(surface.screen)} · ${states.esc(surface.classification)} surface`}</p>
         <div style="margin-top:22px">${states.empty({
-            title: "This screen is not built yet",
-            body: "The surface is in the catalogue and your access to it is already decided. The screen itself lands in a later increment."})}</div>
+            title: trUI("This screen is not built yet"),
+            body: trUI("The surface is in the catalogue and your access to it is already decided. The screen itself lands in a later increment.")})}</div>
     </div>`;
 }
 
@@ -458,7 +464,7 @@ function _renderTabs() {
     const region = document.querySelector("#tabs");
     region.innerHTML = (projection.tabs||[]).map(surface =>
         `<a data-surface="${states.esc(surface.id)}"><span class="code">${states.esc(surface.screen)}</span>${
-            states.esc(surface.label)}</a>`).join("");
+            states.esc(trUI(surface.label))}</a>`).join("");
     for (const link of region.querySelectorAll("a"))
         link.addEventListener("click", _ => setSurface(link.getAttribute("data-surface")));
 }
@@ -467,13 +473,13 @@ function _renderTabs() {
 function _renderMeMenu() {
     const menu = document.querySelector("#memenu");
     menu.innerHTML = (projection.consoles||[]).map(group => `
-        <div class="mh">${states.esc(group.console)}</div>
+        <div class="mh">${states.esc(trUI(group.console))}</div>
         ${group.surfaces.map(surface => `<a data-surface="${states.esc(surface.id)}">
-            <span class="code">${states.esc(surface.screen)}</span>${states.esc(surface.label)}</a>`).join("")}`).join("")
+            <span class="code">${states.esc(surface.screen)}</span>${states.esc(trUI(surface.label))}</a>`).join("")}`).join("")
         + `<div class="sep"></div>
-        <button data-me="theme">Switch theme</button>
-        <button data-me="signout">Sign out</button>
-        <div class="foot">${projection.coverage.visible} of ${projection.coverage.total} surfaces</div>`;
+        <button data-me="theme">${trUI("Switch theme")}</button>
+        <button data-me="signout">${trUI("Sign out")}</button>
+        <div class="foot">${trUI`${projection.coverage.visible} of ${projection.coverage.total} surfaces`}</div>`;
 
     for (const link of menu.querySelectorAll("[data-surface]"))
         link.addEventListener("click", _ => setSurface(link.getAttribute("data-surface")));
@@ -490,7 +496,7 @@ function _renderIdentity() {
     const name = person.display_name || person.email || "";
     const avatar = document.querySelector("#avatar");
     avatar.textContent = (name.trim()[0]||"?").toUpperCase();
-    avatar.title = employment ? `${name} · ${employment.jurisdiction} · ${employment.status}` : name;
+    avatar.title = employment ? `${name} · ${employment.jurisdiction} · ${statusLabel(employment.status)}` : name;
 }
 
 /** A2's system banner slot. An empty list means nothing is degraded — never that nothing was checked. */
@@ -519,7 +525,7 @@ async function _refreshClock() {
     document.querySelector("#surface .page.tm")?.dispatchEvent(new Event("clockrefresh"));
     if (!response || !response.result) {   // the header degrades, the page does not
         document.querySelector("#clock").classList.add("idle");
-        document.querySelector("#clock-task").textContent = "clock unavailable";
+        document.querySelector("#clock-task").textContent = trUI("clock unavailable");
         return;
     }
     clockState = response; _paintClock();
@@ -542,24 +548,24 @@ function _paintClock() {
     element.classList.toggle("idle", !running);
     document.querySelector("#clock-val").textContent = _hms(seconds);
     document.querySelector("#clock-task").textContent = running ?
-        (running.task_ref ? `on ${running.task_ref}` : "no task bound") : "not clocked in";
-    document.querySelector("#clock-act").textContent = running ? "Clock out" : "Clock in";
+        (running.task_ref ? trUI`on ${running.task_ref}` : trUI("no task bound")) : trUI("not clocked in");
+    document.querySelector("#clock-act").textContent = running ? trUI("Clock out") : trUI("Clock in");
     document.querySelector("#clock-act").classList.toggle("stop", Boolean(running));
 
     // A2 asks for the week total here. Only today's is a read the server currently
     // offers, so this states today rather than presenting a week figure it cannot back.
-    document.querySelector("#hdr-logged").textContent = `Today · ${locale.formatDuration(seconds)} logged`;
+    document.querySelector("#hdr-logged").textContent = trUI`Today · ${locale.formatDuration(seconds)} logged`;
 
     const status = document.querySelector("#statusctl");
     status.setAttribute("data-status", running ? "working" : "offline");
-    document.querySelector("#status-label").textContent = running ? "Working" :
-        (clockState.workday === false ? "Not a working day" : "Off the clock");
+    document.querySelector("#status-label").textContent = running ? trUI("Working") :
+        (clockState.workday === false ? trUI("Not a working day") : trUI("Off the clock"));
 }
 
 /** A2 carries the date and what is logged beside the instrument that produces it. */
 function _paintWhen() {
     const now = new Date();
-    const date = now.toLocaleDateString(undefined, {weekday: "short", day: "numeric", month: "short"});
+    const date = now.toLocaleDateString(uiLanguage, {weekday: "short", day: "numeric", month: "short"});
     const time = locale.formatTime(Math.floor(now.getTime()/1000));
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     document.querySelector("#hdr-date").textContent = `${date} · ${time} ${zone}`;
@@ -583,7 +589,7 @@ async function toggleClock() {
     try {
         if (!clockState?.running) {
             const started = await _clockOp("in");
-            if (started) states.toast({message: `Clocked in at ${_time(started.entry?.started_at)}.`});
+            if (started) states.toast({message: trUI`Clocked in at ${_time(started.entry?.started_at)}.`});
             return;
         }
 
@@ -591,15 +597,15 @@ async function toggleClock() {
         if (!preview) return;
 
         const confirmed = await states.confirmAction({
-            title: `Clock out at ${_time(preview.at)}?`,
-            body: `${locale.formatDuration(preview.session_seconds)} will be recorded for today, bringing the day to ${
+            title: trUI`Clock out at ${_time(preview.at)}?`,
+            body: trUI`${locale.formatDuration(preview.session_seconds)} will be recorded for today, bringing the day to ${
                 locale.formatDuration(preview.today_total_seconds)}.`,
             collateral: preview.warnings.map(warning => warning.message),
-            confirmLabel: "Clock out"});
+            confirmLabel: trUI("Clock out")});
         if (!confirmed) return;
 
         const stopped = await _clockOp("out");
-        if (stopped) states.toast({message: `Clocked out. ${locale.formatDuration(stopped.recorded_seconds)} recorded.`});
+        if (stopped) states.toast({message: trUI`Clocked out. ${locale.formatDuration(stopped.recorded_seconds)} recorded.`});
     } finally {
         button.disabled = false;
         await _refreshClock();
@@ -617,7 +623,7 @@ async function _clockOp(op, extra={}) {
     } catch (err) {response = null; LOG.error(`Clock op ${op} failed: ${err}`);}
 
     if (!response || !response.result) {
-        states.toast({message: response?.reason || "The clock could not be reached. Your recorded time is safe.",
+        states.toast({message: response?.reason || trUI("The clock could not be reached. Your recorded time is safe."),
             ms: 8000});
         return null;
     }
@@ -625,7 +631,7 @@ async function _clockOp(op, extra={}) {
 }
 
 const _time = seconds => seconds ?
-    new Date(seconds*1000).toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit"}) : "now";
+    new Date(seconds*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"}) : trUI("now");
 
 // ---------------------------------------------------------------------------
 // A9 — the notification bell: opens a panel, never a page
@@ -661,7 +667,7 @@ async function _refreshNotifBadge(force = false) {
         const body = _openFeedBody();
         if (!feed) {
             if (body && !body.dataset.loaded) {
-                body.innerHTML = '<div class="tr-empty">Couldn’t load notifications. <button class="btn sm">Retry</button></div>';
+                body.innerHTML = `<div class="tr-empty">${trUI("Couldn’t load notifications.")} <button class="btn sm">${trUI("Retry")}</button></div>`;
                 body.querySelector("button").onclick = _syncVisibleBell;
             }
             return;
@@ -681,7 +687,7 @@ async function _refreshNotifBadge(force = false) {
                 if (body === _openFeedBody() && !body.querySelector("[data-retry]")) {
                     const retry = document.createElement("button");
                     retry.className = "btn sm"; retry.dataset.retry = "read";
-                    retry.textContent = "Couldn’t mark as read. Retry";
+                    retry.textContent = trUI("Couldn’t mark as read. Retry");
                     retry.onclick = _syncVisibleBell;
                     body.prepend(retry);
                 }
@@ -721,7 +727,7 @@ async function _refreshChatBadge() {
 function _updateNotifBadge(count) {
     const badge = document.querySelector("#notifbadge");
     if (!badge) return;
-    document.querySelector("#notifbtn").setAttribute("aria-label", count ? `Notifications, ${count} unread` : "Notifications");
+    document.querySelector("#notifbtn").setAttribute("aria-label", count ? trUI`Notifications, ${count} unread` : trUI("Notifications"));
     badge.hidden = count <= 0;
     badge.textContent = count > 99 ? "99+" : String(count);
 }
@@ -729,8 +735,8 @@ function _updateNotifBadge(count) {
 async function _renderNotifPanel() {
     const panel = document.querySelector("#notifpanel");
     panel.innerHTML = `<div class="tr-tabs">
-        <button class="tr-tab${notifTab == "feed" ? " on" : ""}" data-notif="tab" data-tab="feed">Feed</button>
-        <button class="tr-tab${notifTab == "settings" ? " on" : ""}" data-notif="tab" data-tab="settings">Settings</button>
+        <button class="tr-tab${notifTab == "feed" ? " on" : ""}" data-notif="tab" data-tab="feed">${trUI("Feed")}</button>
+        <button class="tr-tab${notifTab == "settings" ? " on" : ""}" data-notif="tab" data-tab="settings">${trUI("Settings")}</button>
     </div><div id="notifbody"></div>`;
     for (const button of panel.querySelectorAll("[data-notif=\"tab\"]"))
         button.addEventListener("click", _ => {notifTab = button.getAttribute("data-tab"); _renderNotifPanel();});
@@ -752,11 +758,11 @@ function _renderNotifFeed(body, feed) {
         const meeting = meetingAlert(row);
         return `
         <div class="notif-item${row.unread ? " unread" : ""}">
-            <div class="sm">${states.esc(CATEGORY_META[row.category]?.label || row.category)}</div>
+            <div class="sm">${states.esc(row.label || trUI(CATEGORY_META[row.category]?.label) || statusLabel(row.category))}</div>
             ${meeting ? `<button class="btn sm" data-notif="meeting">${states.esc(meeting.body)}</button>` : ""}
             <div class="sm t3">${_relativeTime(row.raised_at)}</div>
         </div>`;
-    }).join("") : `<div class="tr-empty">Nothing yet.</div>`;
+    }).join("") : `<div class="tr-empty">${trUI("Nothing yet.")}</div>`;
     for (const button of body.querySelectorAll("[data-notif=meeting]")) button.onclick = _openMeetings;
 }
 
@@ -775,12 +781,12 @@ async function _renderNotifSettings(body) {
         Object.entries(CATEGORY_META).map(([category, meta]) => {
         const level = settings[category] || "live";
         return `<div class="tr-track-row">
-            <span class="grow sm">${states.esc(meta.label)}</span>
+            <span class="grow sm">${states.esc(trUI(meta.label))}</span>
             ${meta.mutable ? `<select class="inp" data-notif="level" data-category="${states.esc(category)}" style="width:90px">
-                <option value="live"${level == "live" ? " selected" : ""}>Live</option>
-                <option value="digest"${level == "digest" ? " selected" : ""}>Digest</option>
-                <option value="off"${level == "off" ? " selected" : ""}>Off</option>
-            </select>` : `<span class="sm t3">Live — fixed</span>`}
+                <option value="live"${level == "live" ? " selected" : ""}>${trUI("Live")}</option>
+                <option value="digest"${level == "digest" ? " selected" : ""}>${trUI("Digest")}</option>
+                <option value="off"${level == "off" ? " selected" : ""}>${trUI("Off")}</option>
+            </select>` : `<span class="sm t3">${trUI("Live — fixed")}</span>`}
         </div>`;
     }).join("");
 
@@ -788,16 +794,16 @@ async function _renderNotifSettings(body) {
     for (const select of body.querySelectorAll("[data-notif=\"level\"]")) select.addEventListener("change", async _ => {
         const result = await _notifOp("set_volume",
             {category: select.getAttribute("data-category"), level: select.value});
-        if (result) states.toast({message: "Saved."});
+        if (result) states.toast({message: trUI("Saved.")});
     });
 }
 
 const _relativeTime = epochSeconds => {
     const diff = Math.max(0, Math.floor(Date.now()/1000) - epochSeconds);
-    if (diff < 60) return "just now";
-    if (diff < 3600) return `${Math.floor(diff/60)}m ago`;
-    if (diff < 86400) return `${Math.floor(diff/3600)}h ago`;
-    return `${Math.floor(diff/86400)}d ago`;
+    if (diff < 60) return trUI("just now");
+    if (diff < 3600) return trUI`${Math.floor(diff/60)}m ago`;
+    if (diff < 86400) return trUI`${Math.floor(diff/3600)}h ago`;
+    return trUI`${Math.floor(diff/86400)}d ago`;
 }
 
 async function _notifOp(op, extra={}, silent=false) {
@@ -806,7 +812,7 @@ async function _notifOp(op, extra={}, silent=false) {
     } catch (err) {response = null; LOG.error(`Notifications op ${op} failed: ${err}`);}
 
     if (!response || !response.result) {
-        if (!silent) states.toast({message: response?.reason || "The notification service did not respond.", ms: 8000});
+        if (!silent) states.toast({message: response?.reason || trUI("The notification service did not respond."), ms: 8000});
         return null;
     }
     return response;
@@ -830,7 +836,7 @@ function _wireChrome() {
 
     document.querySelector("#overlap").addEventListener("click", _ =>
         projection && _canReach("team") ? setSurface("team") :
-            states.toast({message: "The overlap board is not part of your product."}));
+            states.toast({message: trUI("The overlap board is not part of your product.")}));
 
     document.querySelector("#clock-act").addEventListener("click", _ => toggleClock());
 
@@ -867,7 +873,7 @@ function _wireChrome() {
     });
 
     window.addEventListener("offline", _ => _systemBanner("local_only",
-        "You are offline. Time is still recording locally.", "It syncs when you reconnect."));
+        trUI("You are offline. Time is still recording locally."), trUI("It syncs when you reconnect.")));
     window.addEventListener("online", async _ => {
         if (projection) projection.banners = [];
         _renderBanners();
@@ -917,14 +923,14 @@ function setA11yPrefs(partial) {
 function _showShortcutSheet() {
     const back = document.createElement("div");
     back.className = "confirm-back";
-    back.innerHTML = `<div class="confirm" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
-        <h3>Keyboard shortcuts</h3>
+    back.innerHTML = `<div class="confirm" role="dialog" aria-modal="true" aria-label="${trUI("Keyboard shortcuts")}">
+        <h3>${trUI("Keyboard shortcuts")}</h3>
         <div class="col" style="gap:8px;margin-top:10px">
-            <div class="row"><span class="mono up" style="width:90px">⌘K / Ctrl+K</span><span>Open the command bar</span></div>
-            <div class="row"><span class="mono up" style="width:90px">Esc</span><span>Close the open dialog</span></div>
-            <div class="row"><span class="mono up" style="width:90px">?</span><span>This sheet</span></div>
+            <div class="row"><span class="mono up" style="width:90px">⌘K / Ctrl+K</span><span>${trUI("Open the command bar")}</span></div>
+            <div class="row"><span class="mono up" style="width:90px">Esc</span><span>${trUI("Close the open dialog")}</span></div>
+            <div class="row"><span class="mono up" style="width:90px">?</span><span>${trUI("This sheet")}</span></div>
         </div>
-        <div class="actions" style="margin-top:14px"><button class="btn pri" data-x="close">Close</button></div>
+        <div class="actions" style="margin-top:14px"><button class="btn pri" data-x="close">${trUI("Close")}</button></div>
     </div>`;
 
     const done = _ => {back.remove(); document.removeEventListener("keydown", onKey);};

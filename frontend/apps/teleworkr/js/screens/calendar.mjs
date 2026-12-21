@@ -11,6 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -45,7 +46,7 @@ function _period() {
     next.setUTCMonth(next.getUTCMonth() + 1);
     const last = _dateFor(next.toISOString().slice(0, 10), -1);
     return {from_date: _mondayOf(first), to_date: _dateFor(_mondayOf(last), 6),
-        label: new Date(first).toLocaleDateString(undefined, {month: "long", year: "numeric", timeZone: "UTC"})};
+        label: new Date(first).toLocaleDateString(uiLanguage, {month: "long", year: "numeric", timeZone: "UTC"})};
 }
 
 async function _view(focus) {
@@ -67,20 +68,20 @@ async function _view(focus) {
     for (let date = from_date; date <= to_date; date = _dateFor(date, 1)) days.push(date);
     page.innerHTML = `
         <div class="cal-head">
-            <button class="btn sm" data-cal="prev" aria-label="Previous ${view}">‹</button>
+            <button class="btn sm" data-cal="prev" aria-label="${trUI`Previous ${statusLabel(view)}`}">‹</button>
             <div class="grow cal-week">
                 <div class="up t3">${states.esc(label)}</div>
                 ${view == "week" ? `<div class="sm t2">${_dateRange(from_date)} · ${target ?
-                    "target " + locale.formatDuration(target.target_seconds) : "target unavailable"}</div>` : ""}
+                    trUI("Target") + " " + locale.formatDuration(target.target_seconds) : trUI("target unavailable")}</div>` : ""}
             </div>
-            <button class="btn sm" data-cal="next" aria-label="Next ${view}">›</button>
-            <button class="btn sm" data-cal="today">Today</button>
-            <div class="row" role="group" aria-label="Calendar view">
+            <button class="btn sm" data-cal="next" aria-label="${trUI`Next ${statusLabel(view)}`}">›</button>
+            <button class="btn sm" data-cal="today">${trUI("Today")}</button>
+            <div class="row" role="group" aria-label="${trUI("Calendar view")}">
                 ${["day", "week", "month"].map(mode => `<button class="btn sm${mode == view ? " pri" : ""}"
-                    data-view="${mode}" aria-pressed="${mode == view}">${mode[0].toUpperCase() + mode.slice(1)}</button>`).join("")}
+                    data-view="${mode}" aria-pressed="${mode == view}">${trUI(mode[0].toUpperCase() + mode.slice(1))}</button>`).join("")}
             </div>
         </div>
-        ${state.canRead && !due ? '<div class="cal-note" role="alert">Task deadlines unavailable. <button class="btn sm" data-cal="retry">Retry</button></div>' : ""}
+        ${state.canRead && !due ? `<div class="cal-note" role="alert">${trUI("Task deadlines unavailable.")} <button class="btn sm" data-cal="retry">${trUI("Retry")}</button></div>` : ""}
         ${view == "day" ? "" : `<div class="cal-grid">${days.map((date,i) => _dayCard(date, target?.per_day[i])).join("")}</div>`}
         <div class="cal-card" id="cal-day"></div>`;
 
@@ -134,7 +135,7 @@ async function _loadMeetings(page, from_date, to_date) {
         if (room.meeting_id && state.meetings.some(m => m.meeting_id == room.meeting_id && m.date >= from_date && m.date <= to_date)) continue;
         state.meetings.push({title: room.title, date: today, starts_at: room.created_at, room});
     }
-    const error = !events ? "Scheduled meetings unavailable." : includeRooms && !calls?.result ? "Open calls unavailable." : "";
+    const error = !events ? trUI("Scheduled meetings unavailable.") : includeRooms && !calls?.result ? trUI("Open calls unavailable.") : "";
     if (error == state.meetingError && JSON.stringify(previous) == JSON.stringify(state.meetings)) return;
     state.meetingError = error;
     for (const slot of page.querySelectorAll("[data-events]")) slot.innerHTML = _meetingChips(slot.dataset.events);
@@ -144,36 +145,36 @@ async function _loadMeetings(page, from_date, to_date) {
 
 function _meetingChips(date) {
     const meetings = state.meetings.filter(m => m.date == date).sort((a, b) => Number(!!b.room) - Number(!!a.room));
-    return meetings.slice(0, 2).map(m => `<span class="cal-chip${m.room ? " cal-live" : ""}">${m.room ? "Open" :
+    return meetings.slice(0, 2).map(m => `<span class="cal-chip${m.room ? " cal-live" : ""}">${m.room ? trUI("Open") :
         locale.formatTime(m.starts_at)} · ${states.esc(m.title)}</span>`).join("") +
-        (meetings.length > 2 ? `<span class="sm">+${meetings.length-2} meetings</span>` : "");
+        (meetings.length > 2 ? `<span class="sm">${trUI`+${meetings.length-2} meetings`}</span>` : "");
 }
 
 function _meetingRows(date) {
-    const error = state.meetingError ? `<div class="sm t3" role="alert">${state.meetingError} Try Refresh.</div>` : "";
+    const error = state.meetingError ? `<div class="sm t3" role="alert">${trUI`${state.meetingError} Try Refresh.`}</div>` : "";
     const rows = state.meetings.filter(m => m.date == date).map(m => {
         const time = m.ends_at ? `${locale.formatTime(m.starts_at)}–${locale.formatTime(m.ends_at)} ·
-            ${m.attendees.length} ${m.attendees.length == 1 ? "person" : "people"}` :
-            `Started by ${states.esc(m.room.owner_name)} · ${locale.formatTime(m.starts_at)}`;
+            ${m.attendees.length} ${m.attendees.length == 1 ? trUI("Person") : trUI("People")}` :
+            trUI`Started by ${states.esc(m.room.owner_name)} · ${locale.formatTime(m.starts_at)}`;
         const canJoin = state.canJoin && (m.room || (m.attendees.length >= 2 && m.attendees.length <= 6));
         return `<div class="cal-meet-row">
             <div class="sm grow"><b>${states.esc(m.title)}</b> · ${time}
-                ${m.agenda ? `<div class="sm t2 meet-agenda">Agenda · ${states.esc(m.agenda)}</div>` : ""}
-                ${m.room ? `<span class="cal-chip cal-live">Open · ${m.room.live_count} in the call now</span>` : ""}</div>
-            ${m.meeting_url ? `<a class="btn sm" href="${states.esc(m.meeting_url)}" target="_blank" rel="noopener noreferrer">Join interview</a>` :
+                ${m.agenda ? `<div class="sm t2 meet-agenda">${trUI`Agenda · ${states.esc(m.agenda)}`}</div>` : ""}
+                ${m.room ? `<span class="cal-chip cal-live">${trUI`Open · ${m.room.live_count} in the call now`}</span>` : ""}</div>
+            ${m.meeting_url ? `<a class="btn sm" href="${states.esc(m.meeting_url)}" target="_blank" rel="noopener noreferrer">${trUI("Join interview")}</a>` :
                 canJoin ? `<button class="btn sm" data-meet="join" ${m.room ? `data-room="${states.esc(m.room.room_id)}"` :
-                `data-id="${states.esc(m.meeting_id)}"`}>Join call</button>` : ""}
-            ${m.is_owner && !m.meeting_url ? `<button class="btn sm" data-meet="cancel" data-id="${states.esc(m.meeting_id)}">Cancel</button>` : ""}
+                `data-id="${states.esc(m.meeting_id)}"`}>${trUI("Join call")}</button>` : ""}
+            ${m.is_owner && !m.meeting_url ? `<button class="btn sm" data-meet="cancel" data-id="${states.esc(m.meeting_id)}">${trUI("Cancel")}</button>` : ""}
         </div>`;
     }).join("");
-    return error + rows || '<div class="sm t3">No meetings scheduled.</div>';
+    return error + rows || `<div class="sm t3">${trUI("No meetings scheduled.")}</div>`;
 }
 
 function _dueChip(task) {
     const minutes = task.due_time_minutes;
     const time = minutes == null ? "" : ` ${String(Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;
     const done = task.status == "done";
-    const text = states.esc(`${done ? "Done" : "Due"}${time} · ${task.title} (${task.task_ref})`);
+    const text = states.esc(`${done ? trUI("Done") : trUI("Due")}${time} · ${task.title} (${task.task_ref})`);
     return `<span class="cal-chip cal-due${done ? " done" : ""}" title="${text}">${text}</span>`;
 }
 
@@ -183,11 +184,11 @@ function _dayCard(date, day) {
     const otherMonth = state.view == "month" && date.slice(0, 7) != state.selected.slice(0, 7);
     return `<button class="cal-day${otherMonth ? " adjacent" : ""}" data-cal="day" data-date="${date}">
         <span class="up t3">${_shortDate(date)}</span>
-        ${day ? `<span class="mono cal-day-target">${excluded ? states.esc(excluded.leave_type || excluded.reason) :
+        ${day ? `<span class="mono cal-day-target">${excluded ? states.esc(excluded.leave_type || statusLabel(excluded.reason)) :
             locale.formatDuration(day.target_seconds)}</span>` : ""}
         ${tasks.slice(0, 2).map(_dueChip).join("")}
         <span class="cal-events" data-events="${date}">${_meetingChips(date)}</span>
-        ${tasks.length > 2 ? `<span class="sm">+${tasks.length-2} tasks</span>` : ""}
+        ${tasks.length > 2 ? `<span class="sm">${trUI`+${tasks.length-2} tasks`}</span>` : ""}
     </button>`;
 }
 
@@ -206,34 +207,34 @@ async function _paintDay(root, focus) {
     const tasks = state.tasks?.filter(t => t.due_date == date);
     panel.innerHTML = `
         <div class="up t3">${_longDate(date)}</div>
-        ${!facts ? '<p class="sm">Day information unavailable.</p>' : facts.leave ? `<p class="sm"><span class="tm-chip leave">on leave</span>
+        ${!facts ? `<p class="sm">${trUI("Day information unavailable.")}</p>` : facts.leave ? `<p class="sm"><span class="tm-chip leave">${trUI("on leave")}</span>
             ${states.esc(facts.leave[0].leave_type)} · ${states.esc(facts.leave[0].from_date)}–${states.esc(facts.leave[0].to_date)}</p>` : ""}
-        ${facts?.public_holiday ? `<p class="sm">Public holiday · ${states.esc(facts.public_holiday)}</p>` : ""}
-        ${tasks ? `<div class="up t3">Tasks due</div>${tasks.map(_dueChip).join("") || '<div class="sm t3">No tasks due.</div>'}` : ""}
-        <div class="row"><div class="up t3 grow">Meetings</div><button class="btn sm" data-meet="refresh">Refresh</button></div>
+        ${facts?.public_holiday ? `<p class="sm">${trUI`Public holiday · ${states.esc(facts.public_holiday)}`}</p>` : ""}
+        ${tasks ? `<div class="up t3">${trUI("Tasks due")}</div>${tasks.map(_dueChip).join("") || `<div class="sm t3">${trUI("No tasks due.")}</div>`}` : ""}
+        <div class="row"><div class="up t3 grow">${trUI("Meetings")}</div><button class="btn sm" data-meet="refresh">${trUI("Refresh")}</button></div>
         <div id="cal-meetings">${_meetingRows(date)}</div>`;
     if (focus) return _focusForm(panel, focus);
-    panel.insertAdjacentHTML("beforeend", `<div class="up t3">New meeting</div>
+    panel.insertAdjacentHTML("beforeend", `<div class="up t3">${trUI("New meeting")}</div>
         <div class="row wrap">
-            <input class="inp" id="meet-title" placeholder="Title" style="width:200px">
+            <input class="inp" id="meet-title" placeholder="${trUI("Title")}" style="width:200px">
             <input class="inp" id="meet-start" type="time" style="width:110px" value="10:00">
             <select class="inp" id="meet-duration" style="width:100px">
-                <option value="15">15 min</option>
-                <option value="30">30 min</option>
-                <option value="45">45 min</option>
-                <option value="60" selected>60 min</option>
-                <option value="90">90 min</option>
-                <option value="120">120 min</option>
+                <option value="15">${trUI("15 min")}</option>
+                <option value="30">${trUI("30 min")}</option>
+                <option value="45">${trUI("45 min")}</option>
+                <option value="60" selected>${trUI("60 min")}</option>
+                <option value="90">${trUI("90 min")}</option>
+                <option value="120">${trUI("120 min")}</option>
             </select>
-            <label class="build-check"><input type="checkbox" id="meet-recurring"> Project weekly cost</label>
+            <label class="build-check"><input type="checkbox" id="meet-recurring"> ${trUI("Project weekly cost")}</label>
         </div>
         <div class="row wrap">${state.roster.map(p => `<label class="build-check">
             <input type="checkbox" data-meet-person="${states.esc(p.person_id)}"> ${states.esc(p.display_name || p.person_id)}</label>`).join("") ||
-            `<span class="sm t3">No one else is in this org yet.</span>`}</div>
+            `<span class="sm t3">${trUI("No one else is in this org yet.")}</span>`}</div>
         <div class="row wrap">
-            <button class="btn sm pri" data-meet="create">Create</button>
-            <button class="btn sm" data-meet="cut30">Cut to 30 min</button>
-            <button class="btn sm" data-meet="suggest">Suggest times</button>
+            <button class="btn sm pri" data-meet="create">${trUI("Create")}</button>
+            <button class="btn sm" data-meet="cut30">${trUI("Cut to 30 min")}</button>
+            <button class="btn sm" data-meet="suggest">${trUI("Suggest times")}</button>
         </div>
         <div id="meet-suggest"></div>
         <div id="meet-preview"></div>`);
@@ -244,20 +245,20 @@ async function _paintDay(root, focus) {
 
 /** Focus is a personal Calendar event. No invitations, meeting room or time entry. */
 function _focusForm(panel, draft) {
-    const title = draft.task_ref ? `Focus time · ${draft.task_ref}` : "Focus time";
+    const title = draft.task_ref ? trUI`Focus time · ${draft.task_ref}` : trUI("Focus time");
     panel.insertAdjacentHTML("beforeend", `<form class="col">
-        <div class="up t3">${states.esc(title)} · Only you</div>
+        <div class="up t3">${trUI`${states.esc(title)} · Only you`}</div>
         <div class="row wrap">
-            <label class="col sm">Date<input class="inp" type="date" id="focus-date" required
+            <label class="col sm">${trUI("Date")}<input class="inp" type="date" id="focus-date" required
                 min="${_localDate(new Date())}" value="${state.selected}"></label>
-            <label class="col sm">Start · ${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+            <label class="col sm">${trUI`Start · ${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}`}
                 <input class="inp" type="time" id="focus-start" required value="10:00"></label>
-            <label class="col sm">Minutes<input class="inp" type="number" min="1" max="1440" required
+            <label class="col sm">${trUI("Minutes")}<input class="inp" type="number" min="1" max="1440" required
                 id="focus-duration" value="${states.esc(draft.minutes ?? 120)}"></label>
         </div>
         <div class="row wrap">
-            <button class="btn pri" type="submit">Block focus time</button>
-            <button class="btn" type="button">Cancel</button>
+            <button class="btn pri" type="submit">${trUI("Block focus time")}</button>
+            <button class="btn" type="button">${trUI("Cancel")}</button>
             <span class="sm meet-warning" role="alert"></span>
         </div>
     </form>`);
@@ -276,7 +277,7 @@ function _focusForm(panel, draft) {
         const date = form.querySelector("#focus-date").value;
         const instant = new Date(`${date}T${start.value}:00`);
         if (!(instant.getTime() > Date.now()) || _localDate(instant) != date || instant.toTimeString().slice(0,5) != start.value) {
-            error.textContent = "Choose a future date and time in your time zone."; return;
+            error.textContent = trUI("Choose a future date and time in your time zone."); return;
         }
         const starts_at = instant.getTime()/1000, ends_at = starts_at + Number(form.querySelector("#focus-duration").value)*60;
         form.inert = true;
@@ -285,12 +286,12 @@ function _focusForm(panel, draft) {
                 {op: "preview", ..._me(), starts_at, ends_at}, true);
             if (!form.isConnected) return;
             const self = check?.participants?.[0];
-            if (!check?.result || !self) {error.textContent = check?.reason || "Couldn’t check availability. Try again."; return;}
-            if (self.busy || self.on_leave) {error.textContent = "Choose a time without meetings or approved leave."; return;}
+            if (!check?.result || !self) {error.textContent = check?.reason || trUI("Couldn’t check availability. Try again."); return;}
+            if (self.busy || self.on_leave) {error.textContent = trUI("Choose a time without meetings or approved leave."); return;}
             const saved = await _restMeetings("create", {title, starts_at, ends_at});
-            if (!saved) {error.textContent = "Couldn’t save the focus block. Try again."; return;}
+            if (!saved) {error.textContent = trUI("Couldn’t save the focus block. Try again."); return;}
             if (form.isConnected) {state.selected = date; return _view();}
-        } catch (err) {error.textContent = "Couldn’t check availability. Try again.";}
+        } catch (err) {error.textContent = trUI("Couldn’t check availability. Try again.");}
         finally {form.inert = false;}
     };
     start.focus();
@@ -301,7 +302,7 @@ async function _createMeeting(root) {
     const title = panel.querySelector("#meet-title").value.trim();
     const startTime = panel.querySelector("#meet-start").value;
     const duration = Number(panel.querySelector("#meet-duration").value);
-    if (!title || !startTime) {states.toast({message: "A meeting needs a title and a start time.", ms: 6000}); return;}
+    if (!title || !startTime) {states.toast({message: trUI("A meeting needs a title and a start time."), ms: 6000}); return;}
     const attendee_person_ids = Array.from(panel.querySelectorAll("[data-meet-person]:checked"))
         .map(box => box.getAttribute("data-meet-person"));
 
@@ -362,7 +363,7 @@ async function _rest(op, extra={}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API}`, "GET",
             {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`Calendar op ${op} failed: ${err}`);}
-    if (!response?.result) {states.toast({message: response?.reason || "The calendar did not respond.", ms: 8000}); return null;}
+    if (!response?.result) {states.toast({message: response?.reason || trUI("The calendar did not respond."), ms: 8000}); return null;}
     return response;
 }
 
@@ -373,7 +374,7 @@ async function _restMeetings(op, extra={}, silent=false) {
             {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`Meetings op ${op} failed: ${err}`);}
     if (!response?.result) {
-        if (!silent) states.toast({message: response?.reason || "The meeting did not save.", ms: 8000});
+        if (!silent) states.toast({message: response?.reason || trUI("The meeting did not save."), ms: 8000});
         return null;
     }
     return response;
@@ -391,7 +392,7 @@ async function _joinCall(button) {
                 {op: "create_room", ..._me(), meeting_id: button.dataset.id}, true);
         } catch (err) {LOG.error(`Telemeet create_room failed: ${err}`);}
         button.disabled = false;
-        if (!response?.result) {states.toast({message: response?.reason || "The call could not be opened.", ms: 8000}); return;}
+        if (!response?.result) {states.toast({message: response?.reason || trUI("The call could not be opened."), ms: 8000}); return;}
         room_id = response.room.room_id;
     }
     const {shell} = await import("../shell.mjs");
@@ -414,13 +415,13 @@ const _dateFor = (weekStart, i) => {
 const _weekLabel = weekStart => {
     const d = new Date(`${weekStart}T00:00:00Z`);
     const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
-    return `Week ${Math.ceil((((d - yearStart)/86400000) + yearStart.getUTCDay() + 1) / 7)}`;
+    return trUI`Week ${Math.ceil((((d - yearStart)/86400000) + yearStart.getUTCDay() + 1) / 7)}`;
 };
 const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {day: "numeric", month: "short", timeZone: "UTC"});
+    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {day: "numeric", month: "short", timeZone: "UTC"});
     return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 6))}`;
 };
-const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined,
+const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
     {weekday: "short", day: "numeric", timeZone: "UTC"});
-const _longDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined,
+const _longDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
     {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"});

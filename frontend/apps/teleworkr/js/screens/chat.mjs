@@ -14,6 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -29,8 +30,8 @@ const _today = _ => new Date().toISOString().substring(0, 10);
 /** The server JSON-parses every GET value ("42" -> 42, "true" -> true, "null" -> null), so free text is sent
  *  JSON-encoded and arrives as exactly the string typed. */
 const _text = value => JSON.stringify(String(value ?? ""));
-const _time = ts => new Date(ts*1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
-const _dayLabel = ts => new Date(ts*1000).toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"});
+const _time = ts => new Date(ts*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
+const _dayLabel = ts => new Date(ts*1000).toLocaleDateString(uiLanguage, {weekday: "short", day: "numeric", month: "short"});
 const _initial = name => (name||"?").trim()[0]?.toUpperCase() || "?";
 
 let state = null;
@@ -47,8 +48,8 @@ export async function render(root, item) {
     root.innerHTML = `<div class="page ch">
         <div class="ch-body" id="ch-body">
             <div class="ch-list">
-                <div class="ch-list-head"><h2 class="disp" style="font-size:15px">Team chat</h2>
-                    <button class="btn pri push" data-ch="new">+ New</button></div>
+                <div class="ch-list-head"><h2 class="disp" style="font-size:15px">${trUI("Team chat")}</h2>
+                    <button class="btn pri push" data-ch="new">${trUI("+ New")}</button></div>
                 <div id="ch-new-host"></div>
                 <div class="ch-list-scroll" id="ch-list-scroll">${states.loading({rows: 4})}</div>
             </div>
@@ -68,7 +69,7 @@ export async function render(root, item) {
     if (item?.type == "message") {
         if (state.conversations.some(c => c.conversation_id == item.conversation_id))
             await _open(item.conversation_id, item);
-        else states.toast({message: "This conversation is no longer available."});
+        else states.toast({message: trUI("This conversation is no longer available.")});
     }
 }
 
@@ -87,7 +88,7 @@ async function _tick() {
     } finally {current.busy = false;}
 }
 
-const _nameOf = id => state.roster.find(p => p.person_id == id)?.display_name || "Former colleague";
+const _nameOf = id => state.roster.find(p => p.person_id == id)?.display_name || trUI("Former colleague");
 
 // ---------------------------------------------------------------------------
 // conversation list
@@ -98,8 +99,8 @@ async function _loadConversations(silent) {
     const response = await _call(API, "conversations", {}, silent);
     if (!current.view.isConnected || request != current.listRequest) return;
     if (!response) {
-        if (!silent) state.root.querySelector("#ch-list-scroll").innerHTML = states.error({title: "Couldn't load your conversations",
-            what: "The chat service did not respond.", safe: "Nothing was changed.", reference: `F6-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        if (!silent) state.root.querySelector("#ch-list-scroll").innerHTML = states.error({title: trUI("Couldn't load your conversations"),
+            what: trUI("The chat service did not respond."), safe: trUI("Nothing was changed."), reference: `F6-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         return;
     }
     state.conversations = response.conversations;
@@ -115,12 +116,12 @@ function _renderList() {
             <button class="ch-conv${c.conversation_id == state.activeId ? " on" : ""}${c.unread ? " unread" : ""}" data-conv="${states.esc(c.conversation_id)}">
                 ${c.kind == "dm" ? `<span class="av">${states.esc(_initial(c.title))}</span>` : `<span class="ch-hash">${c.kind == "channel" ? "#" : "◎"}</span>`}
                 <span class="ch-meta"><span class="ch-name">${states.esc(c.title || "")}</span>
-                    <span class="ch-prev">${c.last_message ? states.esc((c.last_message.sender_person_id == state.myId ? "You: " : "") + c.last_message.preview) : "No messages yet"}</span></span>
+                    <span class="ch-prev">${c.last_message ? states.esc((c.last_message.sender_person_id == state.myId ? trUI("You: ") : "") + c.last_message.preview) : trUI("No messages yet")}</span></span>
                 ${c.unread ? `<span class="ch-unread${c.muted ? " muted" : ""}">${c.unread > 99 ? "99+" : c.unread}</span>` : ""}
             </button>`).join("")}`;
     };
-    const html = section("Channels", "channel") + section("Groups", "group") + section("Direct messages", "dm");
-    host.innerHTML = html || `<div class="tr-empty" style="padding:18px">No conversations yet. Start one with <b>+ New</b>.</div>`;
+    const html = section(trUI("Channels"), "channel") + section(trUI("Groups"), "group") + section(trUI("Direct messages"), "dm");
+    host.innerHTML = html || `<div class="tr-empty" style="padding:18px">${trUI("No conversations yet. Start one with")} <b>${trUI("+ New")}</b>.</div>`;
     for (const button of host.querySelectorAll("[data-conv]")) button.addEventListener("click", _ => _open(button.getAttribute("data-conv")));
 }
 
@@ -135,20 +136,20 @@ function _renderNew() {
     const tab = (id, label) => `<button class="tr-tab${state.newKind == id ? " on" : ""}" data-nk="${id}">${label}</button>`;
     const people = checkbox => others.map(p => `<label><input type="${checkbox ? "checkbox" : "radio"}" name="ch-pick" value="${states.esc(p.person_id)}"> ${states.esc(p.display_name)}</label>`).join("");
     let body = "";
-    if (state.newKind == "dm") body = `<div class="ch-pick">${people(false)}</div><button class="btn pri" data-go="dm">Message</button>`;
-    else if (state.newKind == "group") body = `<input class="inp" id="ch-new-title" placeholder="Group name" maxlength="80">
-        <div class="ch-pick">${people(true)}</div><button class="btn pri" data-go="group">Create group</button>`;
+    if (state.newKind == "dm") body = `<div class="ch-pick">${people(false)}</div><button class="btn pri" data-go="dm">${trUI("Message")}</button>`;
+    else if (state.newKind == "group") body = `<input class="inp" id="ch-new-title" placeholder="${trUI("Group name")}" maxlength="80">
+        <div class="ch-pick">${people(true)}</div><button class="btn pri" data-go="group">${trUI("Create group")}</button>`;
     else if (state.newKind == "channel") body = state.canCreateChannel ?
-        `<input class="inp" id="ch-new-title" placeholder="channel-name" maxlength="80">
-         <button class="btn pri" data-go="channel">Create channel</button>` :
-        `<div class="sm t3">Creating channels is for team leads, HR and admins. You can still join any channel from <b>Browse</b>.</div>`;
+        `<input class="inp" id="ch-new-title" placeholder="${trUI("channel-name")}" maxlength="80">
+         <button class="btn pri" data-go="channel">${trUI("Create channel")}</button>` :
+        `<div class="sm t3">${trUI("Creating channels is for team leads, HR and admins. You can still join any channel from")} <b>${trUI("Browse")}</b>.</div>`;
     else body = state.channels === null ? states.loading({rows: 2}) : (state.channels.length ? state.channels.map(c => `
         <div class="tr-track-row"><span class="ch-hash">#</span><span class="grow"><b>${states.esc(c.title)}</b>
-            <br><span class="sm t3">${c.member_count} member${c.member_count == 1 ? "" : "s"}</span></span>
-            <button class="btn" data-join="${states.esc(c.conversation_id)}">${c.is_member ? "Open" : "Join"}</button></div>`).join("") :
-        `<div class="sm t3">No channels yet.</div>`);
+            <br><span class="sm t3">${trUI`${c.member_count} member${englishSuffix(c.member_count)}`}</span></span>
+            <button class="btn" data-join="${states.esc(c.conversation_id)}">${c.is_member ? trUI("Open") : trUI("Join")}</button></div>`).join("") :
+        `<div class="sm t3">${trUI("No channels yet.")}</div>`);
 
-    host.innerHTML = `<div class="ch-new" style="margin:8px"><div class="tr-tabs">${tab("dm", "Direct")}${tab("group", "Group")}${tab("channel", "Channel")}${tab("browse", "Browse")}</div>${body}</div>`;
+    host.innerHTML = `<div class="ch-new" style="margin:8px"><div class="tr-tabs">${tab("dm", trUI("Direct"))}${tab("group", trUI("Group"))}${tab("channel", trUI("Channel"))}${tab("browse", trUI("Browse"))}</div>${body}</div>`;
     for (const button of host.querySelectorAll("[data-nk]")) button.addEventListener("click", async _ => {
         state.newKind = button.getAttribute("data-nk");
         if (state.newKind == "browse") {state.channels = null; _renderNew(); state.channels = (await _call(API, "channels"))?.channels || [];}
@@ -156,7 +157,7 @@ function _renderNew() {
     });
     host.querySelector("[data-go=\"dm\"]")?.addEventListener("click", async _ => {
         const picked = host.querySelector("input[name=\"ch-pick\"]:checked")?.value;
-        if (!picked) {states.toast({message: "Pick someone to message."}); return;}
+        if (!picked) {states.toast({message: trUI("Pick someone to message.")}); return;}
         const response = await _call(API, "open_dm", {other_person_id: picked});
         if (response) {await _afterCreate(response.conversation.conversation_id);}
     });
@@ -190,7 +191,7 @@ function _renderThreadShell() {
     const conversation = state.conversations.find(c => c.conversation_id == state.activeId);
     state.root.querySelector("#ch-body").classList.toggle("thread-open", Boolean(conversation));
     if (!conversation) {
-        host.innerHTML = `<div class="ch-empty-thread">Pick a conversation, or start a new one.<br>Messages are visible only to the people in them.</div>`;
+        host.innerHTML = `<div class="ch-empty-thread">${trUI("Pick a conversation, or start a new one.")}<br>${trUI("Messages are visible only to the people in them.")}</div>`;
         return;
     }
     host.innerHTML = `
@@ -199,16 +200,16 @@ function _renderThreadShell() {
             <h2 class="disp">${conversation.kind == "channel" ? "# " : ""}${states.esc(conversation.title || "")}</h2>
             <span class="chip">${conversation.kind}</span>
             <span class="push"></span>
-            <button class="btn" data-ch="mute">${conversation.muted ? "Unmute" : "Mute"}</button>
-            ${conversation.kind != "dm" ? `<button class="btn" data-ch="leave">Leave</button>` : ""}
+            <button class="btn" data-ch="mute">${conversation.muted ? trUI("Unmute") : trUI("Mute")}</button>
+            ${conversation.kind != "dm" ? `<button class="btn" data-ch="leave">${trUI("Leave")}</button>` : ""}
         </div>
         <div class="ch-msgs" id="ch-msgs"></div>
         <div class="ch-composer">
             <div id="ch-pop"></div>
             <div class="ch-composer-row">
-                <textarea class="inp" id="ch-input" rows="1" placeholder="Message ${states.esc(conversation.kind == "channel" ? "#" + conversation.title : conversation.title || "")} — @ to mention"></textarea>
-                <button class="btn" data-ch="emoji" title="Emoji">☺</button>
-                <button class="btn pri" data-ch="send">Send</button>
+                <textarea class="inp" id="ch-input" rows="1" placeholder="${trUI`Message ${states.esc(conversation.kind == "channel" ? "#" + conversation.title : conversation.title || "")} — @ to mention`}"></textarea>
+                <button class="btn" data-ch="emoji" title="${trUI("Emoji")}">☺</button>
+                <button class="btn pri" data-ch="send">${trUI("Send")}</button>
             </div>
         </div>`;
     const input = host.querySelector("#ch-input");
@@ -254,7 +255,7 @@ async function _open(conversation_id, item) {
     state.latestSeq = Math.max(response.latest_seq, response.messages.at(-1)?.seq || 0);
     _renderMessages(true);
     if (item) revealResult(thread.querySelector(`[data-message="${CSS.escape(item.id)}"]`),
-        "This message is no longer available.");
+        trUI("This message is no longer available."));
     await _markRead();
     if (!item && thread.isConnected) state.root.querySelector("#ch-input")?.focus();
 }
@@ -324,22 +325,22 @@ function _renderMessages(stickToBottom) {
     let lastDay = null;
     host.innerHTML = state.messages.length ? state.messages.map((message, index) => {
         const day = _dayLabel(message.created_at);
-        const prefix = message.olderResult ? "Earlier result · " :
-            index == 1 && state.messages[0].olderResult ? "Latest messages · " : "";
+        const prefix = message.olderResult ? trUI("Earlier result · ") :
+            index == 1 && state.messages[0].olderResult ? trUI("Latest messages · ") : "";
         const separator = prefix || day != lastDay ? `<div class="ch-day">${prefix}${states.esc(day)}</div>` : "";
         lastDay = day;
         const editing = state.editingId == message.message_id;
         return `${separator}<div data-message="${states.esc(message.message_id)}" class="ch-msg${message.is_mine ? " mine" : ""}${message.mentions_me ? " mention" : ""}">
             <span class="av">${states.esc(_initial(message.sender_name))}</span>
             <div class="ch-body-col" style="flex:1">
-                <div class="ch-who">${states.esc(message.sender_name)}<span class="ch-when">${_time(message.created_at)}${message.edited ? " · edited" : ""}</span>
-                    ${message.is_mine ? `<span class="ch-msg-actions"><button data-edit="${states.esc(message.message_id)}">Edit</button><button data-del="${states.esc(message.message_id)}">Delete</button></span>` :
-                    canModerate ? `<span class="ch-msg-actions"><button data-del="${states.esc(message.message_id)}" data-moderate>Delete for everyone</button></span>` : ""}</div>
+                <div class="ch-who">${states.esc(message.sender_name)}<span class="ch-when">${_time(message.created_at)}${message.edited ? trUI(" · edited") : ""}</span>
+                    ${message.is_mine ? `<span class="ch-msg-actions"><button data-edit="${states.esc(message.message_id)}">${trUI("Edit")}</button><button data-del="${states.esc(message.message_id)}">${trUI("Delete")}</button></span>` :
+                    canModerate ? `<span class="ch-msg-actions"><button data-del="${states.esc(message.message_id)}" data-moderate>${trUI("Delete for everyone")}</button></span>` : ""}</div>
                 ${editing ? `<textarea class="inp" id="ch-edit-input" data-id="${states.esc(message.message_id)}" rows="2" style="width:100%">${states.esc(message.body)}</textarea>
-                    <div class="row" style="gap:6px;margin-top:4px"><button class="btn pri" data-save="${states.esc(message.message_id)}">Save</button><button class="btn" data-cancel="1">Cancel</button></div>` :
+                    <div class="row" style="gap:6px;margin-top:4px"><button class="btn pri" data-save="${states.esc(message.message_id)}">${trUI("Save")}</button><button class="btn" data-cancel="1">${trUI("Cancel")}</button></div>` :
                 `<div class="ch-text">${_bodyHtml(message)}</div>`}
             </div></div>`;
-    }).join("") : `<div class="ch-empty-thread">No messages yet. Say hello.</div>`;
+    }).join("") : `<div class="ch-empty-thread">${trUI("No messages yet. Say hello.")}</div>`;
     const editor = host.querySelector("#ch-edit-input");
     if (draft && editor && draft.dataset.id == editor.dataset.id) {
         editor.value = draft.value;
@@ -359,7 +360,7 @@ function _renderMessages(stickToBottom) {
     });
     for (const button of host.querySelectorAll("[data-del]")) button.addEventListener("click", async _ => {
         if (button.hasAttribute("data-moderate") &&
-            !window.confirm("Delete this message for everyone in the group? This cannot be undone.")) return;
+            !window.confirm(trUI("Delete this message for everyone in the group? This cannot be undone."))) return;
         const message_id = button.dataset.del;
         button.disabled = true;
         if (!await _call(API, "delete", {message_id})) {button.disabled = false; return;}
@@ -421,7 +422,7 @@ async function _call(api, op, extra = {}, silent = false) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        if (!silent) states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        if (!silent) states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

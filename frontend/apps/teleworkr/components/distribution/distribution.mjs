@@ -10,6 +10,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
 const _esc = states.esc;
@@ -20,11 +21,10 @@ const _esc = states.esc;
  */
 function refusal(options={}) {
     return `<div class="dist-refused" role="status">
-        <div class="up t3">Refused</div>
+        <div class="up t3">${trUI("Refused")}</div>
         <p style="margin-top:6px">${_esc(options.message ||
-            `Cohort ${options.responded} — below the floor of ${options.floor}.`)}</p>
-        <p class="t3 xs" style="margin-top:4px">Below five, a distribution is a list of
-            individuals wearing a chart.</p>
+            trUI`Cohort ${options.responded} — below the floor of ${options.floor}.`)}</p>
+        <p class="t3 xs" style="margin-top:4px">${trUI("Below five, a distribution is a list of\n            individuals wearing a chart.")}</p>
     </div>`;
 }
 
@@ -42,7 +42,7 @@ function question(dist) {
                 <span class="dist-track"><span class="dist-fill" style="width:${Math.round(c.count/max*100)}%"></span></span>
                 <span class="dist-count mono">${c.count}</span>
             </div>`).join("")}</div>
-        <div class="dist-responded xs t3">${dist.responded} answered · counts, not an average</div>
+        <div class="dist-responded xs t3">${trUI`${dist.responded} answered · counts, not an average`}</div>
     </div>`;
 }
 
@@ -53,10 +53,10 @@ function question(dist) {
  */
 function responseRate(rate) {
     if (rate.invited === null) return `<div class="rate">
-        <span class="rate-n mono">${rate.responded}</span><span class="t2"> responded — anonymous, no invitation list exists</span></div>`;
+        <span class="rate-n mono">${rate.responded}</span><span class="t2"> ${trUI("responded — anonymous, no invitation list exists")}</span></div>`;
     return `<div class="rate">
-        <span class="rate-n mono">${rate.responded} of ${rate.invited}</span><span class="t2"> responded · ${
-            rate.rate}%</span></div>`;
+        <span class="rate-n mono">${trUI`${rate.responded} of ${rate.invited}`}</span><span class="t2"> ${trUI`responded · ${
+            rate.rate}%`}</span></div>`;
 }
 
 export const distribution = {refusal, question, responseRate};

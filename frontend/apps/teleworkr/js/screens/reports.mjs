@@ -11,6 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -46,42 +47,38 @@ function _render(root) {
     const r = state.reports;
     root.innerHTML = `<div class="page tr">
         <div class="row wrap" style="gap:8px;align-items:center">
-            <span class="up t3">Reports · aggregates only</span>
+            <span class="up t3">${trUI("Reports · aggregates only")}</span>
             <span class="push"></span>
             <input class="inp" type="date" id="rp-from" value="${state.from}" style="width:150px">
-            <span class="sm t3">to</span>
+            <span class="sm t3">${trUI("to")}</span>
             <input class="inp" type="date" id="rp-to" value="${state.to}" style="width:150px">
-            <button class="btn sm" data-rp="export">Export CSV</button>
+            <button class="btn sm" data-rp="export">${trUI("Export CSV")}</button>
         </div>
-        <p class="sm t3" style="margin-top:6px">Nothing here is ranked by person. A leaderboard of hours is the
-            fastest way to make this product hated.</p>
+        <p class="sm t3" style="margin-top:6px">${trUI("Nothing here is ranked by person. A leaderboard of hours is the\n            fastest way to make this product hated.")}</p>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Blocked time</div>
-            <p class="sm" style="margin-top:6px">${r.blocked.percent === null ? "No open work in this range." :
-                `${r.blocked.percent}% of the team's currently open work is blocked (${_hm(r.blocked.blocked_seconds)}
+            <div class="up t3">${trUI("Blocked time")}</div>
+            <p class="sm" style="margin-top:6px">${r.blocked.percent === null ? trUI("No open work in this range.") :
+                trUI`${r.blocked.percent}% of the team's currently open work is blocked (${_hm(r.blocked.blocked_seconds)}
                     of ${_hm(r.blocked.open_seconds)}).`}</p>
-            <p class="sm t3" style="margin-top:4px">A current snapshot, not a historical total — this app doesn't
-                track how long a block lasted once resolved.</p>
+            <p class="sm t3" style="margin-top:4px">${trUI("A current snapshot, not a historical total — this app doesn't\n                track how long a block lasted once resolved.")}</p>
         </div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Estimate accuracy</div>
+            <div class="up t3">${trUI("Estimate accuracy")}</div>
             <p class="sm" style="margin-top:6px">${r.estimate_accuracy.ratio === null ?
-                "No tasks with both an estimate and logged time yet." :
-                `The team ships at ${r.estimate_accuracy.ratio.toFixed(1)}× estimate on average, across
-                    ${r.estimate_accuracy.tasks_counted} task${r.estimate_accuracy.tasks_counted==1?"":"s"}.`}</p>
-            <p class="sm t3" style="margin-top:4px">A team-level planning input, never per person — individual
-                ratios are visible to the individual only.</p>
+                trUI("No tasks with both an estimate and logged time yet.") :
+                trUI`The team ships at ${r.estimate_accuracy.ratio.toFixed(1)}× estimate on average, across
+                    ${r.estimate_accuracy.tasks_counted} task${englishSuffix(r.estimate_accuracy.tasks_counted)}.`}</p>
+            <p class="sm t3" style="margin-top:4px">${trUI("A team-level planning input, never per person — individual\n                ratios are visible to the individual only.")}</p>
         </div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Utilisation</div>
-            <p class="sm" style="margin-top:6px">Billable ${_hm(r.utilisation.billable_seconds)} ·
+            <div class="up t3">${trUI("Utilisation")}</div>
+            <p class="sm" style="margin-top:6px">${trUI`Billable ${_hm(r.utilisation.billable_seconds)} ·
                 non-billable ${_hm(r.utilisation.total_seconds - r.utilisation.billable_seconds)} ·
-                unaccounted ${_hm(r.utilisation.unaccounted_seconds)}.</p>
-            <p class="sm t3" style="margin-top:4px">Unaccounted is reported honestly. A tool that shows 100%
-                accounted time is a tool people have learned to feed.</p>
+                unaccounted ${_hm(r.utilisation.unaccounted_seconds)}.`}</p>
+            <p class="sm t3" style="margin-top:4px">${trUI("Unaccounted is reported honestly. A tool that shows 100%\n                accounted time is a tool people have learned to feed.")}</p>
         </div>
     </div>`;
 
@@ -117,7 +114,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

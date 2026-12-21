@@ -13,6 +13,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -34,10 +35,10 @@ async function _view() {
     const root = state.root;
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">
-            <button class="tr-tab${state.tab == "matrix" ? " on" : ""}" data-ac="tab" data-tab="matrix">Matrix</button>
-            <button class="tr-tab${state.tab == "roles" ? " on" : ""}" data-ac="tab" data-tab="roles">Roles</button>
-            <button class="tr-tab${state.tab == "elevations" ? " on" : ""}" data-ac="tab" data-tab="elevations">Elevations</button>
-            <button class="tr-tab${state.tab == "whocan" ? " on" : ""}" data-ac="tab" data-tab="whocan">Who can…</button>
+            <button class="tr-tab${state.tab == "matrix" ? " on" : ""}" data-ac="tab" data-tab="matrix">${trUI("Matrix")}</button>
+            <button class="tr-tab${state.tab == "roles" ? " on" : ""}" data-ac="tab" data-tab="roles">${trUI("Roles")}</button>
+            <button class="tr-tab${state.tab == "elevations" ? " on" : ""}" data-ac="tab" data-tab="elevations">${trUI("Elevations")}</button>
+            <button class="tr-tab${state.tab == "whocan" ? " on" : ""}" data-ac="tab" data-tab="whocan">${trUI("Who can…")}</button>
         </div>
         <div class="tr-view" id="ac-view"></div>
     </div>`;
@@ -52,8 +53,8 @@ async function _view() {
         if (state.tab == "whocan") return await _whoCan(view);
         return await _matrix(view);
     } catch (err) {
-        view.innerHTML = states.error({title: "Couldn't load permissions", what: err.message,
-            safe: "Nothing was changed.", reference: `L2-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        view.innerHTML = states.error({title: trUI("Couldn't load permissions"), what: err.message,
+            safe: trUI("Nothing was changed."), reference: `L2-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _view()});
     }
 }
@@ -75,11 +76,11 @@ function _renderMatrix(root, data) {
     const capNames = Object.keys(data.catalogue);
     root.innerHTML = `
         <div class="tr-card">
-            <div class="up t3">Permission matrix</div>
+            <div class="up t3">${trUI("Permission matrix")}</div>
             <div class="tr-track-row" style="font-weight:600">
-                <span class="grow" style="flex:2">Capability</span>
-                ${roleNames.map(r => `<span class="sm" style="width:60px;text-align:center">${states.esc(data.builtin_roles[r].label)}</span>`).join("")}
-                <span class="sm t3" style="flex:1.2">Scope</span>
+                <span class="grow" style="flex:2">${trUI("Capability")}</span>
+                ${roleNames.map(r => `<span class="sm" style="width:60px;text-align:center">${states.esc(trUI(data.builtin_roles[r].label))}</span>`).join("")}
+                <span class="sm t3" style="flex:1.2">${trUI("Scope")}</span>
             </div>
             ${capNames.map(cap => {
                 const scopes = new Set();
@@ -89,24 +90,24 @@ function _renderMatrix(root, data) {
                     return `<span class="sm" style="width:60px;text-align:center;color:${entry ? "var(--mint)" : "var(--t3)"}">${entry ? "●" : "○"}</span>`;
                 }).join("");
                 return `<div class="tr-track-row">
-                    <span class="grow" style="flex:2">${states.esc(data.catalogue[cap].label)}<br><span class="sm t3">${states.esc(cap)}</span></span>
+                    <span class="grow" style="flex:2">${states.esc(trUI(data.catalogue[cap].label))}<br><span class="sm t3">${states.esc(cap)}</span></span>
                     ${cells}
-                    <span class="sm t3" style="flex:1.2">${[...scopes].map(s => states.esc(s)).join(", ") || "—"}</span>
+                    <span class="sm t3" style="flex:1.2">${[...scopes].map(s => states.esc(statusLabel(s))).join(", ") || "—"}</span>
                 </div>`;
             }).join("")}
         </div>
 
         <div class="tr-card" style="margin-top:10px;border-color:var(--ember)">
-            <div class="up t3" style="color:var(--ember)">The ceiling — structurally impossible</div>
+            <div class="up t3" style="color:var(--ember)">${trUI("The ceiling — structurally impossible")}</div>
             ${Object.entries(data.ceiling).map(([cap, reason]) => `<div class="tr-track-row">
                 <span class="grow">${states.esc(cap)}</span>
-                <span class="sm t3">${states.esc(reason)}</span></div>`).join("")}
+                <span class="sm t3">${states.esc(trUI(reason))}</span></div>`).join("")}
         </div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Separation of duties</div>
+            <div class="up t3">${trUI("Separation of duties")}</div>
             ${Object.entries(data.sod_rules).map(([id, rule]) => `<div class="tr-track-row">
-                <span class="grow"><b>${states.esc(rule.label)}</b><br><span class="sm t3">${states.esc(rule.explain)} — ${states.esc(rule.who_can)}</span></span>
+                <span class="grow"><b>${states.esc(trUI(rule.label))}</b><br><span class="sm t3">${states.esc(trUI(rule.explain))} — ${states.esc(trUI(rule.who_can))}</span></span>
             </div>`).join("")}
         </div>`;
 }
@@ -126,16 +127,16 @@ async function _roles(root) {
 function _renderRoles(root, roles, catalogue) {
     root.innerHTML = `
         <div class="row wrap"><span class="push"></span>
-            <button class="btn pri" data-ac="new-role">${state.newRoleOpen ? "Close" : "+ New role"}</button>
+            <button class="btn pri" data-ac="new-role">${state.newRoleOpen ? trUI("Close") : trUI("+ New role")}</button>
         </div>
         ${state.newRoleOpen ? _newRoleHtml(catalogue) : ""}
 
         <div class="tr-card" style="margin-top:10px">
             ${roles.map(role => `<div class="tr-track-row" style="align-items:flex-start">
-                <span class="grow"><b>${states.esc(role.name)}</b>${role.is_builtin ? "" : " · custom"}
-                    <br><span class="sm t3">${role.capabilities.length} capabilit${role.capabilities.length == 1 ? "y" : "ies"} · ${role.holder_count} holder${role.holder_count == 1 ? "" : "s"}</span></span>
+                <span class="grow"><b>${states.esc(role.name)}</b>${role.is_builtin ? "" : trUI(" · custom")}
+                    <br><span class="sm t3">${trUI`${role.capabilities.length} capabilit${englishSuffix(role.capabilities.length, "y", "ies")} · ${role.holder_count} holder${englishSuffix(role.holder_count)}`}</span></span>
                 <select class="inp" data-ac="assign-person" data-role="${states.esc(role.name)}" style="width:160px">
-                    <option value="">Assign to…</option>
+                    <option value="">${trUI("Assign to…")}</option>
                     ${state.roster.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
                 </select>
             </div>`).join("")}
@@ -146,20 +147,20 @@ function _renderRoles(root, roles, catalogue) {
     if (state.newRoleOpen) _wireNewRole(root, roles, catalogue);
     for (const select of root.querySelectorAll("[data-ac=\"assign-person\"]")) select.addEventListener("change", async event => {
         const person_id = event.target.value; if (!person_id) return;
-        const validTo = prompt("Expiry date (YYYY-MM-DD), or leave blank for an ongoing role:");
+        const validTo = prompt(trUI("Expiry date (YYYY-MM-DD), or leave blank for an ongoing role:"));
         const result = await _rest("assign_role", {person_id, role_name: select.getAttribute("data-role"),
             valid_to: validTo || undefined});
-        if (result) {states.toast({message: "Role assigned."}); event.target.value = ""; await _roles(root);}
+        if (result) {states.toast({message: trUI("Role assigned.")}); event.target.value = ""; await _roles(root);}
     });
 }
 
 function _newRoleHtml(catalogue) {
     const capNames = Object.keys(catalogue.catalogue);
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">New role</div>
+        <div class="up t3">${trUI("New role")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ac-role-name" placeholder="Name">
-            <input class="inp grow" id="ac-role-desc" placeholder="Description">
+            <input class="inp" id="ac-role-name" placeholder="${trUI("Name")}">
+            <input class="inp grow" id="ac-role-desc" placeholder="${trUI("Description")}">
         </div>
         <div style="margin-top:8px;max-height:220px;overflow-y:auto">
             ${capNames.map(cap => `<div class="row" style="gap:6px;padding:2px 0">
@@ -169,7 +170,7 @@ function _newRoleHtml(catalogue) {
                 </select>
             </div>`).join("")}
         </div>
-        <button class="btn pri" data-ac="do-new-role" style="margin-top:8px">Create role</button>
+        <button class="btn pri" data-ac="do-new-role" style="margin-top:8px">${trUI("Create role")}</button>
         <div class="sm t3" id="ac-role-warning" style="margin-top:6px"></div>
     </div>`;
 }
@@ -186,7 +187,7 @@ function _wireNewRole(root, roles, catalogue) {
         });
         const result = await _rest("create_role", {name, description, capabilities});
         if (result) {
-            states.toast({message: `Role "${result.role.name}" created.`});
+            states.toast({message: trUI`Role "${result.role.name}" created.`});
             if (result.warnings?.length) root.querySelector("#ac-role-warning").textContent = result.warnings.join(" ");
             state.newRoleOpen = false; await _roles(root);
         }
@@ -208,42 +209,42 @@ async function _elevations(root) {
 function _renderElevations(root, grants, catalogue) {
     root.innerHTML = `
         <div class="row wrap"><span class="push"></span>
-            <button class="btn pri" data-ac="grant">${state.grantOpen ? "Close" : "+ Grant elevation"}</button>
+            <button class="btn pri" data-ac="grant">${state.grantOpen ? trUI("Close") : trUI("+ Grant elevation")}</button>
         </div>
         ${state.grantOpen ? _grantHtml(catalogue) : ""}
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Active elevations & the quarterly review</div>
+            <div class="up t3">${trUI("Active elevations & the quarterly review")}</div>
             ${grants.length ? grants.map(g => `<div class="tr-track-row" style="align-items:flex-start">
                 <span class="grow"><b>${states.esc(g.person_name)}</b> — ${states.esc(g.capability)} @ ${states.esc(g.scope_type)}${g.scope_ref ? `:${states.esc(g.scope_ref)}` : ""}
-                    <br><span class="sm t3">by ${states.esc(g.granted_by_name || "—")} · ${states.esc(g.reason || "no reason on file")} · expires ${states.esc(g.valid_to || "—")}
-                    ${g.propose_removal ? ` · <span style="color:var(--ember)">propose removal — ${states.esc(g.why)}</span>` : ""}</span></span>
-                <button class="btn" data-ac="revoke" data-id="${states.esc(g.grant_id)}" style="padding:3px 7px">Revoke</button>
-            </div>`).join("") : `<div class="tr-empty">No elevations outside the built-in roles.</div>`}
+                    <br><span class="sm t3">${trUI`by ${states.esc(g.granted_by_name || "—")} · ${states.esc(g.reason || trUI("no reason on file"))} · expires ${states.esc(g.valid_to || "—")}
+                    ${g.propose_removal ? ` · <span style="color:var(--ember)">${trUI`propose removal — ${states.esc(g.why)}`}</span>` : ""}`}</span></span>
+                <button class="btn" data-ac="revoke" data-id="${states.esc(g.grant_id)}" style="padding:3px 7px">${trUI("Revoke")}</button>
+            </div>`).join("") : `<div class="tr-empty">${trUI("No elevations outside the built-in roles.")}</div>`}
         </div>`;
 
     root.querySelector("[data-ac=\"grant\"]").addEventListener("click", _ => {state.grantOpen = !state.grantOpen; _renderElevations(root, grants, catalogue);});
     if (state.grantOpen) _wireGrant(root, grants, catalogue);
     for (const button of root.querySelectorAll("[data-ac=\"revoke\"]")) button.addEventListener("click", async _ => {
         const result = await _rest("revoke_grant", {grant_id: button.getAttribute("data-id")});
-        if (result) {states.toast({message: "Revoked."}); await _elevations(root);}
+        if (result) {states.toast({message: trUI("Revoked.")}); await _elevations(root);}
     });
 }
 
 function _grantHtml(catalogue) {
     const capNames = Object.keys(catalogue.catalogue);
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">Grant a time-boxed elevation</div>
+        <div class="up t3">${trUI("Grant a time-boxed elevation")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <select class="inp" id="ac-grant-person">${state.roster.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-            <select class="inp" id="ac-grant-capability">${capNames.map(c => `<option value="${states.esc(c)}">${states.esc(catalogue.catalogue[c].label)}</option>`).join("")}</select>
+            <select class="inp" id="ac-grant-capability">${capNames.map(c => `<option value="${states.esc(c)}">${states.esc(trUI(catalogue.catalogue[c].label))}</option>`).join("")}</select>
             <select class="inp" id="ac-grant-scope" style="width:140px"></select>
             <input class="inp" id="ac-grant-scope-ref" placeholder="scope_ref" style="width:120px;display:none">
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ac-grant-valid-to" type="date" placeholder="Expires">
-            <input class="inp grow" id="ac-grant-reason" placeholder="Reason (required)">
-            <button class="btn pri" data-ac="do-grant">Grant</button>
+            <input class="inp" id="ac-grant-valid-to" type="date" placeholder="${trUI("Expires")}">
+            <input class="inp grow" id="ac-grant-reason" placeholder="${trUI("Reason (required)")}">
+            <button class="btn pri" data-ac="do-grant">${trUI("Grant")}</button>
         </div>
     </div>`;
 }
@@ -268,9 +269,9 @@ function _wireGrant(root, grants, catalogue) {
         const scope_ref = needsRef.has(scope_type) ? scopeRefInput.value.trim() : undefined;
         const valid_to = root.querySelector("#ac-grant-valid-to").value;
         const reason = root.querySelector("#ac-grant-reason").value.trim();
-        if (!person_id || !valid_to || !reason) {states.toast({message: "Person, expiry and reason are all required."}); return;}
+        if (!person_id || !valid_to || !reason) {states.toast({message: trUI("Person, expiry and reason are all required.")}); return;}
         const result = await _rest("grant_elevation", {person_id, capability, scope_type, scope_ref, valid_to, reason});
-        if (result) {states.toast({message: "Granted."}); state.grantOpen = false; await _elevations(root);}
+        if (result) {states.toast({message: trUI("Granted.")}); state.grantOpen = false; await _elevations(root);}
     });
 }
 
@@ -287,7 +288,7 @@ async function _whoCan(root) {
         <div class="row wrap">
             <select class="inp" id="ac-whocan-capability">
                 ${Object.keys(catalogue.catalogue).map(c => `<option value="${states.esc(c)}"${
-                    c == state.whoCanCapability ? " selected" : ""}>${states.esc(catalogue.catalogue[c].label)}</option>`).join("")}
+                    c == state.whoCanCapability ? " selected" : ""}>${states.esc(trUI(catalogue.catalogue[c].label))}</option>`).join("")}
             </select>
         </div>
         <div class="tr-card" style="margin-top:10px" id="ac-whocan-results">${states.loading({rows: 2})}</div>`;
@@ -300,11 +301,11 @@ async function _paintWhoCan(root) {
     const result = await _rest("who_can", {capability: state.whoCanCapability});
     const container = root.querySelector("#ac-whocan-results");
     if (!result) return;
-    container.innerHTML = `<div class="up t3">Who can — ${states.esc(state.catalogue.catalogue[state.whoCanCapability].label)}</div>
+    container.innerHTML = `<div class="up t3">${trUI`Who can — ${states.esc(state.catalogue.catalogue[state.whoCanCapability].label)}`}</div>
         ${result.holders.length ? result.holders.map(h => `<div class="tr-track-row">
             <span class="grow">${states.esc(h.name)}</span>
-            <span class="sm t3">${states.esc(h.through.source_role ? `via ${h.through.source_role}` : "direct grant")} @ ${states.esc(h.through.scope_type)}</span>
-        </div>`).join("") : `<div class="tr-empty">Nobody currently holds this.</div>`}`;
+            <span class="sm t3">${states.esc(h.through.source_role ? trUI`via ${h.through.source_role}` : trUI("direct grant"))} @ ${states.esc(h.through.scope_type)}</span>
+        </div>`).join("") : `<div class="tr-empty">${trUI("Nobody currently holds this.")}</div>`}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -317,7 +318,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

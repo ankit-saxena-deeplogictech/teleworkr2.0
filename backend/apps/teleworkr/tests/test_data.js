@@ -23,6 +23,7 @@ const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 const wiki = require(`${TELEWORKR_CONSTANTS.LIBDIR}/wiki.js`);
 const disclosure = require(`${TELEWORKR_CONSTANTS.LIBDIR}/disclosure.js`);
 const erasure = require(`${TELEWORKR_CONSTANTS.LIBDIR}/erasure.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 
 let passed = 0, failed = 0;
 
@@ -129,6 +130,7 @@ async function _testPreviewBaseline(w) {
     _check("wiki_space_member (she owns her space) is erasable", erasedNames.includes("wiki_space_member"), JSON.stringify(preview.erased));
     _check("signal_ledger_entry is erasable", erasedNames.includes("signal_ledger_entry"), JSON.stringify(preview.erased));
     _check("session (the device list) is erasable", erasedNames.includes("session"), JSON.stringify(preview.erased));
+    _check("language preference is erasable", erasedNames.includes("language_preference"));
 
     const taskErased = preview.erased.find(e => e.entity == "task");
     _check("the no-participant task is erasable, count 1", taskErased?.count == 1, JSON.stringify(taskErased));
@@ -203,6 +205,8 @@ async function _testExecute(w) {
     _check("signal_ledger_entry rows are gone", ledger.length == 0, JSON.stringify(ledger));
     const sessionRows = await dblayer.getQueryOrThrow("SELECT * FROM session WHERE org_id=? AND person_id=?", [w.org_id, w.alice]);
     _check("session rows (the device list) are gone", sessionRows.length == 0, JSON.stringify(sessionRows));
+    _check("the erased account no longer has a language preference",
+        (await languages.preferenceAsync(w.org_id, w.alice)) === null);
 
     const t1Row = await dblayer.getQueryOrThrow("SELECT * FROM task WHERE task_id=?", [w.t1.task_id]);
     _check("the no-participant task is deleted", t1Row.length == 0, JSON.stringify(t1Row));
@@ -259,6 +263,7 @@ async function _buildWorld() {
 
 /** Seeds one representative row per curated entity family, plus the leave/wellbeing/wiki data the export extension now carries. */
 async function _seedData(w) {
+    await languages.setOwnAsync(w.org_id, w.alice, "hi");
     w.leaveRequestId = `lr-${w.stamp}`;
     await dblayer.runCmdOrThrow(
         `INSERT INTO leave_request (leave_request_id, org_id, person_id, leave_type, from_date, to_date, days_requested, status, created_at)
@@ -307,7 +312,7 @@ async function _cleanup(w) {
     if (!w?.org_id) return;
     for (const table of ["audit_event", "capability_grant", "role_capability", "role", "employment",
         "task_watcher", "task_comment", "task_event", "task", "wiki_space_member", "wiki_page", "wiki_space",
-        "leave_request", "leave_ledger_entry", "signal_ledger_entry", "session", "legal_hold", "data_request", "erasure_run"])
+        "leave_request", "leave_ledger_entry", "signal_ledger_entry", "session", "language_preference", "legal_hold", "data_request", "erasure_run"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
     for (const who of ["alice", "bob", "carol", "dave"])

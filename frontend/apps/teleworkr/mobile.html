@@ -72,7 +72,10 @@ nav.mob-tabs button.on { color: var(--brand); font-weight: 600; }
 	import {APP_CONSTANTS as RAW_CONSTANTS} from "./js/constants.mjs";
 	window.APP_CONSTANTS = window.APP_CONSTANTS || RAW_CONSTANTS;
 	import {render} from "./js/mobile.mjs";
-	render(document.getElementById("mob-root"));
+	import {trUI, uiLanguage} from "./js/messages.mjs";
+    document.documentElement.lang = uiLanguage;
+    document.querySelector(".mob-top a").textContent = trUI("Full site");
+    render(document.getElementById("mob-root"));
 	</script>
 </head>
 

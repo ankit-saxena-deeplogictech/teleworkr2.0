@@ -86,9 +86,14 @@ async function _claimAsync(job, now) {
         if (!(await exec.getQuery("SELECT changes() AS claimed"))[0].claimed) return null;
         const keys = [job.org_id, job.application_id];
         const [recipient] = await exec.getQuery(
-            `SELECT c.email, c.timezone, r.title FROM application a
+            `SELECT c.email, c.timezone, r.title, pref.language FROM application a
                 JOIN candidate c ON c.org_id=a.org_id AND c.candidate_id=a.candidate_id
                 JOIN requisition r ON r.org_id=a.org_id AND r.requisition_id=a.requisition_id
+                LEFT JOIN person p ON p.email=LOWER(c.email) AND p.pseudonymised_at IS NULL
+                LEFT JOIN language_preference pref ON pref.org_id=c.org_id AND pref.person_id=p.person_id
+                    AND EXISTS (SELECT 1 FROM employment e WHERE e.org_id=c.org_id AND e.person_id=p.person_id
+                        AND e.status IN ('active','probation','notice') AND e.valid_from<=date('now')
+                        AND (e.valid_to IS NULL OR e.valid_to>date('now')))
                 WHERE a.org_id=? AND a.application_id=? AND (a.withdrawn_at IS NULL OR ?='cancelled')
                 AND (a.deletion_requested_at IS NULL OR a.deletion_decision='declined')
                 AND (r.status='approved' OR ?='cancelled')`, [...keys, job.event, job.event]);
@@ -145,7 +150,28 @@ function _fold(line) {
     return result;
 }
 
-function _calendar(job, data, sender, title, now) {
+const INTERVIEW = {
+    en: {locale: "en-GB", title: role => `Interview for ${role}`, offer: "Choose your interview time",
+        booked: "Interview confirmed", moved: "Interview rescheduled", cancelled: "Interview cancelled",
+        reminder: "Interview starting soon", alarm: "Interview starts in ten minutes",
+        choices: zone => `Available times in ${zone}`, join: "Join the interview",
+        booking: "Select a time in your candidate portal. Times are confirmed when you book.",
+        privacy: "Keep this link private."},
+    hi: {locale: "hi-IN", title: role => `${role} पद के लिए साक्षात्कार`, offer: "अपने साक्षात्कार का समय चुनें",
+        booked: "साक्षात्कार की पुष्टि हो गई है", moved: "साक्षात्कार का समय बदल गया है",
+        cancelled: "साक्षात्कार रद्द हो गया है", reminder: "साक्षात्कार जल्द शुरू होगा",
+        alarm: "साक्षात्कार दस मिनट में शुरू होगा", choices: zone => `${zone} के अनुसार उपलब्ध समय`,
+        join: "साक्षात्कार में शामिल हों", booking: "उम्मीदवार पोर्टल में समय चुनें। बुक करने पर समय की पुष्टि होगी।",
+        privacy: "यह लिंक किसी के साथ साझा न करें।"},
+    ja: {locale: "ja-JP", title: role => `${role} の面接`, offer: "面接の日時をお選びください",
+        booked: "面接の日時が確定しました", moved: "面接の日時が変更されました",
+        cancelled: "面接がキャンセルされました", reminder: "まもなく面接が始まります",
+        alarm: "面接は10分後に始まります", choices: zone => `予約可能な日時（${zone}）`,
+        join: "面接に参加する", booking: "応募者ポータルで日時をお選びください。予約すると日時が確定します。",
+        privacy: "このリンクは他の人と共有しないでください。"}
+};
+
+function _calendar(job, data, sender, title, now, alarm) {
     const cancelled = job.event == "cancelled", method = cancelled ? "CANCEL" : "REQUEST";
     const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Teleworkr//Interview//EN", "METHOD:" + method,
         "BEGIN:VEVENT", "UID:" + _text(job.panel_assignment_id), "SEQUENCE:" + job.revision,
@@ -153,29 +179,29 @@ function _calendar(job, data, sender, title, now) {
         "ORGANIZER:mailto:" + sender, "ATTENDEE:mailto:" + data.email, "SUMMARY:" + _text(title),
         "STATUS:" + (cancelled ? "CANCELLED" : "CONFIRMED")];
     if (!cancelled) lines.push("URL:" + data.meeting_url, "LOCATION:" + _text(data.meeting_url),
-        "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT10M", "DESCRIPTION:Interview starts in ten minutes", "END:VALARM");
+        "BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:-PT10M", "DESCRIPTION:" + _text(alarm), "END:VALARM");
     lines.push("END:VEVENT", "END:VCALENDAR");
     return {filename: "interview.ics", method, content: lines.map(_fold).join("\r\n") + "\r\n"};
 }
 
 function _message(job, data, now, config) {
+    const message = INTERVIEW[data.language] || INTERVIEW.en;
     const zone = data.timezone || data.timezone_base || "UTC";
-    const format = new Intl.DateTimeFormat("en-GB", {timeZone: zone, day: "numeric", month: "short",
+    const format = new Intl.DateTimeFormat(message.locale, {timeZone: zone, day: "numeric", month: "short",
         year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short"});
     const range = slot => format.formatRange(slot.scheduled_start*1000, slot.scheduled_end*1000);
-    const title = "Interview for " + data.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
-    const description = {offer: "Choose your interview time", booked: "Interview confirmed", moved: "Interview rescheduled",
-        cancelled: "Interview cancelled", reminder: "Interview starting soon"}[job.event];
+    const title = message.title(data.title.replace(/[\x00-\x1f\x7f]+/g, " ").trim());
+    const description = message[job.event];
     const mail = {from: config.from, to: {address: data.email}, subject: description};
     if (job.event == "offer") {
         const portal = new URL("portal.html", config.login_url);
         portal.searchParams.set("token", data.token);
-        mail.text = `${title}\n\nAvailable times in ${zone}\n${data.choices.map(range).join("\n")}\n\n` +
-            `Select a time in your candidate portal. Times are confirmed when you book.\n${portal.href}\n\nKeep this link private.`;
+        mail.text = `${title}\n\n${message.choices(zone)}\n${data.choices.map(range).join("\n")}\n\n` +
+            `${message.booking}\n${portal.href}\n\n${message.privacy}`;
     } else {
         mail.text = `${description}\n${title}\n${range(data)} (${zone})`;
-        if (job.event != "cancelled") mail.text += `\n\nJoin the interview\n${data.meeting_url}`;
-        if (job.event != "reminder") mail.icalEvent = _calendar(job, data, _sender(config), title, now);
+        if (job.event != "cancelled") mail.text += `\n\n${message.join}\n${data.meeting_url}`;
+        if (job.event != "reminder") mail.icalEvent = _calendar(job, data, _sender(config), title, now, message.alarm);
     }
     return mail;
 }

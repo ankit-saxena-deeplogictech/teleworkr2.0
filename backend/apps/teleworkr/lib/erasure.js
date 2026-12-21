@@ -61,6 +61,7 @@ const CURATED_ERASE = Object.freeze([
     {entity: "survey_invitation", columns: ["person_id"]},
     {entity: "notification", columns: ["recipient_person_id"]},
     {entity: "notification_setting", columns: ["person_id"]},
+    {entity: "language_preference", columns: ["person_id"]},
     {entity: "session", columns: ["person_id"]},
     {entity: "chat_member", columns: ["person_id"]}
 ]);

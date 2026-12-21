@@ -14,6 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, statusLabel} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
 const _esc = states.esc;
@@ -28,20 +29,20 @@ function card(row) {
     const overdue = row.state != "passed" && row.due_date && row.effective_due < new Date().toISOString().substring(0, 10);
     return `<div class="cc-card ${overdue ? "overdue" : ""}" data-cc="row">
         <div class="cc-top">
-            <span class="cc-kind">${_esc(row.kind || "required")}</span>
-            ${row.due_date ? `<span class="cc-due ${overdue ? "late" : ""}">Due ${_esc(row.effective_due)}${row.leave_days ?
-                ` · paused ${row.leave_days}d for leave` : ""}</span>` : ""}
+            <span class="cc-kind">${_esc(statusLabel(row.kind || "required"))}</span>
+            ${row.due_date ? `<span class="cc-due ${overdue ? "late" : ""}">${trUI`Due ${_esc(row.effective_due)}${row.leave_days ?
+                trUI` · paused ${row.leave_days}d for leave` : ""}`}</span>` : ""}
             <span class="push"></span>
-            <span class="cc-rule">${_esc(row.source_rule || row.recommendation_reason || row.reason?.replaceAll("_"," ") || "Assigned")}</span>
+            <span class="cc-rule">${_esc(row.source_rule || row.recommendation_reason || row.reason?.replaceAll("_"," ") || trUI("Assigned"))}</span>
         </div>
         <div class="cc-body">
             <div class="grow">
                 <h3>${_esc(row.title)}</h3>
-                <p class="t2 sm">${row.modules_total} module${row.modules_total == 1 ? "" : "s"} · ${
-                    row.minutes ? `~${row.minutes} min · ` : ""}${row.validity_years ?
-                    `Certificate valid for ${row.validity_years}y · ` : ""}${
-                    row.logged_seconds ? `${_hm(row.logged_seconds)} logged · ` : ""}${
-                    _progressLabel(row)}</p>
+                <p class="t2 sm">${trUI`${row.modules_total} module${englishSuffix(row.modules_total)} · ${
+                    row.minutes ? trUI`~${row.minutes} min · ` : ""}${row.validity_years ?
+                    trUI`Certificate valid for ${row.validity_years}y · ` : ""}${
+                    row.logged_seconds ? trUI`${_hm(row.logged_seconds)} logged · ` : ""}${
+                    _progressLabel(row)}`}</p>
             </div>
             ${_cta(row)}
         </div>
@@ -54,20 +55,20 @@ const required = card;
 
 function recommended(row) {
     return card({...row, modules_total: row.modules_total ?? row.modules,
-        source_rule: row.recommendation_reason || "Available to you"});
+        source_rule: trUI(row.recommendation_reason) || trUI("Available to you")});
 }
 
 const _progressLabel = row => {
     switch (row.state) {
-        case "passed": return "Passed — certificate issued";
-        case "in_progress": return `In progress · ${row.modules_done} of ${row.modules_total}`;
-        default: return `Not started · 0 of ${row.modules_total}`;
+        case "passed": return trUI("Passed — certificate issued");
+        case "in_progress": return trUI`In progress · ${row.modules_done} of ${row.modules_total}`;
+        default: return trUI`Not started · 0 of ${row.modules_total}`;
     }
 };
 
 const _cta = row => {
-    if (row.state == "passed") return `<span class="cc-pass">Passed</span>`;
-    const label = row.state == "in_progress" ? "Resume" : "Start";
+    if (row.state == "passed") return `<span class="cc-pass">${trUI("Passed")}</span>`;
+    const label = row.state == "in_progress" ? trUI("Resume") : trUI("Start");
     return `<button class="btn pri" data-cc="open" data-course="${_esc(row.course_code)}">${label}</button>`;
 };
 

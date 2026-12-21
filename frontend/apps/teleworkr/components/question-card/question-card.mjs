@@ -23,6 +23,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
 const _esc = states.esc;
@@ -40,9 +41,9 @@ function render(question, context={}) {
     let control = "";
     if (question.type == "text") {
         control = `<textarea class="q-text" data-q="text" rows="3"
-            placeholder="Type your answer">${_esc(answer ?? "")}</textarea>
+            placeholder="${trUI("Type your answer")}">${_esc(answer ?? "")}</textarea>
             ${question.free_text !== false ? `<div class="q-warn">${_esc(context.freeTextWarning ||
-                "Details that identify you can't be removed after you send this.")}</div>` : ""}`;
+                trUI("Details that identify you can't be removed after you send this."))}</div>` : ""}`;
     } else {
         const optionKey = option => option.code ?? String(option.value);
         const optionLabel = option => option.label || option.text || String(option.value ?? option.code);
@@ -62,14 +63,14 @@ function render(question, context={}) {
             <span class="q-num">${context.index ?? 1}</span>
             <div class="grow">
                 <div class="q-text-label">${_esc(question.text)}</div>
-                ${question.required ? `<span class="q-req">required</span>` : ""}
+                ${question.required ? `<span class="q-req">${trUI("required")}</span>` : ""}
             </div>
         </div>
         ${control}
         ${context.skipAllowed !== false ? `<button class="q-skip" data-q="skip">${
-            context.skipped ? "Skipped — tap to answer" : "Skip this question"}</button>` : ""}
-        <div class="q-foot sm t3">${context.skipped ? "Skipped is recorded as your answer." :
-            question.type == "text" ? "Answers save as you go." : ""}</div>
+            context.skipped ? trUI("Skipped — tap to answer") : trUI("Skip this question")}</button>` : ""}
+        <div class="q-foot sm t3">${context.skipped ? trUI("Skipped is recorded as your answer.") :
+            question.type == "text" ? trUI("Answers save as you go.") : ""}</div>
     </div>`;
 }
 
@@ -122,10 +123,10 @@ function setSkipped(card, skipped) {
     for (const input of card.querySelectorAll("input, textarea")) input.disabled = skipped;
     const button = card.querySelector("[data-q=skip]");
     if (button) {
-        button.textContent = skipped ? "Skipped — tap to answer" : "Skip this question";
+        button.textContent = skipped ? trUI("Skipped — tap to answer") : trUI("Skip this question");
         button.setAttribute("aria-pressed", String(skipped));
-        card.querySelector(".q-foot").textContent = skipped ? "Skipped is recorded as your answer." :
-            card.querySelector("textarea") ? "Answers save as you go." : "";
+        card.querySelector(".q-foot").textContent = skipped ? trUI("Skipped is recorded as your answer.") :
+            card.querySelector("textarea") ? trUI("Answers save as you go.") : "";
     }
 }
 

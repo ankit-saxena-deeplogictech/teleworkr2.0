@@ -13,7 +13,7 @@ export function meetingAlert(row) {
     if (!data?.title) return null;
     const date = new Date(data.starts_at * 1000);
     const when = row.category != "meeting_started" && Number.isFinite(date.getTime()) ?
-        " · " + date.toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "";
-    return {heading: meetingCategories[row.category].label, body: String(data.title) + when,
+        " · " + date.toLocaleString(row.language || undefined, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"}) : "";
+    return {heading: row.label || meetingCategories[row.category].label, body: String(row.body || data.title) + when,
         tag: "teleworkr-meeting-" + row.notification_id, expired: data.ends_at * 1000 <= Date.now()};
 }

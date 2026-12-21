@@ -16,6 +16,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -51,14 +52,14 @@ async function _view() {
     const root = state.root;
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">
-            <button class="tr-tab${state.tab == "requisitions" ? " on" : ""}" data-rc="tab" data-tab="requisitions">Requisitions</button>
-            <button class="tr-tab${state.tab == "workflows" ? " on" : ""}" data-rc="tab" data-tab="workflows">Workflows</button>
-            <button class="tr-tab${state.tab == "pipeline" ? " on" : ""}" data-rc="tab" data-tab="pipeline">Pipeline</button>
-            <button class="tr-tab${state.tab == "analytics" ? " on" : ""}" data-rc="tab" data-tab="analytics">Analytics</button>
+            <button class="tr-tab${state.tab == "requisitions" ? " on" : ""}" data-rc="tab" data-tab="requisitions">${trUI("Requisitions")}</button>
+            <button class="tr-tab${state.tab == "workflows" ? " on" : ""}" data-rc="tab" data-tab="workflows">${trUI("Workflows")}</button>
+            <button class="tr-tab${state.tab == "pipeline" ? " on" : ""}" data-rc="tab" data-tab="pipeline">${trUI("Pipeline")}</button>
+            <button class="tr-tab${state.tab == "analytics" ? " on" : ""}" data-rc="tab" data-tab="analytics">${trUI("Analytics")}</button>
             ${state.canPublishRetention || state.canOperateRetention || state.canManageDataRequests ?
-                `<button class="tr-tab${state.tab == "retention" ? " on" : ""}" data-rc="tab" data-tab="retention">Retention</button>` : ""}
+                `<button class="tr-tab${state.tab == "retention" ? " on" : ""}" data-rc="tab" data-tab="retention">${trUI("Retention")}</button>` : ""}
             ${state.canReadDiversityAggregate ?
-                `<button class="tr-tab${state.tab == "fairness" ? " on" : ""}" data-rc="tab" data-tab="fairness">Fairness</button>` : ""}
+                `<button class="tr-tab${state.tab == "fairness" ? " on" : ""}" data-rc="tab" data-tab="fairness">${trUI("Fairness")}</button>` : ""}
         </div>
         <div class="tr-view" id="rc-view"></div>
     </div>`;
@@ -74,8 +75,8 @@ async function _view() {
         if (state.tab == "fairness") return await _fairness(view);
         return await _requisitions(view);
     } catch (err) {
-        view.innerHTML = states.error({title: "Couldn't load recruitment",
-            what: err.message, safe: "Nothing you have recorded is affected.",
+        view.innerHTML = states.error({title: trUI("Couldn't load recruitment"),
+            what: err.message, safe: trUI("Nothing you have recorded is affected."),
             reference: `K-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _view()});
     }
@@ -95,12 +96,12 @@ async function _requisitions(root) {
 
 function _renderRequisitions(root, response, workflows) {
     root.innerHTML = `
-        <div class="row"><span class="tr-band-title"><span class="code">Requisitions</span></span>
+        <div class="row"><span class="tr-band-title"><span class="code">${trUI("Requisitions")}</span></span>
             ${state.canCreate ? `<button class="btn pri push" data-rc="new-req">${
-                state.composerOpen ? "Close" : "+ New requisition"}</button>` : ""}</div>
+                state.composerOpen ? trUI("Close") : trUI("+ New requisition")}</button>` : ""}</div>
         <div class="tr-card" style="padding:0">
             ${response.requisitions.length ? response.requisitions.map(_requisitionRow).join("") :
-                `<div class="tr-empty">No requisitions raised yet.</div>`}
+                `<div class="tr-empty">${trUI("No requisitions raised yet.")}</div>`}
         </div>
         ${state.composerOpen && state.canCreate ? _requisitionComposerHtml(state.requisitionDraft, response, workflows) : ""}`;
 
@@ -114,7 +115,7 @@ function _renderRequisitions(root, response, workflows) {
         row.querySelector("[data-rc=\"approve\"]")?.addEventListener("click", async _ => {
             const result = await _rest("approve_requisition", {requisition_id: requisitionId});
             if (!result) return;
-            states.toast({message: "Requisition approved."}); await _requisitions(root);
+            states.toast({message: trUI("Requisition approved.")}); await _requisitions(root);
         });
         row.querySelector("[data-rc=\"open-pipeline\"]")?.addEventListener("click", _ => {
             state.tab = "pipeline"; state.selectedRequisitionId = requisitionId;
@@ -129,15 +130,15 @@ const _requisitionRow = requisition => `
     <div class="tr-track-row sv-manage-row" data-req-row="${states.esc(requisition.requisition_id)}">
         <span class="grow"><b>${states.esc(requisition.title)}</b> ·
             <span class="chip">${states.esc(requisition.status.replace(/_/g, " "))}</span>${
-                requisition.blind_review ? ` <span class="chip">Blind review</span>` : ""}</span>
-        <span class="sm t3">${states.esc(requisition.team || "—")} · ${requisition.positions} position${
-            requisition.positions == 1 ? "" : "s"} · ${states.esc(requisition.band || "no band")} ·
+                requisition.blind_review ? ` <span class="chip">${trUI("Blind review")}</span>` : ""}</span>
+        <span class="sm t3">${trUI`${states.esc(requisition.team || "—")} · ${requisition.positions} position${
+            englishSuffix(requisition.positions)} · ${states.esc(requisition.band || trUI("no band"))} ·
             target start ${states.esc(requisition.target_start)} · ${requisition.applicants} applicant${
-                requisition.applicants == 1 ? "" : "s"}</span>
+                englishSuffix(requisition.applicants)}`}</span>
         <span class="sv-manage-actions">
             ${requisition.status == "pending_approval" && state.canApprove ?
-                `<button class="btn sm pri" data-rc="approve">Approve</button>` : ""}
-            ${requisition.status == "approved" ? `<button class="btn sm" data-rc="open-pipeline">Open pipeline</button>` : ""}
+                `<button class="btn sm pri" data-rc="approve">${trUI("Approve")}</button>` : ""}
+            ${requisition.status == "approved" ? `<button class="btn sm" data-rc="open-pipeline">${trUI("Open pipeline")}</button>` : ""}
         </span>
     </div>`;
 
@@ -149,41 +150,41 @@ function _blankRequisitionDraft() {
 function _requisitionComposerHtml(draft, response, workflows) {
     return `<div class="tr-card">
         <div class="tr-card-top">
-            <div class="grow"><h2 style="font-size:16px">New requisition</h2>
-                <p class="sm t2">Headcount, band and the workflow chosen up front.</p></div>
+            <div class="grow"><h2 style="font-size:16px">${trUI("New requisition")}</h2>
+                <p class="sm t2">${trUI("Headcount, band and the workflow chosen up front.")}</p></div>
         </div>
         <div class="row wrap">
-            <input class="inp grow" id="rq-title" placeholder="Role title" value="${states.esc(draft.title)}">
-            <input class="inp" id="rq-team" placeholder="Team" style="width:150px" value="${states.esc(draft.team)}">
-            <input class="inp" id="rq-positions" type="number" min="1" placeholder="positions" style="width:100px" value="${draft.positions}">
+            <input class="inp grow" id="rq-title" placeholder="${trUI("Role title")}" value="${states.esc(draft.title)}">
+            <input class="inp" id="rq-team" placeholder="${trUI("Team")}" style="width:150px" value="${states.esc(draft.team)}">
+            <input class="inp" id="rq-positions" type="number" min="1" placeholder="${trUI("positions")}" style="width:100px" value="${draft.positions}">
             <select class="inp" id="rq-type">
                 ${response.req_types.map(t => `<option value="${t}"${draft.req_type == t ? " selected" : ""}>${t}</option>`).join("")}
             </select>
         </div>
         <div class="row wrap">
-            <input class="inp" id="rq-location" placeholder="Location" style="width:170px" value="${states.esc(draft.location)}">
-            <input class="inp" id="rq-employment" placeholder="Employment type" style="width:170px" value="${states.esc(draft.employment_type)}">
-            <input class="inp" id="rq-band" placeholder="Band" style="width:110px" value="${states.esc(draft.band)}">
+            <input class="inp" id="rq-location" placeholder="${trUI("Location")}" style="width:170px" value="${states.esc(draft.location)}">
+            <input class="inp" id="rq-employment" placeholder="${trUI("Employment type")}" style="width:170px" value="${states.esc(draft.employment_type)}">
+            <input class="inp" id="rq-band" placeholder="${trUI("Band")}" style="width:110px" value="${states.esc(draft.band)}">
             <input class="inp" id="rq-start" type="date" style="width:160px" value="${draft.target_start}">
         </div>
         <div class="row wrap">
-            <input class="inp" id="rq-band-min" type="number" min="0" placeholder="Band minimum" style="width:150px" value="${states.esc(draft.band_min)}">
-            <input class="inp" id="rq-band-max" type="number" min="0" placeholder="Band maximum" style="width:150px" value="${states.esc(draft.band_max)}">
-            <span class="sm t3">Optional — an offer against this requisition can only compute its band position (K8) when both are set.</span>
+            <input class="inp" id="rq-band-min" type="number" min="0" placeholder="${trUI("Band minimum")}" style="width:150px" value="${states.esc(draft.band_min)}">
+            <input class="inp" id="rq-band-max" type="number" min="0" placeholder="${trUI("Band maximum")}" style="width:150px" value="${states.esc(draft.band_max)}">
+            <span class="sm t3">${trUI("Optional — an offer against this requisition can only compute its band position (K8) when both are set.")}</span>
         </div>
         <div class="row wrap">
             <label class="sm"><input type="checkbox" id="rq-blind-review"${draft.blind_review ? " checked" : ""}>
-                Blind review — hide name, email, phone and résumé link until resume review is resolved</label>
+                ${trUI("Blind review — hide name, email, phone and résumé link until resume review is resolved")}</label>
         </div>
         <div class="row">
             <select class="inp grow" id="rq-workflow">
-                <option value="">Select a workflow…</option>
+                <option value="">${trUI("Select a workflow…")}</option>
                 ${(workflows?.workflows || []).map(wf => `<option value="${states.esc(wf.workflow_code)}"${
                     draft.workflow_code == wf.workflow_code ? " selected" : ""}>${states.esc(wf.title)} (v${wf.version})</option>`).join("")}
             </select>
-            <button class="btn pri" data-rc="raise">Raise requisition</button>
+            <button class="btn pri" data-rc="raise">${trUI("Raise requisition")}</button>
         </div>
-        ${!workflows?.workflows?.length ? `<span class="sm t3">No workflows published yet — publish one on the Workflows tab first.</span>` : ""}
+        ${!workflows?.workflows?.length ? `<span class="sm t3">${trUI("No workflows published yet — publish one on the Workflows tab first.")}</span>` : ""}
     </div>`;
 }
 
@@ -202,16 +203,16 @@ function _wireRequisitionComposer(root, response, workflows) {
         d.target_start = root.querySelector("#rq-start").value;
         d.workflow_code = root.querySelector("#rq-workflow").value;
         d.blind_review = root.querySelector("#rq-blind-review").checked;
-        if (!d.title.trim()) {states.toast({message: "A requisition needs a title."}); return;}
-        if (!d.workflow_code) {states.toast({message: "Pick a workflow."}); return;}
-        if (!d.target_start) {states.toast({message: "A requisition needs a target start date."}); return;}
+        if (!d.title.trim()) {states.toast({message: trUI("A requisition needs a title.")}); return;}
+        if (!d.workflow_code) {states.toast({message: trUI("Pick a workflow.")}); return;}
+        if (!d.target_start) {states.toast({message: trUI("A requisition needs a target start date.")}); return;}
         if ((d.band_min || d.band_max) && !(d.band_min && d.band_max)) {
-            states.toast({message: "Set both a band minimum and maximum, or neither."}); return;}
+            states.toast({message: trUI("Set both a band minimum and maximum, or neither.")}); return;}
 
         const result = await _rest("raise_requisition", {...d,
             band_min: d.band_min ? Number(d.band_min) : undefined, band_max: d.band_max ? Number(d.band_max) : undefined});
         if (!result) return;
-        states.toast({message: "Requisition raised — pending approval."});
+        states.toast({message: trUI("Requisition raised — pending approval.")});
         state.requisitionDraft = _blankRequisitionDraft(); state.composerOpen = false;
         await _requisitions(root);
     });
@@ -231,12 +232,12 @@ async function _workflows(root) {
 
 function _renderWorkflows(root, response) {
     root.innerHTML = `
-        <div class="row"><span class="tr-band-title"><span class="code">Workflows</span></span>
+        <div class="row"><span class="tr-band-title"><span class="code">${trUI("Workflows")}</span></span>
             ${state.canPublishWorkflow ? `<button class="btn pri push" data-rc="new-wf">${
-                state.composerOpen ? "Close" : "+ New workflow"}</button></div>` : `</div>`}
+                state.composerOpen ? trUI("Close") : trUI("+ New workflow")}</button></div>` : `</div>`}
         <div class="tr-card" style="padding:0">
             ${response.workflows.length ? response.workflows.map(_workflowRow).join("") :
-                `<div class="tr-empty">No workflows published yet.</div>`}
+                `<div class="tr-empty">${trUI("No workflows published yet.")}</div>`}
         </div>
         ${state.composerOpen && state.canPublishWorkflow ? _workflowComposerHtml(state.workflowDraft) : ""}`;
 
@@ -263,10 +264,10 @@ const _workflowRow = workflow => `
     <div class="tr-track-row sv-manage-row" data-wf-row="${states.esc(workflow.workflow_code)}">
         <span class="grow"><b>${states.esc(workflow.title)}</b> · v${workflow.version}${
             workflow.job_family ? ` · <span class="chip">${states.esc(workflow.job_family)}</span>` : ""}</span>
-        <span class="sm t3">${states.esc(workflow.workflow_code)} · ${workflow.rounds.length} round${
-            workflow.rounds.length == 1 ? "" : "s"}</span>
+        <span class="sm t3">${trUI`${states.esc(workflow.workflow_code)} · ${workflow.rounds.length} round${
+            englishSuffix(workflow.rounds.length)}`}</span>
         <span class="sv-manage-actions">
-            ${state.canPublishWorkflow ? `<button class="btn sm" data-rc="new-version">New version</button>` : ""}
+            ${state.canPublishWorkflow ? `<button class="btn sm" data-rc="new-version">${trUI("New version")}</button>` : ""}
         </span>
     </div>`;
 
@@ -280,18 +281,18 @@ const _blankRound = sequence => ({draftId: _draftId(), title: "", round_type: ""
 function _workflowComposerHtml(draft) {
     return `<div class="tr-card">
         <div class="tr-card-top">
-            <div class="grow"><h2 style="font-size:16px">New workflow version</h2>
-                <p class="sm t2">Rounds, sequence, and — for a scored round — its criteria.</p></div>
+            <div class="grow"><h2 style="font-size:16px">${trUI("New workflow version")}</h2>
+                <p class="sm t2">${trUI("Rounds, sequence, and — for a scored round — its criteria.")}</p></div>
         </div>
         <div class="row wrap">
-            <input class="inp grow" id="wf-title" placeholder="Title" value="${states.esc(draft.title)}">
-            <input class="inp" id="wf-code" placeholder="workflow-code" style="width:180px" value="${states.esc(draft.workflow_code)}">
-            <input class="inp" id="wf-family" placeholder="Job family (e.g. Engineering)" style="width:220px" value="${states.esc(draft.job_family)}">
+            <input class="inp grow" id="wf-title" placeholder="${trUI("Title")}" value="${states.esc(draft.title)}">
+            <input class="inp" id="wf-code" placeholder="${trUI("workflow-code")}" style="width:180px" value="${states.esc(draft.workflow_code)}">
+            <input class="inp" id="wf-family" placeholder="${trUI("Job family (e.g. Engineering)")}" style="width:220px" value="${states.esc(draft.job_family)}">
         </div>
-        <div class="up t3">Rounds</div>
+        <div class="up t3">${trUI("Rounds")}</div>
         ${draft.rounds.map(round => _roundHtml(round, draft.rounds)).join("")}
-        <button class="btn sm" data-rc="add-round">+ Round</button>
-        <div class="row"><button class="btn pri push" data-rc="publish-wf">Publish…</button></div>
+        <button class="btn sm" data-rc="add-round">${trUI("+ Round")}</button>
+        <div class="row"><button class="btn pri push" data-rc="publish-wf">${trUI("Publish…")}</button></div>
     </div>`;
 }
 
@@ -299,42 +300,42 @@ function _roundHtml(round, allRounds) {
     const earlier = allRounds.filter(r => r.draftId != round.draftId && Number(r.sequence) < Number(round.sequence));
     return `<div class="build-section" data-round="${round.draftId}">
         <div class="row wrap">
-            <input class="inp grow" placeholder="Round title" data-r-title value="${states.esc(round.title)}">
-            <input class="inp" placeholder="Round type" style="width:150px" data-r-type value="${states.esc(round.round_type)}">
-            <input class="inp" type="number" min="1" step="1" placeholder="sequence" style="width:100px" data-r-sequence value="${round.sequence}">
-            <input class="inp" placeholder="parallel group (optional)" style="width:170px" data-r-parallel value="${states.esc(round.parallel_group)}">
-            <button class="btn sm" data-rc="remove-round">Remove round</button>
+            <input class="inp grow" placeholder="${trUI("Round title")}" data-r-title value="${states.esc(round.title)}">
+            <input class="inp" placeholder="${trUI("Round type")}" style="width:150px" data-r-type value="${states.esc(round.round_type)}">
+            <input class="inp" type="number" min="1" step="1" placeholder="${trUI("sequence")}" style="width:100px" data-r-sequence value="${round.sequence}">
+            <input class="inp" placeholder="${trUI("parallel group (optional)")}" style="width:170px" data-r-parallel value="${states.esc(round.parallel_group)}">
+            <button class="btn sm" data-rc="remove-round">${trUI("Remove round")}</button>
         </div>
         <div class="row wrap">
-            <input class="inp" placeholder="Owner role" style="width:150px" data-r-owner value="${states.esc(round.owner_role)}">
-            <input class="inp" type="number" min="0" placeholder="SLA (days)" style="width:120px" data-r-sla value="${round.sla_days}">
-            <label class="build-check"><input type="checkbox" data-r-optional${round.optional ? " checked" : ""}> optional</label>
-            ${round.optional ? `<input class="inp grow" placeholder="Skip authoriser role" data-r-skip value="${states.esc(round.skip_role)}">` : ""}
+            <input class="inp" placeholder="${trUI("Owner role")}" style="width:150px" data-r-owner value="${states.esc(round.owner_role)}">
+            <input class="inp" type="number" min="0" placeholder="${trUI("SLA (days)")}" style="width:120px" data-r-sla value="${round.sla_days}">
+            <label class="build-check"><input type="checkbox" data-r-optional${round.optional ? " checked" : ""}> ${trUI("optional")}</label>
+            ${round.optional ? `<input class="inp grow" placeholder="${trUI("Skip authoriser role")}" data-r-skip value="${states.esc(round.skip_role)}">` : ""}
         </div>
 
         <div class="build-q">
-            <div class="sm t3">Scorecard criteria — leave empty for a read-and-acknowledge round</div>
+            <div class="sm t3">${trUI("Scorecard criteria — leave empty for a read-and-acknowledge round")}</div>
             ${round.criteria.map((label, ci) => `<div class="row" data-c="${ci}">
-                <input class="inp grow" placeholder="Criterion" data-r-criterion value="${states.esc(label)}">
+                <input class="inp grow" placeholder="${trUI("Criterion")}" data-r-criterion value="${states.esc(label)}">
                 ${round.criteria.length > 1 ? `<button class="btn sm" data-rc="remove-criterion">×</button>` : ""}
             </div>`).join("")}
-            <button class="btn sm" data-rc="add-criterion">+ Criterion</button>
+            <button class="btn sm" data-rc="add-criterion">${trUI("+ Criterion")}</button>
         </div>
 
         <div class="build-q">
             <label class="build-check"><input type="checkbox" data-r-conditional${round.conditional ? " checked" : ""}>
-                conditional on an earlier round's score</label>
+                ${trUI("conditional on an earlier round's score")}</label>
             ${round.conditional ? `<div class="row wrap">
                 <select class="inp" data-r-cond-round>
-                    <option value="">— earlier round —</option>
+                    <option value="">${trUI("— earlier round —")}</option>
                     ${earlier.map(r => `<option value="${r.draftId}"${round.condition_round_draft_id == r.draftId ? " selected" : ""}>${
-                        states.esc(r.title || "(untitled)")}</option>`).join("")}
+                        states.esc(r.title || trUI("(untitled)"))}</option>`).join("")}
                 </select>
                 <select class="inp" data-r-cond-op style="width:80px">
                     ${["<", "<=", ">", ">=", "=="].map(op => `<option value="${op}"${round.condition_operator == op ? " selected" : ""}>${op}</option>`).join("")}
                 </select>
                 <input class="inp" type="number" step="0.1" style="width:100px" data-r-cond-value value="${round.condition_value}">
-                <span class="sm t3">${earlier.length ? "" : "No earlier round to condition on yet."}</span>
+                <span class="sm t3">${earlier.length ? "" : trUI("No earlier round to condition on yet.")}</span>
             </div>` : ""}
         </div>
     </div>`;
@@ -415,17 +416,17 @@ function _syncWorkflowDraft(root) {
 async function _doPublishWorkflow(root) {
     _syncWorkflowDraft(root);
     const d = state.workflowDraft;
-    if (!d.title.trim()) {states.toast({message: "A workflow needs a title."}); return;}
+    if (!d.title.trim()) {states.toast({message: trUI("A workflow needs a title.")}); return;}
     if (!/^[a-z0-9-]{2,64}$/.test(d.workflow_code)) {
-        states.toast({message: "The code must be lowercase letters, digits and dashes (2-64)."}); return;}
-    if (!d.rounds.length) {states.toast({message: "A workflow needs at least one round."}); return;}
+        states.toast({message: trUI("The code must be lowercase letters, digits and dashes (2-64).")}); return;}
+    if (!d.rounds.length) {states.toast({message: trUI("A workflow needs at least one round.")}); return;}
     for (const round of d.rounds) {
-        if (!round.title.trim()) {states.toast({message: "Every round needs a title."}); return;}
-        if (!round.owner_role.trim()) {states.toast({message: `${round.title} needs an owner role.`}); return;}
+        if (!round.title.trim()) {states.toast({message: trUI("Every round needs a title.")}); return;}
+        if (!round.owner_role.trim()) {states.toast({message: trUI`${round.title} needs an owner role.`}); return;}
         if (round.optional && !round.skip_role.trim()) {
-            states.toast({message: `${round.title} is optional and needs a skip authoriser role.`}); return;}
+            states.toast({message: trUI`${round.title} is optional and needs a skip authoriser role.`}); return;}
         if (round.conditional && !round.condition_round_draft_id) {
-            states.toast({message: `${round.title} is marked conditional but no earlier round is selected.`}); return;}
+            states.toast({message: trUI`${round.title} is marked conditional but no earlier round is selected.`}); return;}
     }
 
     const idByDraftId = Object.fromEntries(d.rounds.map((round, i) => [round.draftId, `r${i + 1}`]));
@@ -446,7 +447,7 @@ async function _doPublishWorkflow(root) {
     const response = await _rest("publish_workflow", {workflow_code: d.workflow_code, title: d.title.trim(),
         job_family: d.job_family.trim() || undefined, rounds});
     if (!response) return;
-    states.toast({message: `Published — v${response.version}.`});
+    states.toast({message: trUI`Published — v${response.version}.`});
     state.workflowDraft = null; state.composerOpen = false;
     await _workflows(root);
 }
@@ -463,7 +464,7 @@ async function _pipeline(root) {
     if (!state.selectedRequisitionId && approved.length) state.selectedRequisitionId = approved[0].requisition_id;
 
     if (!state.selectedRequisitionId) {
-        root.innerHTML = `<div class="tr-empty">No approved requisitions yet — approve one on the Requisitions tab first.</div>`;
+        root.innerHTML = `<div class="tr-empty">${trUI("No approved requisitions yet — approve one on the Requisitions tab first.")}</div>`;
         return;
     }
 
@@ -473,7 +474,7 @@ async function _pipeline(root) {
         _rest("interviewer_load", {from_date, to_date})]);
     if (!root.isConnected || state.pipelineRequest != current) return;
     if (!board) {
-        root.innerHTML = states.error({title: "Couldn’t load the pipeline", what: "Refresh to try again."});
+        root.innerHTML = states.error({title: trUI("Couldn’t load the pipeline"), what: trUI("Refresh to try again.")});
         states.bind(root, {retry: () => _pipeline(root)});
         return;
     }
@@ -488,7 +489,7 @@ function _renderPipeline(root, board, approved, load) {
                     r.requisition_id == state.selectedRequisitionId ? " selected" : ""}>${states.esc(r.title)}</option>`).join("")}
             </select>
             ${state.canRecord ? `<button class="btn pri push" data-rc="add-candidate">${
-                state.addCandidateOpen ? "Close" : "+ Add candidate"}</button>` : ""}
+                state.addCandidateOpen ? trUI("Close") : trUI("+ Add candidate")}</button>` : ""}
         </div>
         ${state.addCandidateOpen && state.canRecord ? _addCandidateHtml() : ""}
 
@@ -498,25 +499,25 @@ function _renderPipeline(root, board, approved, load) {
                 <div class="sm t3">${column.cards.length}</div>
                 ${column.cards.map(card => `<button class="sm rc-candidate" data-card="${states.esc(card.application_id)}">
                     ${states.esc(card.candidate_name)}
-                    ${state.canSchedule ? '<span>Schedule interview</span>' : ""}</button>`).join("")}
+                    ${state.canSchedule ? `<span>${trUI("Schedule interview")}</span>` : ""}</button>`).join("")}
             </div>`).join("")}
         </div>
 
         <div class="tr-card mt2" style="${board.held.length ? "" : "display:none"}">
-            <div class="up t3">Held — by name, and only this</div>
+            <div class="up t3">${trUI("Held — by name, and only this")}</div>
             ${board.held.map(card => `<div class="tr-track-row" data-card="${states.esc(card.application_id)}" style="cursor:pointer">
                 <span class="grow"><b>${states.esc(card.candidate_name)}</b> · ${states.esc(card.round_title)}</span>
-                <span class="sm" style="color:var(--dawn)">review ${states.esc(card.review_date)}</span></div>`).join("")}
+                <span class="sm" style="color:var(--dawn)">${trUI`review ${states.esc(card.review_date)}`}</span></div>`).join("")}
         </div>
         <div class="tr-card mt2" style="${board.deletion_pending.length ? "" : "display:none"}">
-            <div class="up t3">Pending deletion — paused, decided under Retention</div>
+            <div class="up t3">${trUI("Pending deletion — paused, decided under Retention")}</div>
             ${board.deletion_pending.map(card => `<div class="tr-track-row">
                 <span class="grow"><b>${states.esc(card.candidate_name)}</b>${card.reason ? ` — ${states.esc(card.reason)}` : ""}</span>
-                <span class="sm t3">requested ${new Date(card.requested_at*1000).toLocaleDateString()}</span></div>`).join("")}
+                <span class="sm t3">${trUI`requested ${new Date(card.requested_at*1000).toLocaleDateString(uiLanguage)}`}</span></div>`).join("")}
         </div>
         <div class="row wrap mt2" style="gap:16px">
-            <div class="sm t3">Rejected: ${board.rejected.length}</div>
-            <div class="sm t3">Completed: ${board.completed.length}</div>
+            <div class="sm t3">${trUI`Rejected: ${board.rejected.length}`}</div>
+            <div class="sm t3">${trUI`Completed: ${board.completed.length}`}</div>
         </div>
         ${load ? _loadHtml(load) : ""}
         <div id="rc-drawer"></div>`;
@@ -538,29 +539,29 @@ function _renderPipeline(root, board, approved, load) {
 
 // interviewing is work, shown as work — listed by name, never ranked by load (K11)
 const _loadHtml = load => `<div class="tr-card">
-    <div class="up t3">Interviewer load · this week</div>
+    <div class="up t3">${trUI("Interviewer load · this week")}</div>
     ${load.interviewers.length ? load.interviewers.map(row => `<div class="tr-track-row">
         <span class="grow"><b>${states.esc(row.name)}</b></span>
-        <span class="sm t3">${row.panels} panel${row.panels == 1 ? "" : "s"}${row.completed ?
-            ` · ${row.completed} held` : ""} · ${_hm(row.seconds)}</span></div>`).join("") :
-        `<div class="tr-empty">No panels scheduled this week.</div>`}
+        <span class="sm t3">${trUI`${row.panels} panel${englishSuffix(row.panels)}${row.completed ?
+            trUI` · ${row.completed} held` : ""} · ${_hm(row.seconds)}`}</span></div>`).join("") :
+        `<div class="tr-empty">${trUI("No panels scheduled this week.")}</div>`}
 </div>`;
 
 const _addCandidateHtml = _ => `<div class="tr-card">
     <div class="row wrap">
-        <input class="inp grow" id="rc-cand-name" placeholder="Full name">
-        <input class="inp grow" id="rc-cand-email" placeholder="Email">
-        <input class="inp" id="rc-cand-phone" placeholder="Phone" style="width:150px">
+        <input class="inp grow" id="rc-cand-name" placeholder="${trUI("Full name")}">
+        <input class="inp grow" id="rc-cand-email" placeholder="${trUI("Email")}">
+        <input class="inp" id="rc-cand-phone" placeholder="${trUI("Phone")}" style="width:150px">
         <select class="inp" id="rc-cand-source">
-            <option value="referral">referral</option><option value="job_board">job board</option>
-            <option value="careers_page">careers page</option><option value="internal">internal</option>
-            <option value="other" selected>other</option>
+            <option value="referral">${trUI("referral")}</option><option value="job_board">${trUI("job board")}</option>
+            <option value="careers_page">${trUI("careers page")}</option><option value="internal">${trUI("internal")}</option>
+            <option value="other" selected>${trUI("other")}</option>
         </select>
     </div>
     <div class="row wrap">
-        <input class="inp" id="rc-cand-tz" placeholder="Timezone, e.g. Asia/Kolkata" style="width:220px">
-        <input class="inp grow" id="rc-cand-avail" placeholder="When they said they can talk (optional)">
-        <button class="btn pri" data-rc="submit-candidate">Add</button>
+        <input class="inp" id="rc-cand-tz" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px">
+        <input class="inp grow" id="rc-cand-avail" placeholder="${trUI("When they said they can talk (optional)")}">
+        <button class="btn pri" data-rc="submit-candidate">${trUI("Add")}</button>
     </div>
 </div>`;
 
@@ -568,13 +569,13 @@ function _wireAddCandidate(root) {
     root.querySelector("[data-rc=\"submit-candidate\"]").addEventListener("click", async _ => {
         const full_name = root.querySelector("#rc-cand-name").value.trim();
         const email = root.querySelector("#rc-cand-email").value.trim();
-        if (!full_name || !email) {states.toast({message: "A candidate needs a name and an email."}); return;}
+        if (!full_name || !email) {states.toast({message: trUI("A candidate needs a name and an email.")}); return;}
         const result = await _rest("apply", {requisition_id: state.selectedRequisitionId, full_name, email,
             phone: root.querySelector("#rc-cand-phone").value.trim(), source: root.querySelector("#rc-cand-source").value,
             timezone: root.querySelector("#rc-cand-tz").value.trim() || undefined,
             availability_notes: root.querySelector("#rc-cand-avail").value.trim() || undefined});
         if (!result) return;
-        states.toast({message: `${full_name} added to the pipeline.`});
+        states.toast({message: trUI`${full_name} added to the pipeline.`});
         state.addCandidateOpen = false; await _pipeline(root);
     });
 }
@@ -592,7 +593,7 @@ async function _renderDrawer(root, focus=false) {
         state.canSchedule && !state.roster ? _call(API_CALENDAR, "roster", {date: _today()}) : null]);
     if (!pending.isConnected || state.selectedApplicationId != application_id) return;
     if (!record || !legal || record.application.application_id != application_id) {
-        holder.innerHTML = states.error({title: "Couldn’t load this application", what: "Reopen the candidate to try again."});
+        holder.innerHTML = states.error({title: trUI("Couldn’t load this application"), what: trUI("Reopen the candidate to try again.")});
         states.bind(holder, {retry: () => _renderDrawer(root, focus)});
         return;
     }
@@ -603,23 +604,22 @@ async function _renderDrawer(root, focus=false) {
     holder.innerHTML = `<div class="tr-card mt2">
         <div class="tr-card-top">
             <div class="grow"><h2 style="font-size:16px">${states.esc(candidate.full_name)}</h2>
-                <p class="sm t2">${states.esc(candidate.email)}${candidate.phone ? ` · ${states.esc(candidate.phone)}` : ""} ·
+                <p class="sm t2">${trUI`${states.esc(candidate.email)}${candidate.phone ? ` · ${states.esc(candidate.phone)}` : ""} ·
                     source: ${states.esc(candidate.source)}${candidate.referrer_person_id ?
-                        ` · referred` : ""}</p></div>
-            <button class="btn" data-rc="close-drawer">Close</button>
+                        trUI` · referred` : ""}`}</p></div>
+            <button class="btn" data-rc="close-drawer">${trUI("Close")}</button>
         </div>
-        ${record.blind_review_active ? `<div class="sm t3" style="color:var(--dawn)">Blind review in effect —
-            name, email, phone and résumé are hidden until resume review is resolved.</div>` : ""}
+        ${record.blind_review_active ? `<div class="sm t3" style="color:var(--dawn)">${trUI("Blind review in effect —\n            name, email, phone and résumé are hidden until resume review is resolved.")}</div>` : ""}
 
-        <div class="sm t2">${candidate.timezone ? `Timezone <b>${states.esc(candidate.timezone)}</b>` :
-            "No timezone recorded — panel times show in yours until one is"}${candidate.availability_notes ?
-            ` · they said “${states.esc(candidate.availability_notes)}”` : ""}</div>
+        <div class="sm t2">${candidate.timezone ? `${trUI("Timezone")} <b>${states.esc(candidate.timezone)}</b>` :
+            trUI("No timezone recorded — panel times show in yours until one is")}${candidate.availability_notes ?
+            trUI` · they said “${states.esc(candidate.availability_notes)}”` : ""}</div>
         ${state.canSchedule ? `<div class="row wrap">
-            <input class="inp" data-rc-tz placeholder="Timezone, e.g. Asia/Kolkata" style="width:220px"
+            <input class="inp" data-rc-tz placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px"
                 value="${states.esc(candidate.timezone || "")}">
-            <input class="inp grow" data-rc-avail placeholder="When they said they can talk"
+            <input class="inp grow" data-rc-avail placeholder="${trUI("When they said they can talk")}"
                 value="${states.esc(candidate.availability_notes || "")}">
-            <button class="btn sm" data-rc="save-availability">Save</button>
+            <button class="btn sm" data-rc="save-availability">${trUI("Save")}</button>
         </div>` : ""}
 
         <div class="row wrap" style="gap:5px">
@@ -631,27 +631,27 @@ async function _renderDrawer(root, focus=false) {
             }).join("<span class=\"sm t3\">→</span>")}
         </div>
         ${record.terminal ? `<div class="tr-note">${record.terminal.kind == "completed" ?
-            "Completed the whole pipeline." : record.terminal.kind == "withdrawn" ?
-            `Withdrew${record.terminal.reason ? ` — ${states.esc(record.terminal.reason)}` : ""}` :
-            `Rejected at ${states.esc(record.workflow.find(r => r.id == record.terminal.round_id)?.title || record.terminal.round_id)} — ${states.esc(record.terminal.reason)}`}</div>` : ""}
+            trUI("Completed the whole pipeline.") : record.terminal.kind == "withdrawn" ?
+            trUI`Withdrew${record.terminal.reason ? ` — ${states.esc(record.terminal.reason)}` : ""}` :
+            trUI`Rejected at ${states.esc(record.workflow.find(r => r.id == record.terminal.round_id)?.title || record.terminal.round_id)} — ${states.esc(record.terminal.reason)}`}</div>` : ""}
         ${_offerSectionHtml(record)}
         ${notice ? `<p class="tr-note" role="status">${states.esc(notice.message)}</p>` : ""}
         ${state.canManagePortal ? _portalLinkHtml(portalLinks?.links || [], notice?.token) : ""}
 
         ${legal.current_rounds.map(round => _currentRoundHtml(round, record)).join("")}
 
-        <div class="up t3">Evaluations</div>
+        <div class="up t3">${trUI("Evaluations")}</div>
         ${record.evaluations.map(evaluation => `<div class="tr-panel">
-            <div class="sm"><b>${states.esc(evaluation.title)}</b> · ${evaluation.scorecard_count} scorecard${evaluation.scorecard_count == 1 ? "" : "s"}</div>
+            <div class="sm"><b>${states.esc(evaluation.title)}</b> ${trUI`· ${evaluation.scorecard_count} scorecard${englishSuffix(evaluation.scorecard_count)}`}</div>
             ${evaluation.visible ? evaluation.scorecards.map(card => `<div class="sm">
                 <b>${states.esc(card.recommendation)}</b>${card.score != null ? ` · ${card.score}` : ""} — ${states.esc(card.evidence || "")}</div>`).join("") :
-                `<div class="sm t3">Not visible until you submit your own for this round.</div>`}
+                `<div class="sm t3">${trUI("Not visible until you submit your own for this round.")}</div>`}
         </div>`).join("")}
 
-        <div class="up t3">Activity</div>
+        <div class="up t3">${trUI("Activity")}</div>
         <div class="tr-panel">
-            ${record.activity.map(item => `<div class="sm">${states.esc(item.kind)} · ${states.esc(item.round_id)}${
-                item.reason ? ` — ${states.esc(item.reason)}` : ""}</div>`).join("") || `<div class="sm t3">Nothing yet.</div>`}
+            ${record.activity.map(item => `<div class="sm">${states.esc(statusLabel(item.kind))} · ${states.esc(item.round_id)}${
+                item.reason ? ` — ${states.esc(item.reason)}` : ""}</div>`).join("") || `<div class="sm t3">${trUI("Nothing yet.")}</div>`}
         </div>
     </div>`;
 
@@ -665,7 +665,7 @@ async function _renderDrawer(root, focus=false) {
             timezone: holder.querySelector("[data-rc-tz]").value.trim() || undefined,
             availability_notes: holder.querySelector("[data-rc-avail]").value.trim() || undefined});
         if (!result) return;
-        states.toast({message: "Saved — panel times now show in their timezone."}); _renderDrawer(root);
+        states.toast({message: trUI("Saved — panel times now show in their timezone.")}); _renderDrawer(root);
     });
 
     for (const roundBlock of holder.querySelectorAll("[data-round-actions]")) _wireCurrentRound(roundBlock, root, record);
@@ -673,11 +673,11 @@ async function _renderDrawer(root, focus=false) {
 
     holder.querySelector("[data-rc=\"generate-portal-link\"]")?.addEventListener("click", async _ => {
         const result = await _rest("generate_portal_link", {application_id: state.selectedApplicationId});
-        if (result) {states.toast({message: "Link generated — copy it and send it to the candidate yourself."}); _renderDrawer(root);}
+        if (result) {states.toast({message: trUI("Link generated — copy it and send it to the candidate yourself.")}); _renderDrawer(root);}
     });
     holder.querySelector("[data-rc=\"revoke-portal-link\"]")?.addEventListener("click", async _ => {
         const result = await _rest("revoke_portal_link", {link_id: holder.querySelector("[data-rc=\"revoke-portal-link\"]").getAttribute("data-id")});
-        if (result) {state.panelNotice = null; states.toast({message: "Revoked."}); _renderDrawer(root);}
+        if (result) {state.panelNotice = null; states.toast({message: trUI("Revoked.")}); _renderDrawer(root);}
     });
 }
 
@@ -686,35 +686,35 @@ function _currentRoundHtml(round, record) {
     const skip = round.actions.find(a => a.action == "skip");
     return `<div class="tr-panel" data-round-actions="${states.esc(round.round_id)}">
         <div class="sm"><b>${states.esc(round.title)}</b>${round.state == "held" ?
-            ` · held, review ${states.esc(round.review_date)}` : ""}</div>
+            trUI` · held, review ${states.esc(round.review_date)}` : ""}</div>
         ${state.canScore && round.scorecard_criteria.length ? `
-            <div class="up t3">Submit scorecard</div>
+            <div class="up t3">${trUI("Submit scorecard")}</div>
             ${round.scorecard_criteria.map(criterion => `<div class="row" data-crit="${states.esc(criterion.id)}">
                 <span class="sm" style="flex:1">${states.esc(criterion.label)}</span>
                 <select class="inp" data-sc-rating style="width:70px">
                     <option value="1">1</option><option value="2">2</option><option value="3" selected>3</option>
                     <option value="4">4</option><option value="5">5</option>
                 </select></div>`).join("")}
-            <textarea class="inp" data-sc-evidence placeholder="Evidence (80+ chars for a rating below 3 or above 4)" style="width:100%;min-height:50px"></textarea>
+            <textarea class="inp" data-sc-evidence placeholder="${trUI("Evidence (80+ chars for a rating below 3 or above 4)")}" style="width:100%;min-height:50px"></textarea>
             <div class="row wrap">
                 <select class="inp" data-sc-recommendation style="width:140px">
-                    <option value="strong_no">Strong no</option><option value="no">No</option>
-                    <option value="lean_yes">Lean yes</option><option value="yes" selected>Yes</option>
-                    <option value="strong_yes">Strong yes</option>
+                    <option value="strong_no">${trUI("Strong no")}</option><option value="no">${trUI("No")}</option>
+                    <option value="lean_yes">${trUI("Lean yes")}</option><option value="yes" selected>${trUI("Yes")}</option>
+                    <option value="strong_yes">${trUI("Strong yes")}</option>
                 </select>
-                <button class="btn pri" data-rc="submit-score">Submit scorecard</button>
+                <button class="btn pri" data-rc="submit-score">${trUI("Submit scorecard")}</button>
             </div>` : ""}
         <div class="row wrap">
-            <button class="btn pri" data-rc="advance"${advance.legal ? "" : " disabled"} title="${states.esc(advance.why_not || "")}">Advance${
-                advance.legal ? "" : ` — ${states.esc(advance.why_not)}`}</button>
-            <input class="inp" data-tr-reason placeholder="reason" style="width:140px">
-            <button class="btn danger" data-rc="reject">Reject</button>
+            <button class="btn pri" data-rc="advance"${advance.legal ? "" : " disabled"} title="${states.esc(advance.why_not || "")}">${trUI`Advance${
+                advance.legal ? "" : ` — ${states.esc(advance.why_not)}`}`}</button>
+            <input class="inp" data-tr-reason placeholder="${trUI("reason")}" style="width:140px">
+            <button class="btn danger" data-rc="reject">${trUI("Reject")}</button>
             <input class="inp" type="date" data-tr-review style="width:150px">
-            <button class="btn" data-rc="hold">Hold</button>
-            <button class="btn" data-rc="skip"${skip.legal ? "" : " disabled"} title="${states.esc(skip.why_not || "")}">Skip${
-                skip.legal ? "" : ` — ${states.esc(skip.why_not)}`}</button>
-            <button class="btn" data-rc="reschedule" title="Keep this round open and restart its deadline without moving an interview">Restart round SLA</button>
-            <button class="btn" data-rc="cancel" title="Removes this round from the candidate's process">Cancel round</button>
+            <button class="btn" data-rc="hold">${trUI("Hold")}</button>
+            <button class="btn" data-rc="skip"${skip.legal ? "" : " disabled"} title="${states.esc(skip.why_not || "")}">${trUI`Skip${
+                skip.legal ? "" : ` — ${states.esc(skip.why_not)}`}`}</button>
+            <button class="btn" data-rc="reschedule" title="${trUI("Keep this round open and restart its deadline without moving an interview")}">${trUI("Restart round SLA")}</button>
+            <button class="btn" data-rc="cancel" title="${trUI("Removes this round from the candidate's process")}">${trUI("Cancel round")}</button>
         </div>
         ${panelsHtml(round, record, state)}
     </div>`;
@@ -729,20 +729,20 @@ function _wireCurrentRound(block, root, record) {
             criteria_ratings, evidence: block.querySelector("[data-sc-evidence]").value,
             recommendation: block.querySelector("[data-sc-recommendation]").value});
         if (!result) return;
-        states.toast({message: "Scorecard submitted."}); await _pipeline(root);
+        states.toast({message: trUI("Scorecard submitted.")}); await _pipeline(root);
     });
 
     const doTransition = async kind => {
         const reason = block.querySelector("[data-tr-reason]")?.value.trim();
         const review_date = block.querySelector("[data-tr-review]")?.value;
         if (["rejected", "held", "cancelled"].includes(kind) && !reason) {
-            states.toast({message: `${kind} needs a reason.`}); return;}
-        if (kind == "held" && !review_date) {states.toast({message: "A hold needs a review date."}); return;}
+            states.toast({message: trUI`${kind} needs a reason.`}); return;}
+        if (kind == "held" && !review_date) {states.toast({message: trUI("A hold needs a review date.")}); return;}
         const result = await _rest("transition", {application_id: record.application.application_id, round_id: roundId,
             kind, reason: reason || undefined, review_date: review_date || undefined,
             client_event_id: crypto.randomUUID()});
         if (!result) return;
-        states.toast({message: `Recorded — ${kind}.`}); await _pipeline(root);
+        states.toast({message: trUI`Recorded — ${kind}.`}); await _pipeline(root);
     };
     block.querySelector("[data-rc=\"advance\"]")?.addEventListener("click", _ => doTransition("advanced"));
     block.querySelector("[data-rc=\"reject\"]")?.addEventListener("click", _ => doTransition("rejected"));
@@ -755,9 +755,9 @@ function _wireCurrentRound(block, root, record) {
         post: (op, request) => _call("recruitmentpost", op, request),
         move: id => {state.reschedulingPanelId = id; _renderDrawer(root, !!id);},
         refresh: async (result, message) => {
-            const delivery = result.delivery == "queued" ? " Candidate email queued." :
-                result.delivery == "portal_only" ? (state.canManagePortal ? " Email unavailable. Share the candidate portal link." :
-                    " Email unavailable. Contact the recruiter to notify the candidate.") : "";
+            const delivery = result.delivery == "queued" ? trUI(" Candidate email queued.") :
+                result.delivery == "portal_only" ? (state.canManagePortal ? trUI(" Email unavailable. Share the candidate portal link.") :
+                    trUI(" Email unavailable. Contact the recruiter to notify the candidate.")) : "";
             state.panelNotice = {application_id: record.application.application_id, message: message + delivery,
                 token: state.canManagePortal ? result.portal_token : null};
             states.toast({message: message + delivery});
@@ -772,16 +772,16 @@ function _wireCurrentRound(block, root, record) {
 /** K9: a private portal link for the candidate, also used when email is unavailable. */
 function _portalLinkHtml(links, suppliedToken) {
     const active = links.find(link => !link.revoked_at);
-    return `<div class="up t3">Candidate portal</div>
+    return `<div class="up t3">${trUI("Candidate portal")}</div>
         <div class="tr-panel">
-            ${active || suppliedToken ? `<div class="sm">Active${active?.last_used_at ?
-                    ` · last opened ${new Date(active.last_used_at*1000).toLocaleDateString()}` : " · not opened yet"}</div>
+            ${active || suppliedToken ? `<div class="sm">${trUI`Active${active?.last_used_at ?
+                    trUI` · last opened ${new Date(active.last_used_at*1000).toLocaleDateString(uiLanguage)}` : trUI(" · not opened yet")}`}</div>
                 <div class="row wrap" style="gap:6px">
-                    <input class="inp grow" aria-label="Candidate portal link" readonly value="${states.esc(_portalUrl(active?.token || suppliedToken))}" onclick="this.select()">
-                    ${active ? `<button class="btn sm" data-rc="revoke-portal-link" data-id="${states.esc(active.link_id)}">Revoke</button>` : ""}
+                    <input class="inp grow" aria-label="${trUI("Candidate portal link")}" readonly value="${states.esc(_portalUrl(active?.token || suppliedToken))}" onclick="this.select()">
+                    ${active ? `<button class="btn sm" data-rc="revoke-portal-link" data-id="${states.esc(active.link_id)}">${trUI("Revoke")}</button>` : ""}
                 </div>` :
-                `<div class="sm t3">No active link. Generate a link to share with the candidate.</div>
-                <button class="btn sm" data-rc="generate-portal-link">Generate link</button>`}
+                `<div class="sm t3">${trUI("No active link. Generate a link to share with the candidate.")}</div>
+                <button class="btn sm" data-rc="generate-portal-link">${trUI("Generate link")}</button>`}
         </div>`;
 }
 
@@ -792,14 +792,14 @@ function _offerSectionHtml(record) {
     const offers = record.offers || [];
     const current = offers[0] || null;
     const history = offers.slice(1);
-    return `<div class="up t3">Offer</div>
+    return `<div class="up t3">${trUI("Offer")}</div>
         <div class="tr-panel" data-offer-section>
-            ${current ? _offerCardHtml(current) : `<div class="sm t3">No offer built yet.</div>`}
+            ${current ? _offerCardHtml(current) : `<div class="sm t3">${trUI("No offer built yet.")}</div>`}
             ${state.canOffer ? _offerActionsHtml(current, record.recommendations, record.decline_reasons) : ""}
         </div>
         ${state.offerComposerOpen ? _offerComposerHtml(current) : ""}
         ${history.length ? `<div class="tr-panel">
-            <div class="up t3">Earlier versions</div>
+            <div class="up t3">${trUI("Earlier versions")}</div>
             ${history.map(o => `<div class="sm t3">v${o.version} · ${states.esc(o.status.replace(/_/g, " "))} ·
                 ${_money(o.fixed_amount)}${o.decline_reason ? ` · ${states.esc(o.decline_reason.replace(/_/g, " "))}` : ""}</div>`).join("")}
         </div>` : ""}`;
@@ -808,68 +808,68 @@ function _offerSectionHtml(record) {
 function _offerCardHtml(offer) {
     const pct = offer.percentile;
     return `<div class="sm"><b>v${offer.version} · ${states.esc(offer.status.replace(/_/g, " "))}</b> ·
-            ${_money(offer.fixed_amount)}${offer.variable_amount ? ` + ${_money(offer.variable_amount)} variable` : ""}${
-            offer.joining_bonus ? ` + ${_money(offer.joining_bonus)} joining bonus` : ""}</div>
-        <div class="sm t3">Start ${states.esc(offer.start_date)} · expires ${states.esc(offer.expires_on)}</div>
+            ${_money(offer.fixed_amount)}${offer.variable_amount ? trUI` + ${_money(offer.variable_amount)} variable` : ""}${
+            offer.joining_bonus ? trUI` + ${_money(offer.joining_bonus)} joining bonus` : ""}</div>
+        <div class="sm t3">${trUI`Start ${states.esc(offer.start_date)} · expires ${states.esc(offer.expires_on)}`}</div>
         ${pct != null ? `<div style="position:relative;height:8px;background:var(--raise);border-radius:4px;margin:6px 0">
                 <span style="position:absolute;left:${Math.min(100, Math.max(0, pct))}%;top:-3px;width:2px;height:14px;background:var(--brand)"></span>
             </div>
-            <div class="sm t3">${pct}th percentile of the band (${_money(offer.band_min)}–${_money(offer.band_max)})</div>` :
-            `<div class="sm t3">No band declared on the requisition — percentile not computed.</div>`}
-        ${offer.rationale ? `<div class="sm t3">Rationale: ${states.esc(offer.rationale)}</div>` : ""}
-        ${offer.status == "pending_approval" ? `<div class="sm t3">${offer.approvals_received} of ${
-            offer.required_approvals} approval${offer.required_approvals == 1 ? "" : "s"}${
+            <div class="sm t3">${trUI`${pct}th percentile of the band (${_money(offer.band_min)}–${_money(offer.band_max)})`}</div>` :
+            `<div class="sm t3">${trUI("No band declared on the requisition — percentile not computed.")}</div>`}
+        ${offer.rationale ? `<div class="sm t3">${trUI`Rationale: ${states.esc(offer.rationale)}`}</div>` : ""}
+        ${offer.status == "pending_approval" ? `<div class="sm t3">${trUI`${offer.approvals_received} of ${
+            offer.required_approvals} approval${englishSuffix(offer.required_approvals)}${
             offer.approvers?.length ? ` — ${offer.approvers.map(name => states.esc(name)).join(", ")}` : ""}${
-            offer.approved_by_actor ? " · you've approved this" : ""}</div>` : ""}
-        ${offer.status == "declined" && offer.decline_reason ? `<div class="sm t3">Declined — ${
+            offer.approved_by_actor ? trUI(" · you've approved this") : ""}`}</div>` : ""}
+        ${offer.status == "declined" && offer.decline_reason ? `<div class="sm t3">${trUI`Declined — ${
             states.esc(offer.decline_reason.replace(/_/g, " "))}${
-            offer.decline_detail ? `: ${states.esc(offer.decline_detail)}` : ""}</div>` : ""}
-        ${offer.status == "withdrawn" && offer.withdrawn_reason ? `<div class="sm t3">Withdrawn — ${
-            states.esc(offer.withdrawn_reason)}</div>` : ""}`;
+            offer.decline_detail ? `: ${states.esc(offer.decline_detail)}` : ""}`}</div>` : ""}
+        ${offer.status == "withdrawn" && offer.withdrawn_reason ? `<div class="sm t3">${trUI`Withdrawn — ${
+            states.esc(offer.withdrawn_reason)}`}</div>` : ""}`;
 }
 
 function _offerActionsHtml(current, recommendations, declineReasons) {
-    if (!current) return `<div class="row wrap"><button class="btn pri" data-rc="offer-build">Build offer</button></div>`;
+    if (!current) return `<div class="row wrap"><button class="btn pri" data-rc="offer-build">${trUI("Build offer")}</button></div>`;
     const buttons = [];
     if (current.status == "pending_approval") buttons.push(current.approved_by_actor ?
-        `<button class="btn" disabled title="You've already approved this offer">Approved</button>` :
-        `<button class="btn pri" data-rc="offer-approve">Approve</button>`);
-    if (current.status == "approved") buttons.push(`<button class="btn pri" data-rc="offer-send">Send</button>`);
-    if (current.status == "sent") buttons.push(`<button class="btn" data-rc="offer-viewed">Mark viewed</button>`);
+        `<button class="btn" disabled title="${trUI("You've already approved this offer")}">${trUI("Approved")}</button>` :
+        `<button class="btn pri" data-rc="offer-approve">${trUI("Approve")}</button>`);
+    if (current.status == "approved") buttons.push(`<button class="btn pri" data-rc="offer-send">${trUI("Send")}</button>`);
+    if (current.status == "sent") buttons.push(`<button class="btn" data-rc="offer-viewed">${trUI("Mark viewed")}</button>`);
     if (["sent", "viewed"].includes(current.status)) {
-        buttons.push(`<button class="btn" data-rc="offer-negotiate">Negotiate</button>`,
-            `<button class="btn pri" data-rc="offer-accept">Accept</button>`,
-            `<select class="inp" data-offer-decline-reason style="width:160px"><option value="">decline reason…</option>${
+        buttons.push(`<button class="btn" data-rc="offer-negotiate">${trUI("Negotiate")}</button>`,
+            `<button class="btn pri" data-rc="offer-accept">${trUI("Accept")}</button>`,
+            `<select class="inp" data-offer-decline-reason style="width:160px"><option value="">${trUI("decline reason…")}</option>${
                 (declineReasons || []).map(reason => `<option value="${reason}">${states.esc(reason.replace(/_/g, " "))}</option>`).join("")}</select>`,
-            `<button class="btn danger" data-rc="offer-decline">Decline</button>`,
-            `<input class="inp" data-offer-withdraw-reason placeholder="withdraw reason" style="width:160px">`,
-            `<button class="btn danger" data-rc="offer-withdraw">Withdraw</button>`);
+            `<button class="btn danger" data-rc="offer-decline">${trUI("Decline")}</button>`,
+            `<input class="inp" data-offer-withdraw-reason placeholder="${trUI("withdraw reason")}" style="width:160px">`,
+            `<button class="btn danger" data-rc="offer-withdraw">${trUI("Withdraw")}</button>`);
     }
     return buttons.length ? `<div class="row wrap">${buttons.join("")}</div>` : "";
 }
 
 function _offerComposerHtml(negotiating) {
     return `<div class="build-q">
-        <div class="sm"><b>${negotiating ? `Negotiate — revises v${negotiating.version}` : "Build offer"}</b></div>
+        <div class="sm"><b>${negotiating ? trUI`Negotiate — revises v${negotiating.version}` : trUI("Build offer")}</b></div>
         <div class="row wrap">
-            <input class="inp" type="number" min="1" data-of-fixed placeholder="Fixed amount" style="width:150px"
+            <input class="inp" type="number" min="1" data-of-fixed placeholder="${trUI("Fixed amount")}" style="width:150px"
                 value="${negotiating ? negotiating.fixed_amount : ""}">
-            <input class="inp" type="number" min="0" data-of-variable placeholder="Variable (optional)" style="width:150px"
+            <input class="inp" type="number" min="0" data-of-variable placeholder="${trUI("Variable (optional)")}" style="width:150px"
                 value="${negotiating?.variable_amount ?? ""}">
-            <input class="inp" type="number" min="0" data-of-bonus placeholder="Joining bonus (optional)" style="width:170px"
+            <input class="inp" type="number" min="0" data-of-bonus placeholder="${trUI("Joining bonus (optional)")}" style="width:170px"
                 value="${negotiating?.joining_bonus ?? ""}">
         </div>
         <div class="row wrap">
             <input class="inp" type="date" data-of-start style="width:160px" value="${negotiating?.start_date || _tomorrow()}">
             <input class="inp" type="date" data-of-expires style="width:160px" value="${negotiating?.expires_on || ""}">
         </div>
-        <input class="inp grow" data-of-rationale placeholder="Deviation rationale — required above the 75th percentile or above the band"
+        <input class="inp grow" data-of-rationale placeholder="${trUI("Deviation rationale — required above the 75th percentile or above the band")}"
             value="${states.esc(negotiating?.rationale || "")}">
-        <textarea class="inp" data-of-letter placeholder="Letter note (optional)" style="min-height:44px">${
+        <textarea class="inp" data-of-letter placeholder="${trUI("Letter note (optional)")}" style="min-height:44px">${
             states.esc(negotiating?.letter_note || "")}</textarea>
         <div class="row wrap">
-            <button class="btn" data-rc="offer-composer-cancel">Cancel</button>
-            <button class="btn pri push" data-rc="offer-submit">${negotiating ? "Send revision" : "Build offer"}</button>
+            <button class="btn" data-rc="offer-composer-cancel">${trUI("Cancel")}</button>
+            <button class="btn pri push" data-rc="offer-submit">${negotiating ? trUI("Send revision") : trUI("Build offer")}</button>
         </div>
     </div>`;
 }
@@ -889,54 +889,54 @@ function _wireOfferSection(holder, root, record) {
     holder.querySelector("[data-rc=\"offer-approve\"]")?.addEventListener("click", async _ => {
         const result = await _rest("approve_offer", {offer_version_id: current.offer_version_id});
         if (!result) return;
-        states.toast({message: result.approved ? "Approved — the offer is now fully approved." :
-            `Approved — ${result.approvals_received} of ${result.required_approvals} so far.`});
+        states.toast({message: result.approved ? trUI("Approved — the offer is now fully approved.") :
+            trUI`Approved — ${result.approvals_received} of ${result.required_approvals} so far.`});
         await _pipeline(root);
     });
     holder.querySelector("[data-rc=\"offer-send\"]")?.addEventListener("click", async _ => {
         const result = await _rest("send_offer", {offer_version_id: current.offer_version_id});
         if (!result) return;
-        states.toast({message: "Offer sent."}); await _pipeline(root);
+        states.toast({message: trUI("Offer sent.")}); await _pipeline(root);
     });
     holder.querySelector("[data-rc=\"offer-viewed\"]")?.addEventListener("click", async _ => {
         const result = await _rest("offer_viewed", {offer_version_id: current.offer_version_id});
         if (!result) return;
-        states.toast({message: "Marked as viewed."}); await _pipeline(root);
+        states.toast({message: trUI("Marked as viewed.")}); await _pipeline(root);
     });
     holder.querySelector("[data-rc=\"offer-accept\"]")?.addEventListener("click", async _ => {
-        const confirmed = await states.confirmAction({title: "Accept this offer?",
-            body: "This is the candidate's final answer, recorded on their behalf.", confirmLabel: "Accept"});
+        const confirmed = await states.confirmAction({title: trUI("Accept this offer?"),
+            body: trUI("This is the candidate's final answer, recorded on their behalf."), confirmLabel: trUI("Accept")});
         if (!confirmed) return;
         const result = await _rest("offer_outcome", {offer_version_id: current.offer_version_id, outcome: "accepted"});
         if (!result) return;
-        states.toast({message: "Offer accepted."}); await _pipeline(root);
+        states.toast({message: trUI("Offer accepted.")}); await _pipeline(root);
     });
     holder.querySelector("[data-rc=\"offer-decline\"]")?.addEventListener("click", async _ => {
         const decline_reason = holder.querySelector("[data-offer-decline-reason]").value;
-        if (!decline_reason) {states.toast({message: "Pick why the offer was declined."}); return;}
+        if (!decline_reason) {states.toast({message: trUI("Pick why the offer was declined.")}); return;}
         const result = await _rest("offer_outcome", {offer_version_id: current.offer_version_id,
             outcome: "declined", decline_reason});
         if (!result) return;
-        states.toast({message: "Recorded as declined."}); await _pipeline(root);
+        states.toast({message: trUI("Recorded as declined.")}); await _pipeline(root);
     });
     holder.querySelector("[data-rc=\"offer-withdraw\"]")?.addEventListener("click", async _ => {
         const reason = holder.querySelector("[data-offer-withdraw-reason]").value.trim();
-        if (!reason) {states.toast({message: "A withdrawal needs a reason — it's a legal event."}); return;}
-        const confirmed = await states.confirmDestructive({title: "Withdraw this offer?",
-            body: "This is recorded as a legal event and cannot be undone.", confirmLabel: "Withdraw"});
+        if (!reason) {states.toast({message: trUI("A withdrawal needs a reason — it's a legal event.")}); return;}
+        const confirmed = await states.confirmDestructive({title: trUI("Withdraw this offer?"),
+            body: trUI("This is recorded as a legal event and cannot be undone."), confirmLabel: trUI("Withdraw")});
         if (!confirmed) return;
         const result = await _rest("offer_outcome", {offer_version_id: current.offer_version_id,
             outcome: "withdrawn", reason});
         if (!result) return;
-        states.toast({message: "Offer withdrawn."}); await _pipeline(root);
+        states.toast({message: trUI("Offer withdrawn.")}); await _pipeline(root);
     });
 
     holder.querySelector("[data-rc=\"offer-submit\"]")?.addEventListener("click", async _ => {
         const fixed_amount = Number(holder.querySelector("[data-of-fixed]").value);
         const start_date = holder.querySelector("[data-of-start]").value;
         const expires_on = holder.querySelector("[data-of-expires]").value;
-        if (!(fixed_amount > 0)) {states.toast({message: "Enter a fixed amount."}); return;}
-        if (!start_date || !expires_on) {states.toast({message: "Set both a start date and an expiry."}); return;}
+        if (!(fixed_amount > 0)) {states.toast({message: trUI("Enter a fixed amount.")}); return;}
+        if (!start_date || !expires_on) {states.toast({message: trUI("Set both a start date and an expiry.")}); return;}
         const payload = {fixed_amount, start_date, expires_on,
             variable_amount: holder.querySelector("[data-of-variable]").value ?
                 Number(holder.querySelector("[data-of-variable]").value) : undefined,
@@ -950,13 +950,13 @@ function _wireOfferSection(holder, root, record) {
             await _rest("build_offer", {application_id: state.selectedApplicationId,
                 client_event_id: crypto.randomUUID(), ...payload});
         if (!result) return;
-        states.toast({message: `Offer v${result.version} — ${result.required_approvals} approval${
-            result.required_approvals == 1 ? "" : "s"} needed.`});
+        states.toast({message: trUI`Offer v${result.version} — ${result.required_approvals} approval${
+            englishSuffix(result.required_approvals)} needed.`});
         state.offerComposerOpen = false; await _pipeline(root);
     });
 }
 
-const _money = amount => amount == null ? "—" : Number(amount).toLocaleString();
+const _money = amount => amount == null ? "—" : Number(amount).toLocaleString(uiLanguage);
 
 // ---------------------------------------------------------------------------
 // K11 — recruitment analytics & SLA: pure reporting, gated the same as
@@ -971,7 +971,7 @@ async function _analytics(root) {
     if (!workflowsResponse) return;
     const workflows = workflowsResponse.workflows || [];
     if (!workflows.length) {
-        root.innerHTML = `<div class="tr-empty">No workflows published yet — publish one on the Workflows tab first.</div>`;
+        root.innerHTML = `<div class="tr-empty">${trUI("No workflows published yet — publish one on the Workflows tab first.")}</div>`;
         return;
     }
     if (!state.analyticsWorkflowCode || !workflows.some(w => w.workflow_code == state.analyticsWorkflowCode))
@@ -1001,7 +1001,7 @@ function _renderAnalytics(root, workflows, funnel, overview, load) {
         </div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Funnel · ${states.esc(currentTitle)}</div>
+            <div class="up t3">${trUI`Funnel · ${states.esc(currentTitle)}`}</div>
             ${funnel.funnel.map(row => `
                 <div class="tr-track-row">
                     <span style="width:130px">${states.esc(row.title)}</span>
@@ -1009,55 +1009,55 @@ function _renderAnalytics(root, workflows, funnel, overview, load) {
                     <span class="sm t3" style="width:120px;text-align:right">${row.reached}${
                         row.pct_of_previous != null ? ` · ${row.pct_of_previous}%${row.is_acceptance ? " acceptance" : ""}` : ""}</span>
                 </div>`).join("")}
-            ${funnel.applied == 0 ? `<div class="sm t3" style="margin-top:8px">No applications in this window yet.</div>` : ""}
+            ${funnel.applied == 0 ? `<div class="sm t3" style="margin-top:8px">${trUI("No applications in this window yet.")}</div>` : ""}
         </div>
 
         <div class="row wrap" style="align-items:flex-start;gap:14px;margin-top:10px">
             <div class="tr-card grow">
-                <div class="up t3">Time in stage</div>
+                <div class="up t3">${trUI("Time in stage")}</div>
                 ${funnel.time_in_stage.map(stage => {
                     const breached = stage.sla_days != null && stage.median_days != null && stage.median_days > stage.sla_days;
                     const color = stage.median_days == null ? "" : breached ? "var(--ember)" : "var(--mint)";
                     return `<div class="tr-track-row">
                         <span class="grow">${states.esc(stage.title)}</span>
                         <span class="sm" style="color:${color}">${stage.median_days != null ? `${stage.median_days}d` : "—"}${
-                            stage.sla_days != null ? ` <span class="t3">(SLA ${stage.sla_days}d${
-                                stage.sla_met_pct != null ? `, met ${stage.sla_met_pct}%` : ""})</span>` : ""}</span></div>`;
+                            stage.sla_days != null ? ` <span class="t3">${trUI`(SLA ${stage.sla_days}d${
+                                stage.sla_met_pct != null ? trUI`, met ${stage.sla_met_pct}%` : ""})`}</span>` : ""}</span></div>`;
                 }).join("")}
                 <div class="sm t3" style="margin-top:8px">${funnel.median_time_to_hire_days != null ?
-                    `Median time to hire: ${funnel.median_time_to_hire_days} days.` : "No completed hires in this window yet."}</div>
+                    trUI`Median time to hire: ${funnel.median_time_to_hire_days} days.` : trUI("No completed hires in this window yet.")}</div>
             </div>
 
             <div class="tr-card grow">
-                <div class="up t3">Interviewer load · last 12 months</div>
-                <div class="sm t3">${_hm(totalSeconds)} across ${load.interviewers.length} interviewer${
-                    load.interviewers.length == 1 ? "" : "s"}.${load.concentration_pct != null ?
-                        ` ${load.concentration_pct}% sat with the busiest ${load.concentration_headcount}.` : ""}</div>
-                <div class="sm t3" style="margin-top:4px">Reported as distribution, never as a ranking.</div>
+                <div class="up t3">${trUI("Interviewer load · last 12 months")}</div>
+                <div class="sm t3">${trUI`${_hm(totalSeconds)} across ${load.interviewers.length} interviewer${
+                    englishSuffix(load.interviewers.length)}.${load.concentration_pct != null ?
+                        trUI` ${load.concentration_pct}% sat with the busiest ${load.concentration_headcount}.` : ""}`}</div>
+                <div class="sm t3" style="margin-top:4px">${trUI("Reported as distribution, never as a ranking.")}</div>
                 ${load.interviewers.length ? load.interviewers.map(row => `<div class="tr-track-row">
                     <span class="grow">${states.esc(row.name)}</span>
-                    <span class="sm t3">${row.panels} panel${row.panels == 1 ? "" : "s"} · ${_hm(row.seconds)}</span></div>`).join("") :
-                    `<div class="tr-empty">No panels in this window.</div>`}
+                    <span class="sm t3">${trUI`${row.panels} panel${englishSuffix(row.panels)} · ${_hm(row.seconds)}`}</span></div>`).join("") :
+                    `<div class="tr-empty">${trUI("No panels in this window.")}</div>`}
             </div>
         </div>
 
         <div class="row wrap" style="align-items:flex-start;gap:14px;margin-top:10px">
             <div class="tr-card grow">
-                <div class="up t3">Sources</div>
+                <div class="up t3">${trUI("Sources")}</div>
                 ${overview.sources.length ? overview.sources.map(s => `<div class="tr-track-row">
                     <span class="grow">${states.esc(s.source)}</span>
-                    <span class="sm t3">${s.applicant_pct}% of applicants · ${s.hire_pct}% of hires</span></div>`).join("") :
-                    `<div class="tr-empty">No applications in this window.</div>`}
-                <div class="sm t3" style="margin-top:8px">Compared on hires, not on raw applicant counts.</div>
+                    <span class="sm t3">${trUI`${s.applicant_pct}% of applicants · ${s.hire_pct}% of hires`}</span></div>`).join("") :
+                    `<div class="tr-empty">${trUI("No applications in this window.")}</div>`}
+                <div class="sm t3" style="margin-top:8px">${trUI("Compared on hires, not on raw applicant counts.")}</div>
             </div>
             <div class="tr-card grow">
-                <div class="up t3">Why offers fail</div>
+                <div class="up t3">${trUI("Why offers fail")}</div>
                 ${overview.declines.length ? overview.declines.map(d => `<div class="tr-track-row">
                     <span class="grow">${states.esc(d.decline_reason)}</span>
                     <span class="sm t3">${d.count}</span></div>`).join("") :
-                    `<div class="tr-empty">No declines in this window.</div>`}
-                <div class="sm t3" style="margin-top:8px">${overview.offers_total} offer${
-                    overview.offers_total == 1 ? "" : "s"} built in this window.</div>
+                    `<div class="tr-empty">${trUI("No declines in this window.")}</div>`}
+                <div class="sm t3" style="margin-top:8px">${trUI`${overview.offers_total} offer${
+                    englishSuffix(overview.offers_total)} built in this window.`}</div>
             </div>
         </div>`;
 
@@ -1097,21 +1097,19 @@ function _renderRetention(root, policy, deletionRequests) {
 
 function _retentionPolicyCardHtml(policy) {
     return `<div class="tr-card">
-        <div class="up t3">Retention policy${policy.published ? ` · v${policy.version}` : " · unpublished default"}</div>
+        <div class="up t3">${trUI`Retention policy${policy.published ? ` · v${policy.version}` : trUI(" · unpublished default")}`}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <label class="sm t3">Rejected, no consent to retain<br>
-                <input class="inp" id="rc-ret-noconsent" type="number" min="0" value="${policy.no_consent_days}" style="width:100px"> days</label>
-            <label class="sm t3">Rejected, consented<br>
-                <input class="inp" id="rc-ret-consent" type="number" min="0" value="${policy.consent_days}" style="width:100px"> days</label>
-            <label class="sm t3">Withdrew<br>
-                <input class="inp" id="rc-ret-withdrawn" type="number" min="0" value="${policy.withdrawn_days}" style="width:100px"> days</label>
+            <label class="sm t3">${trUI("Rejected, no consent to retain")}<br>
+                <input class="inp" id="rc-ret-noconsent" type="number" min="0" value="${policy.no_consent_days}" style="width:100px"> ${trUI("days")}</label>
+            <label class="sm t3">${trUI("Rejected, consented")}<br>
+                <input class="inp" id="rc-ret-consent" type="number" min="0" value="${policy.consent_days}" style="width:100px"> ${trUI("days")}</label>
+            <label class="sm t3">${trUI("Withdrew")}<br>
+                <input class="inp" id="rc-ret-withdrawn" type="number" min="0" value="${policy.withdrawn_days}" style="width:100px"> ${trUI("days")}</label>
         </div>
-        <p class="sm t3" style="margin-top:6px">Hired candidates move to the employee record — never deleted by this
-            run. Rejected-and-consented candidates re-anchor their window on their own last "keep my details"
-            action, so consenting again in the portal extends it.</p>
+        <p class="sm t3" style="margin-top:6px">${trUI("Hired candidates move to the employee record — never deleted by this\n            run. Rejected-and-consented candidates re-anchor their window on their own last \"keep my details\"\n            action, so consenting again in the portal extends it.")}</p>
         <div class="row wrap" style="gap:6px;margin-top:8px">
-            <label class="sm t3"><input type="checkbox" id="rc-ret-stepup"> I have re-authenticated for this action</label>
-            <button class="btn pri" data-rc="publish-retention">Publish</button>
+            <label class="sm t3"><input type="checkbox" id="rc-ret-stepup"> ${trUI("I have re-authenticated for this action")}</label>
+            <button class="btn pri" data-rc="publish-retention">${trUI("Publish")}</button>
         </div>
     </div>`;
 }
@@ -1119,27 +1117,27 @@ function _retentionPolicyCardHtml(policy) {
 function _retentionRunCardHtml(policy) {
     const preview = state.retentionPreview;
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">Retention run</div>
+        <div class="up t3">${trUI("Retention run")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <button class="btn" data-rc="preview-retention">Preview</button>
-            ${preview ? `<button class="btn danger" data-rc="execute-retention">Execute</button>` : ""}
+            <button class="btn" data-rc="preview-retention">${trUI("Preview")}</button>
+            ${preview ? `<button class="btn danger" data-rc="execute-retention">${trUI("Execute")}</button>` : ""}
         </div>
         ${preview ? (preview.eligible.length ? `<div style="margin-top:8px">
                 ${preview.eligible.map(c => `<div class="tr-track-row">
                     <span class="grow">${states.esc(c.full_name)}</span>
-                    <span class="sm t3">eligible since ${new Date(c.eligible_since*1000).toLocaleDateString()}</span>
+                    <span class="sm t3">${trUI`eligible since ${new Date(c.eligible_since*1000).toLocaleDateString(uiLanguage)}`}</span>
                 </div>`).join("")}
-            </div>` : `<div class="tr-empty" style="margin-top:8px">Nobody is due — nothing for this run to do.</div>`) : ""}
-        ${state.retentionResult ? `<p class="sm t3" style="margin-top:8px">Last run erased ${state.retentionResult.erased_count} candidate(s).</p>` : ""}
+            </div>` : `<div class="tr-empty" style="margin-top:8px">${trUI("Nobody is due — nothing for this run to do.")}</div>`) : ""}
+        ${state.retentionResult ? `<p class="sm t3" style="margin-top:8px">${trUI`Last run erased ${state.retentionResult.erased_count} candidate(s).`}</p>` : ""}
     </div>`;
 }
 
 function _deletionRequestsCardHtml(deletionRequests) {
     const requests = deletionRequests.requests;
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">Deletion requests</div>
+        <div class="up t3">${trUI("Deletion requests")}</div>
         ${requests.length ? requests.map(r => _deletionRequestRowHtml(r)).join("") :
-            `<div class="tr-empty">Nothing waiting.</div>`}
+            `<div class="tr-empty">${trUI("Nothing waiting.")}</div>`}
     </div>`;
 }
 
@@ -1147,15 +1145,15 @@ function _deletionRequestRowHtml(r) {
     const open = state.openDeletionDecision == r.application_id;
     return `<div class="tr-track-row">
         <span class="grow"><b>${states.esc(r.full_name)}</b> · ${states.esc(r.requisition_title)}
-            <br><span class="sm t3">${r.reason ? states.esc(r.reason) : "no reason given"} ·
-                requested ${new Date(r.requested_at*1000).toLocaleDateString()}</span></span>
-        <button class="btn sm danger" data-rc="approve-deletion" data-id="${states.esc(r.application_id)}">Approve</button>
-        <button class="btn sm" data-rc="decline-deletion-open" data-id="${states.esc(r.application_id)}">${open ? "Close" : "Decline"}</button>
+            <br><span class="sm t3">${trUI`${r.reason ? states.esc(r.reason) : trUI("no reason given")} ·
+                requested ${new Date(r.requested_at*1000).toLocaleDateString(uiLanguage)}`}</span></span>
+        <button class="btn sm danger" data-rc="approve-deletion" data-id="${states.esc(r.application_id)}">${trUI("Approve")}</button>
+        <button class="btn sm" data-rc="decline-deletion-open" data-id="${states.esc(r.application_id)}">${open ? trUI("Close") : trUI("Decline")}</button>
     </div>
     ${open ? `<div class="tr-panel" style="margin-top:4px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="rc-decline-deletion-reason" placeholder="Reason, required">
-            <button class="btn sm danger" data-rc="do-decline-deletion" data-id="${states.esc(r.application_id)}">Decline</button>
+            <input class="inp grow" id="rc-decline-deletion-reason" placeholder="${trUI("Reason, required")}">
+            <button class="btn sm danger" data-rc="do-decline-deletion" data-id="${states.esc(r.application_id)}">${trUI("Decline")}</button>
         </div>
     </div>` : ""}`;
 }
@@ -1166,10 +1164,10 @@ function _wireRetention(root, policy, deletionRequests) {
         const consent_days = Number(root.querySelector("#rc-ret-consent").value);
         const withdrawn_days = Number(root.querySelector("#rc-ret-withdrawn").value);
         const step_up_verified = root.querySelector("#rc-ret-stepup").checked;
-        if (!step_up_verified) {states.toast({message: "Confirm re-authentication before publishing."}); return;}
+        if (!step_up_verified) {states.toast({message: trUI("Confirm re-authentication before publishing.")}); return;}
         const result = await _rest("publish_retention_policy",
             {no_consent_days, consent_days, withdrawn_days, step_up_verified: true});
-        if (result) {states.toast({message: `Published v${result.version.version}.`}); await _view();}
+        if (result) {states.toast({message: trUI`Published v${result.version.version}.`}); await _view();}
     });
 
     root.querySelector("[data-rc=\"preview-retention\"]")?.addEventListener("click", async _ => {
@@ -1181,27 +1179,27 @@ function _wireRetention(root, policy, deletionRequests) {
 
     root.querySelector("[data-rc=\"execute-retention\"]")?.addEventListener("click", async _ => {
         const eligible = state.retentionPreview?.eligible || [];
-        const confirmed = await states.confirmDestructive({title: `Erase ${eligible.length} candidate(s)?`,
-            body: "Each candidate's record, applications, scorecards, panels and offers are deleted outright. This cannot be undone.",
+        const confirmed = await states.confirmDestructive({title: trUI`Erase ${eligible.length} candidate(s)?`,
+            body: trUI("Each candidate's record, applications, scorecards, panels and offers are deleted outright. This cannot be undone."),
             collateral: eligible.map(c => c.full_name),
-            confirmLabel: "Execute"});
+            confirmLabel: trUI("Execute")});
         if (!confirmed) return;
         const result = await _rest("execute_retention_run");
         if (!result) return;
-        states.toast({message: `Erased ${result.erased_count} candidate(s).`});
+        states.toast({message: trUI`Erased ${result.erased_count} candidate(s).`});
         state.retentionResult = result; state.retentionPreview = null;
         _renderRetention(root, policy, deletionRequests);
     });
 
     for (const button of root.querySelectorAll("[data-rc=\"approve-deletion\"]")) button.addEventListener("click", async _ => {
         const applicationId = button.getAttribute("data-id");
-        const name = deletionRequests.requests.find(r => r.application_id == applicationId)?.full_name || "this candidate";
-        const confirmed = await states.confirmDestructive({title: `Erase ${name}?`,
-            body: "Their candidate record, applications, scorecards, panels and offers are deleted outright. This cannot be undone.",
-            confirmLabel: "Erase"});
+        const name = deletionRequests.requests.find(r => r.application_id == applicationId)?.full_name || trUI("this candidate");
+        const confirmed = await states.confirmDestructive({title: trUI`Erase ${name}?`,
+            body: trUI("Their candidate record, applications, scorecards, panels and offers are deleted outright. This cannot be undone."),
+            confirmLabel: trUI("Erase")});
         if (!confirmed) return;
         const result = await _rest("decide_deletion_request", {application_id: applicationId, decision: "approved"});
-        if (result) {states.toast({message: "Erased."}); await _retention(root);}
+        if (result) {states.toast({message: trUI("Erased.")}); await _retention(root);}
     });
     for (const button of root.querySelectorAll("[data-rc=\"decline-deletion-open\"]")) button.addEventListener("click", _ => {
         const id = button.getAttribute("data-id");
@@ -1211,10 +1209,10 @@ function _wireRetention(root, policy, deletionRequests) {
     root.querySelector("[data-rc=\"do-decline-deletion\"]")?.addEventListener("click", async _ => {
         const button = root.querySelector("[data-rc=\"do-decline-deletion\"]");
         const decision_reason = root.querySelector("#rc-decline-deletion-reason").value.trim();
-        if (!decision_reason) {states.toast({message: "A reason is required."}); return;}
+        if (!decision_reason) {states.toast({message: trUI("A reason is required.")}); return;}
         const result = await _rest("decide_deletion_request",
             {application_id: button.getAttribute("data-id"), decision: "declined", decision_reason});
-        if (result) {states.toast({message: "Declined."}); state.openDeletionDecision = null; await _retention(root);}
+        if (result) {states.toast({message: trUI("Declined.")}); state.openDeletionDecision = null; await _retention(root);}
     });
 }
 
@@ -1228,7 +1226,7 @@ async function _fairness(root) {
     if (!workflowsResponse) return;
     const workflows = workflowsResponse.workflows || [];
     if (!workflows.length) {
-        root.innerHTML = `<div class="tr-empty">No workflows published yet — publish one on the Workflows tab first.</div>`;
+        root.innerHTML = `<div class="tr-empty">${trUI("No workflows published yet — publish one on the Workflows tab first.")}</div>`;
         return;
     }
     if (!state.fairnessWorkflowCode || !workflows.some(w => w.workflow_code == state.fairnessWorkflowCode))
@@ -1252,27 +1250,27 @@ function _renderFairness(root, workflows, report) {
                     d == state.fairnessDimension ? " selected" : ""}>${states.esc(d.replace(/_/g, " "))}</option>`).join("")}
             </select>
         </div>
-        <p class="sm t3" style="margin-top:6px">Self-reported, optional, and shown only above a minimum group size.
-            ${report.suppressed_group_count ? `${report.suppressed_group_count} group(s) too small to report are omitted.` : ""}</p>
+        <p class="sm t3" style="margin-top:6px">${trUI`Self-reported, optional, and shown only above a minimum group size.
+            ${report.suppressed_group_count ? trUI`${report.suppressed_group_count} group(s) too small to report are omitted.` : ""}`}</p>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Selection rate — applied to hired</div>
+            <div class="up t3">${trUI("Selection rate — applied to hired")}</div>
             ${report.overall.length ? report.overall.map(o => `<div class="tr-track-row">
                 <span class="grow">${states.esc(o.group)}</span>
-                <span class="sm t3">${o.hired}/${o.applied} · rate ${(o.selection_rate*100).toFixed(1)}%
-                    · ratio ${o.impact_ratio != null ? o.impact_ratio.toFixed(2) : "—"}</span>
-                ${o.adverse_impact ? `<span class="chip warn">Below 4/5ths</span>` : ""}
-            </div>`).join("") : `<div class="tr-empty">No group has enough applicants yet to report.</div>`}
+                <span class="sm t3">${trUI`${o.hired}/${o.applied} · rate ${(o.selection_rate*100).toFixed(1)}%
+                    · ratio ${o.impact_ratio != null ? o.impact_ratio.toFixed(2) : "—"}`}</span>
+                ${o.adverse_impact ? `<span class="chip warn">${trUI("Below 4/5ths")}</span>` : ""}
+            </div>`).join("") : `<div class="tr-empty">${trUI("No group has enough applicants yet to report.")}</div>`}
         </div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">Pass rate by round</div>
+            <div class="up t3">${trUI("Pass rate by round")}</div>
             ${report.rounds.map(round => `<div class="tr-track-row" style="flex-direction:column;align-items:stretch">
                 <b class="sm">${states.esc(round.title)}</b>
                 ${round.groups.length ? round.groups.map(g => `<div class="row" style="padding:2px 0">
                     <span class="grow sm t3">${states.esc(g.group)}</span>
                     <span class="sm t3">${g.passed}/${g.evaluated}${g.pass_rate != null ? ` · ${(g.pass_rate*100).toFixed(0)}%` : ""}</span>
-                </div>`).join("") : `<span class="sm t3">No group has enough applicants yet.</span>`}
+                </div>`).join("") : `<span class="sm t3">${trUI("No group has enough applicants yet.")}</span>`}
             </div>`).join("")}
         </div>`;
     _wireFairness(root, workflows);
@@ -1313,7 +1311,7 @@ async function _call(api, op, extra = {}) {
             await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

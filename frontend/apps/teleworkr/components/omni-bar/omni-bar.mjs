@@ -2,14 +2,15 @@
  * A3 — scoped search and explicit actions. Only the chosen command can write.
  * (C) 2026 TekMonks. All rights reserved.
  */
+import {trUI, uiLanguage} from "../../js/messages.mjs";
 import {apiman} from "../../js/apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../../js/states.mjs";
 import {actions, localDate, parseCommand, suggest, matchesTarget} from "./commands.mjs";
 
 const TYPES = {
-    task: ["Tasks", "tasks"], person: ["People", "team"], file: ["Files", "wiki"],
-    message: ["Messages", "chat"], app: ["Apps", "apps"], room: ["Rooms", "telemeet"]
+    task: [trUI("Tasks"), "tasks"], person: [trUI("People"), "team"], file: [trUI("Files"), "wiki"],
+    message: [trUI("Messages"), "chat"], app: [trUI("Apps"), "apps"], room: [trUI("Rooms"), "telemeet"]
 };
 const _me = () => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
@@ -18,7 +19,7 @@ async function _call(api, op, extra={}) {
     const search = api == "search";
     const result = await apiman.rest(APP_CONSTANTS.API_PATH + "/" + api, search ? "POST" : "GET",
         {..._me(), ...(search ? {} : {op}), ...extra}, true);
-    if (!result?.result) throw new Error(result?.reason || "The service did not respond.");
+    if (!result?.result) throw new Error(result?.reason || trUI("The service did not respond."));
     return result;
 }
 
@@ -27,12 +28,12 @@ function _open(options) {
     if (previous) {previous.focus(); return;}
     const back = document.createElement("div");
     back.className = "confirm-back";
-    back.innerHTML = `<div class="omnibar" role="dialog" aria-label="Search and commands" aria-modal="true">
-        <input class="inp omni-input" placeholder="Find something or type a command" autocomplete="off"
-            role="combobox" aria-label="Search and commands" aria-expanded="true" aria-controls="omni-list" maxlength="200">
+    back.innerHTML = `<div class="omnibar" role="dialog" aria-label="${trUI("Search and commands")}" aria-modal="true">
+        <input class="inp omni-input" placeholder="${trUI("Find something or type a command")}" autocomplete="off"
+            role="combobox" aria-label="${trUI("Search and commands")}" aria-expanded="true" aria-controls="omni-list" maxlength="200">
         <div class="omni-status sm" role="status"></div>
-        <div class="omni-results" id="omni-list" role="listbox" aria-label="Suggestions"></div>
-        <div class="omni-hint t3 xs">↑ ↓ Select &nbsp; · &nbsp; Enter Run &nbsp; · &nbsp; Ctrl/⌘ Enter Open &nbsp; · &nbsp; Esc Close</div>
+        <div class="omni-results" id="omni-list" role="listbox" aria-label="${trUI("Suggestions")}"></div>
+        <div class="omni-hint t3 xs">${trUI("↑ ↓ Select &nbsp; · &nbsp; Enter Run &nbsp; · &nbsp; Ctrl/⌘ Enter Open &nbsp; · &nbsp; Esc Close")}</div>
     </div>`;
     document.body.appendChild(back);
     const input = back.querySelector("input"), list = back.querySelector(".omni-results");
@@ -72,7 +73,7 @@ function _open(options) {
         if (!retry) return;
         const button = document.createElement("button");
         button.className = "btn sm";
-        button.textContent = "Retry";
+        button.textContent = trUI("Retry");
         button.onclick = retry;
         status.append(button);
     }
@@ -102,17 +103,17 @@ function _open(options) {
                 <span class="t3 xs push">${row.hint}</span></div>`;
         };
         if (commands.length) {
-            heading("Do");
+            heading(trUI("Do"));
             for (const command of commands) {
                 const {action, task, minutes} = command;
                 const spec = actions[action];
                 const sub = task ? [minutes ? minutes + " min" : "", task.id, task.label].filter(Boolean).join(" · ") :
-                    minutes ? `${minutes} min · ${command.date}` : spec.hint;
+                    minutes ? trUI`${minutes} min · ${command.date}` : spec.hint;
                 add({key: action + (task?.id || ""), command, label: spec.label, sub,
-                    hint: !query && recent.includes(action) ? "Recent" : "↵"});
+                    hint: !query && recent.includes(action) ? trUI("Recent") : "↵"});
             }
         }
-        if (items.length) heading("Find");
+        if (items.length) heading(trUI("Find"));
         for (const [type, [name]] of Object.entries(TYPES)) {
             const matches = items.filter(item => item.type == type);
             if (!matches.length) continue;
@@ -124,11 +125,11 @@ function _open(options) {
         const chosen = rows.findIndex(row => row.key == lastKey);
         select(chosen >= 0 ? chosen : rows.length && query ? 0 : -1);
         if (complete && !rows.length && query) {
-            message("No results found");
+            message(trUI("No results found"));
             if (options.canReach("tasks") && options.capabilities.includes("task.create")) {
                 const draft = document.createElement("button");
                 draft.className = "btn sm";
-                draft.textContent = "Create task from this";
+                draft.textContent = trUI("Create task from this");
                 draft.onclick = () => run({item: {type: "draft", label: query}});
                 status.append(draft);
             }
@@ -146,7 +147,7 @@ function _open(options) {
         const commands = parsed.fragment || parsed.free ? [] : suggestions.map(action => ({...parsed, action}));
         render(query, commands, [], false);
         if (!query) return;
-        message(parsed.free ? "Checking working hours…" : "Searching…");
+        message(parsed.free ? trUI("Checking working hours…") : trUI("Searching…"));
         timer = setTimeout(async () => {
             try {
                 if (parsed.free && options.canReach("team")) {
@@ -164,7 +165,7 @@ function _open(options) {
                 message("");
                 render(query, commands, items, true);
             } catch (err) {
-                if (rev == revision) message(err.message || "Search failed.", update);
+                if (rev == revision) message(err.message || trUI("Search failed."), update);
             }
         }, 160);
     }
@@ -189,7 +190,7 @@ function _open(options) {
             if (rev == revision) close();
         } catch (err) {
             if (rev == revision) {
-                message(err.message || "The action failed.", () => run(row, openInstead));
+                message(err.message || trUI("The action failed."), () => run(row, openInstead));
                 input.focus();
             }
         } finally {
@@ -219,7 +220,7 @@ function _open(options) {
 async function _execute(command, options) {
     const {action, task, minutes, date} = command;
     if (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440))
-        throw new Error("Use a duration between 1 minute and 24 hours.");
+        throw new Error(trUI("Use a duration between 1 minute and 24 hours."));
     if (action == "clock" || (action == "log" && task && minutes)) {
         command.eventId ||= crypto.randomUUID();
         const params = {client_event_id: command.eventId};
@@ -229,20 +230,20 @@ async function _execute(command, options) {
         }
         if (action == "clock") {
             await _call("clock", "in", params);
-            states.toast({message: task ? `Clocked in on ${task.id}.` : "Clocked in."});
+            states.toast({message: task ? trUI`Clocked in on ${task.id}.` : trUI("Clocked in.")});
         } else {
             const {timesheet} = await _call("time", "week", {week_start: date});
             if (timesheet && timesheet.status != "open" &&
                 !(timesheet.status == "returned" && JSON.parse(timesheet.unlocked_dates || "[]").includes(date)))
-                throw new Error("This date is locked. Ask your manager to return it before logging more time.");
+                throw new Error(trUI("This date is locked. Ask your manager to return it before logging more time."));
             await _call("time", "record", {...params, source: "manual", entry_date: date, duration_seconds: minutes*60});
-            states.toast({message: `Logged ${minutes} min to ${task.id}.`});
+            states.toast({message: trUI`Logged ${minutes} min to ${task.id}.`});
         }
         await options.refreshClock();
     } else if (action == "submit") {
         const monday = localDate(-((new Date().getDay()+6)%7));
         await _call("time", "submit", {week_start: monday});
-        states.toast({message: "Timesheet submitted."});
+        states.toast({message: trUI("Timesheet submitted.")});
     } else {
         await options.setSurface(actions[action].surface, {type: "command", action, task_ref: task?.id, minutes, date});
         return;
@@ -253,7 +254,7 @@ async function _execute(command, options) {
 async function _workingHours(match, options) {
     let hour = Number(match[1]);
     const minute = Number(match[2] || 0), meridiem = match[3]?.toLowerCase();
-    if (minute > 59 || hour > 23 || (meridiem && (hour < 1 || hour > 12))) return "Use a time like 3 pm or 15:30.";
+    if (minute > 59 || hour > 23 || (meridiem && (hour < 1 || hour > 12))) return trUI("Use a time like 3 pm or 15:30.");
     if (meridiem == "pm" && hour < 12) hour += 12;
     if (meridiem == "am" && hour == 12) hour = 0;
     if (!meridiem && hour >= 1 && hour <= 7) hour += 12;
@@ -264,13 +265,13 @@ async function _workingHours(match, options) {
     const others = roster.filter(p => p.person_id != options.myPersonId);
     const team = others.filter(p => p.manager_person_id == options.managerId);
     const cohort = (team.length ? team : others).slice(0, 8);
-    if (!cohort.length) return "No colleagues to check.";
+    if (!cohort.length) return trUI("No colleagues to check.");
     const names = new Map(cohort.map(p => [p.person_id, p.display_name]));
     const result = await _call("windows", "team_overlap", {person_ids: [...names.keys()], date});
     const working = result.per_person.filter(p => p.workday && p.span && minutes >= p.span.from && minutes < p.span.to)
         .map(p => names.get(p.person_id));
-    const label = target.toLocaleTimeString(undefined, {hour: "numeric", minute: "2-digit"});
-    return working.length ? `Working at ${label} · ${working.join(", ")}` : `Nobody nearby is working at ${label}.`;
+    const label = target.toLocaleTimeString(uiLanguage, {hour: "numeric", minute: "2-digit"});
+    return working.length ? trUI`Working at ${label} · ${working.join(", ")}` : trUI`Nobody nearby is working at ${label}.`;
 }
 
 export const omniBar = {open: _open};

@@ -14,6 +14,7 @@ const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 const notificationsapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/notifications.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 
 let passed = 0, failed = 0;
 
@@ -79,7 +80,7 @@ async function _testFeedAndRead(w) {
         digestOne.status == "digest", digestOne.status);
 
     const briefOne = await notifications.notifyAsync({org_id: w.org_id, category: "task_assigned",
-        recipient_person_id: w.alice, actor_person_id: w.bob, payload: {}, object_ref: "task-1"});
+        recipient_person_id: w.alice, actor_person_id: w.bob, payload: {task_ref: "T-1"}, object_ref: "task-1"});
     _check("a brief-only category never reaches delivered or digest — B4's own bucket",
         briefOne.status == "brief", briefOne.status);
 
@@ -89,6 +90,20 @@ async function _testFeedAndRead(w) {
     _check("a category the person turned off is muted, not delivered", mutedOne.status == "muted");
 
     const feed1 = await notifications.feedAsync(w.org_id, w.alice);
+    _check("the default notification label is English",
+        feed1.notifications.some(n => n.language == "en" && n.label == "Security incident affecting you"));
+    await spine.recordEmploymentAsync({org_id: w.org_id, person_id: w.alice, status: "active",
+        jurisdiction: "GB", contract_type: "employee", valid_from: "2024-01-01", source: "manual"});
+    await languages.setOwnAsync(w.org_id, w.alice, "hi");
+    const translated = await notifications.feedAsync(w.org_id, w.alice);
+    const [brief] = await notifications.briefQueueAsync(w.org_id, w.alice);
+    _check("the latest preference changes existing labels and brief text without changing read state",
+        translated.unread_count == feed1.unread_count && translated.read_cursor == feed1.read_cursor &&
+        translated.notifications.some(n => n.language == "hi" && n.label.includes("सुरक्षा")) &&
+        brief.label.includes("काम") && brief.body == "काम T-1");
+    _check("Japanese interview updates localize the system title",
+        notifications.presentation({category: "meeting_scheduled", payload: {interview_event: "moved",
+            title: "Interview rescheduled"}}, "ja").body.includes("面接"));
     _check("the feed carries delivered and digest rows",
         feed1.notifications.some(n => n.notification_id == incident1.notification_id) &&
         feed1.notifications.some(n => n.notification_id == digestOne.notification_id));
@@ -257,6 +272,8 @@ async function _cleanup(w) {
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification_setting WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification_read WHERE org_id=?", [w.org_id]);
+    await dblayer.runCmdBestEffortAsync("DELETE FROM language_preference WHERE org_id=?", [w.org_id]);
+    await dblayer.runCmdBestEffortAsync("DELETE FROM employment WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
     if (w.alice) await dblayer.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [w.alice]);
     if (w.bob) await dblayer.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [w.bob]);

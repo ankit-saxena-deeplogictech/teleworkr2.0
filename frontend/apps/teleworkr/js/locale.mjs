@@ -18,6 +18,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {uiLanguage} from "./messages.mjs";
 import {session} from "/framework/js/session.mjs";
 
 const LOCALE_KEY = "__teleworkr_locale_prefs";
@@ -37,13 +38,14 @@ function setPrefs(partial) {
 
 /** @param {number} seconds @returns "6h 30m", or "6.50h" when duration_format is "decimal" */
 function formatDuration(seconds) {
-    if (prefs().duration_format == "decimal") return `${(seconds/3600).toFixed(2)}h`;
-    return `${Math.floor(seconds/3600)}h ${String(Math.floor((seconds%3600)/60)).padStart(2, "0")}m`;
+    const [hr, min] = uiLanguage === "hi" ? [" घं", " मि"] : uiLanguage === "ja" ? ["時間", "分"] : ["h", "m"];
+    if (prefs().duration_format == "decimal") return `${(seconds/3600).toFixed(2)}${hr}`;
+    return `${Math.floor(seconds/3600)}${hr} ${String(Math.floor((seconds%3600)/60)).padStart(2, "0")}${min}`;
 }
 
 /** @param {number} epochSeconds @returns a HH:MM wall-clock time, 24h or 12h per time_format */
 function formatTime(epochSeconds) {
-    return new Date(epochSeconds*1000).toLocaleTimeString(undefined,
+    return new Date(epochSeconds*1000).toLocaleTimeString(uiLanguage,
         {hour: "2-digit", minute: "2-digit", hour12: prefs().time_format == "12h"});
 }
 

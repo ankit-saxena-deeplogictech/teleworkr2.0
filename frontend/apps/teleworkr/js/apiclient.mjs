@@ -6,12 +6,19 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+import {trUI} from "./messages.mjs";
 import {apimanager as frameworkApiman} from "/framework/js/apimanager.mjs";
 
 const _arraysAsJSON = req => req && typeof req == "object" && !Array.isArray(req) ?
     Object.fromEntries(Object.entries(req).map(([key, val]) => [key, Array.isArray(val) ? JSON.stringify(val) : val])) : req;
 
 const apiman = {...frameworkApiman, 
-    rest: (urlOrOptions, type, req, ...rest) => frameworkApiman.rest(urlOrOptions, type, _arraysAsJSON(req), ...rest)};
+    async rest(urlOrOptions, type, req, ...rest) {
+        const response = await frameworkApiman.rest(urlOrOptions, type, _arraysAsJSON(req), ...rest);
+        // Localise known validation messages only. Leave successful response data untouched.
+        if (response?.result === false && typeof response.reason === "string")
+            return {...response, reason: trUI(response.reason)};
+        return response;
+    }};
 
 export {apiman};

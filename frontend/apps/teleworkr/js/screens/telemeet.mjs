@@ -18,6 +18,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -34,9 +35,9 @@ const _today = _ => new Date().toISOString().substring(0, 10);
 const _initial = name => (name||"?").trim()[0]?.toUpperCase() || "?";
 /** The server JSON-parses every GET value, so free text is sent JSON-encoded and arrives exactly as typed. */
 const _text = value => JSON.stringify(String(value ?? ""));
-const _clock = epoch => new Date(epoch*1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const _clock = epoch => new Date(epoch*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
 const _meetingDate = new Intl.DateTimeFormat(undefined, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
-const _mins = seconds => `${Math.max(1, Math.round(seconds/60))} min`;
+const _mins = seconds => trUI`${Math.max(1, Math.round(seconds/60))} min`;
 
 let state = null;    // the screen
 let rtc = null;      // the live call, if any
@@ -59,10 +60,10 @@ export async function render(surface, item) {
     // Only Join asks for camera or microphone access.
     if (item?.type == "room" && root.querySelector("#tmt-open")?.isConnected)
         revealResult(root.querySelector(`[data-join="${CSS.escape(item.id)}"]`)?.closest(".tmt-listing"),
-            "This call is no longer available.");
+            trUI("This call is no longer available."));
 }
 
-const _nameOf = id => state.roster.find(p => p.person_id == id)?.display_name || "Former colleague";
+const _nameOf = id => state.roster.find(p => p.person_id == id)?.display_name || trUI("Former colleague");
 
 // ---------------------------------------------------------------------------
 // lobby
@@ -73,28 +74,28 @@ async function _lobby() {
     const root = state.root;
     root.innerHTML = `<div class="page tmt">
         <div class="tmt-card">
-            <div class="tmt-head"><h2 class="disp grow" id="tmt-heading">Start a call</h2>
-                <button class="btn" id="tmt-schedule" aria-expanded="false" aria-controls="tmt-planner">Schedule meeting</button></div>
+            <div class="tmt-head"><h2 class="disp grow" id="tmt-heading">${trUI("Start a call")}</h2>
+                <button class="btn" id="tmt-schedule" aria-expanded="false" aria-controls="tmt-planner">${trUI("Schedule meeting")}</button></div>
             <div id="tmt-planner" hidden></div>
             <div id="tmt-instant">
                 <div class="row wrap" style="gap:8px">
-                    <input class="inp" id="tmt-title" placeholder="What's it about?" maxlength="120" style="width:260px">
-                    <input class="inp" id="tmt-task" placeholder="Task, e.g. TASK-1042 (optional)" style="width:230px">
+                    <input class="inp" id="tmt-title" placeholder="${trUI("What's it about?")}" maxlength="120" style="width:260px">
+                    <input class="inp" id="tmt-task" placeholder="${trUI("Task, e.g. TASK-1042 (optional)")}" style="width:230px">
                 </div>
-                <div class="up t3">Invite — up to five others join live</div>
+                <div class="up t3">${trUI("Invite — up to five others join live")}</div>
                 <div class="tmt-pick">${state.roster.filter(p => p.person_id != state.myId).map(p => `
                     <label><input type="checkbox" value="${states.esc(p.person_id)}"> ${states.esc(p.display_name)}</label>`).join("") ||
-                    `<span class="sm t3">No one else is in this org yet.</span>`}</div>
-                <div class="row"><button class="btn pri" id="tmt-start">Start call</button>
-                    <span class="sm t3">Audio and video go directly between you and the others and are never stored by Teleworkr. Anyone can save a copy to their own computer; everyone on the call is told.</span></div>
+                    `<span class="sm t3">${trUI("No one else is in this org yet.")}</span>`}</div>
+                <div class="row"><button class="btn pri" id="tmt-start">${trUI("Start call")}</button>
+                    <span class="sm t3">${trUI("Audio and video go directly between you and the others and are never stored by Teleworkr. Anyone can save a copy to their own computer; everyone on the call is told.")}</span></div>
             </div>
         </div>
         <div class="tmt-card">
-            <div class="tmt-head"><h2 class="disp grow">Open calls</h2><button class="btn sm" id="tmt-refresh">Refresh</button></div>
+            <div class="tmt-head"><h2 class="disp grow">${trUI("Open calls")}</h2><button class="btn sm" id="tmt-refresh">${trUI("Refresh")}</button></div>
             <div id="tmt-open">${states.loading({rows: 2})}</div>
         </div>
         <div class="tmt-card">
-            <div class="tmt-head"><h2 class="disp grow">Scheduled meetings</h2>
+            <div class="tmt-head"><h2 class="disp grow">${trUI("Scheduled meetings")}</h2>
                 <span class="sm t3">${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span></div>
             <div id="tmt-scheduled">${states.loading({rows: 2})}</div>
         </div>
@@ -112,8 +113,8 @@ async function _lobby() {
     const refresh = root.querySelector("#tmt-refresh");
     const toggle = root.querySelector("#tmt-schedule"), planner = root.querySelector("#tmt-planner");
     function showPlanner(on) {
-        root.querySelector("#tmt-heading").textContent = on ? "Schedule meeting" : "Start a call";
-        toggle.textContent = on ? "Back to instant call" : "Schedule meeting";
+        root.querySelector("#tmt-heading").textContent = on ? trUI("Schedule meeting") : trUI("Start a call");
+        toggle.textContent = on ? trUI("Back to instant call") : trUI("Schedule meeting");
         toggle.setAttribute("aria-expanded", String(on));
         root.querySelector("#tmt-instant").hidden = on;
         planner.hidden = !on;
@@ -123,7 +124,7 @@ async function _lobby() {
         if (!planner.hidden && !planner.hasChildNodes()) renderMeetingScheduler(planner, async () => {
             planner.replaceChildren();
             showPlanner(false);
-            states.toast({message: "Meeting scheduled."});
+            states.toast({message: trUI("Meeting scheduled.")});
             await load();
         });
     };
@@ -157,10 +158,10 @@ async function _lobby() {
             return _lobbyRow(meeting, room);
         });
         const upcoming = Array.from(meetings.values(), meeting => _lobbyRow(meeting));
-        open.innerHTML = !calls ? '<div role="alert">Open calls unavailable. Try Refresh.</div>' :
-            openRows.join("") || '<div class="sm t3">No open calls.</div>';
-        scheduled.innerHTML = !events ? '<div role="alert">Scheduled meetings unavailable. Try Refresh.</div>' :
-            upcoming.join("") || '<div class="sm t3">No upcoming meetings.</div>';
+        open.innerHTML = !calls ? `<div role="alert">${trUI("Open calls unavailable. Try Refresh.")}</div>` :
+            openRows.join("") || `<div class="sm t3">${trUI("No open calls.")}</div>`;
+        scheduled.innerHTML = !events ? `<div role="alert">${trUI("Scheduled meetings unavailable. Try Refresh.")}</div>` :
+            upcoming.join("") || `<div class="sm t3">${trUI("No upcoming meetings.")}</div>`;
     }
     refresh.onclick = load;
     const timer = setInterval(() => {
@@ -177,17 +178,17 @@ function _lobbyRow(meeting, room) {
     if (meeting) {
         const start = _meetingDate.format(meeting.starts_at*1000), end = _meetingDate.format(meeting.ends_at*1000);
         time = `${start} · ${locale.formatTime(meeting.starts_at)} – ${start == end ? "" : end + " · "}${locale.formatTime(meeting.ends_at)}`;
-    } else time = `Started by ${states.esc(room.owner_name)} · ${locale.formatTime(room.created_at)}`;
+    } else time = trUI`Started by ${states.esc(room.owner_name)} · ${locale.formatTime(room.created_at)}`;
     const action = meeting?.meeting_url ? `<a class="btn pri" href="${states.esc(meeting.meeting_url)}"
-        target="_blank" rel="noopener noreferrer">Join interview</a>` : room ? `<button class="btn pri" data-join="${states.esc(room.room_id)}">${room.in_it ? "Rejoin" : "Join"}</button>` :
-        ids.length >= 2 && ids.length <= 6 ? `<button class="btn" data-start-meeting="${states.esc(meeting.meeting_id)}">Join call</button>` :
-        '<span class="sm t3">Calls support 2–6 people</span>';
+        target="_blank" rel="noopener noreferrer">${trUI("Join interview")}</a>` : room ? `<button class="btn pri" data-join="${states.esc(room.room_id)}">${room.in_it ? trUI("Rejoin") : trUI("Join")}</button>` :
+        ids.length >= 2 && ids.length <= 6 ? `<button class="btn" data-start-meeting="${states.esc(meeting.meeting_id)}">${trUI("Join call")}</button>` :
+        `<span class="sm t3">${trUI("Calls support 2–6 people")}</span>`;
     return `<div class="tr-track-row tmt-listing"${meeting ? ` data-meeting="${states.esc(meeting.meeting_id)}"` : ""}>
         <div class="grow">
             <b>${states.esc(meeting?.title || room?.title)}</b>${room?.task_ref ? ` <span class="chip">${states.esc(room.task_ref)}</span>` : ""}
-            <div class="sm t2">${time}${room ? ` · ${room.live_count} in the call now` : ""}</div>
-            ${people ? `<div class="sm t3">Participants · ${people}</div>` : ""}
-            ${meeting?.agenda ? `<div class="sm t2 meet-agenda">Agenda · ${states.esc(meeting.agenda)}</div>` : ""}
+            <div class="sm t2">${time}${room ? trUI` · ${room.live_count} in the call now` : ""}</div>
+            ${people ? `<div class="sm t3">${trUI`Participants · ${people}`}</div>` : ""}
+            ${meeting?.agenda ? `<div class="sm t2 meet-agenda">${trUI`Agenda · ${states.esc(meeting.agenda)}`}</div>` : ""}
         </div>${action}</div>`;
 }
 
@@ -197,12 +198,12 @@ function _lobbyRow(meeting, room) {
 
 async function _acquireMedia() {
     if (!navigator.mediaDevices?.getUserMedia)
-        return {stream: null, note: "This browser can't reach a camera or microphone (they need https). You joined as a listener and can still use the notes."};
+        return {stream: null, note: trUI("This browser can't reach a camera or microphone (they need https). You joined as a listener and can still use the notes.")};
     try {return {stream: await navigator.mediaDevices.getUserMedia({audio: true, video: {width: {ideal: 640}, height: {ideal: 360}}})};}
     catch (err) {LOG.error(`Camera and microphone unavailable: ${err}`);}
-    try {return {stream: await navigator.mediaDevices.getUserMedia({audio: true}), note: "Camera unavailable — you joined with audio only."};}
+    try {return {stream: await navigator.mediaDevices.getUserMedia({audio: true}), note: trUI("Camera unavailable — you joined with audio only.")};}
     catch (err) {LOG.error(`Microphone unavailable: ${err}`);}
-    return {stream: null, note: "Microphone and camera are blocked — you joined as a listener. Allow them in the browser to speak."};
+    return {stream: null, note: trUI("Microphone and camera are blocked — you joined as a listener. Allow them in the browser to speak.")};
 }
 
 async function _enter(room_id) {
@@ -330,8 +331,8 @@ async function _checkEncryption() {
 function _paintEncryption(chip) {
     const {ok, total} = rtc.encrypted;
     chip.className = `chip${total && ok == total ? " ok" : ""}`;
-    chip.textContent = !total ? "Waiting for others" : (ok == total ? `Encrypted browser-to-browser · ${ok} of ${total} verified` : `Securing connections · ${ok} of ${total}`);
-    chip.title = "Audio and video are encrypted with keys negotiated directly between the browsers (DTLS-SRTP). The server only passes the setup messages and never holds the keys.";
+    chip.textContent = !total ? trUI("Waiting for others") : (ok == total ? trUI`Encrypted browser-to-browser · ${ok} of ${total} verified` : trUI`Securing connections · ${ok} of ${total}`);
+    chip.title = trUI("Audio and video are encrypted with keys negotiated directly between the browsers (DTLS-SRTP). The server only passes the setup messages and never holds the keys.");
 }
 
 // ---------------------------------------------------------------------------
@@ -343,21 +344,21 @@ function _renderRoom() {
     state.root.innerHTML = `<div class="page tmt"><div class="tmt-room">
         <div class="tmt-stage">
             <div class="tmt-head"><h2 class="disp">${states.esc(room.title)}</h2>
-                ${room.task_ref ? `<span class="chip">linked to ${states.esc(room.task_ref)}</span>` : ""}
+                ${room.task_ref ? `<span class="chip">${trUI`linked to ${states.esc(room.task_ref)}`}</span>` : ""}
                 <span class="chip" id="tmt-enc"></span>
                 <span class="push"></span>
-                ${data.is_owner ? `<button class="btn" id="tmt-end">End for everyone</button>` : ""}</div>
+                ${data.is_owner ? `<button class="btn" id="tmt-end">${trUI("End for everyone")}</button>` : ""}</div>
             <div id="tmt-banners"></div>
             <div class="tmt-grid" id="tmt-grid"></div>
             <div class="tmt-controls">
-                <button class="tmt-ctl" id="tmt-mic">Mic</button>
-                <button class="tmt-ctl" id="tmt-cam">Camera</button>
-                <button class="tmt-ctl" id="tmt-share">Share screen</button>
-                <button class="tmt-ctl" id="tmt-hand">Raise hand</button>
-                <button class="tmt-ctl" id="tmt-rec">Record</button>
-                <button class="tmt-ctl leave" id="tmt-leave">Leave</button>
+                <button class="tmt-ctl" id="tmt-mic">${trUI("Mic")}</button>
+                <button class="tmt-ctl" id="tmt-cam">${trUI("Camera")}</button>
+                <button class="tmt-ctl" id="tmt-share">${trUI("Share screen")}</button>
+                <button class="tmt-ctl" id="tmt-hand">${trUI("Raise hand")}</button>
+                <button class="tmt-ctl" id="tmt-rec">${trUI("Record")}</button>
+                <button class="tmt-ctl leave" id="tmt-leave">${trUI("Leave")}</button>
             </div>
-            <div class="sm t3" style="text-align:center">Audio and video go directly between the people on the call; the server never receives or stores them. Anyone can save a copy to their own computer, and everyone is told when they do. Leaving this screen leaves the call.</div>
+            <div class="sm t3" style="text-align:center">${trUI("Audio and video go directly between the people on the call; the server never receives or stores them. Anyone can save a copy to their own computer, and everyone is told when they do. Leaving this screen leaves the call.")}</div>
         </div>
         <div class="tmt-side" id="tmt-side"></div>
     </div></div>`;
@@ -378,15 +379,15 @@ function _paintControls() {
     const track = kind => rtc.stream?.getTracks().find(t => t.kind == kind);
     const mic = root.querySelector("#tmt-mic"), cam = root.querySelector("#tmt-cam"), share = root.querySelector("#tmt-share");
     if (!mic) return;
-    mic.textContent = !track("audio") ? "No mic" : (track("audio").enabled ? "Mute" : "Unmute");
+    mic.textContent = !track("audio") ? trUI("No mic") : (track("audio").enabled ? trUI("Mute") : trUI("Unmute"));
     mic.classList.toggle("off", Boolean(track("audio")) && !track("audio").enabled); mic.disabled = !track("audio");
-    cam.textContent = !track("video") ? "No camera" : (track("video").enabled ? "Camera off" : "Camera on");
+    cam.textContent = !track("video") ? trUI("No camera") : (track("video").enabled ? trUI("Camera off") : trUI("Camera on"));
     cam.classList.toggle("off", Boolean(track("video")) && !track("video").enabled); cam.disabled = !track("video");
-    share.textContent = rtc.sharing ? "Stop sharing" : "Share screen"; share.classList.toggle("on", rtc.sharing);
+    share.textContent = rtc.sharing ? trUI("Stop sharing") : trUI("Share screen"); share.classList.toggle("on", rtc.sharing);
     share.disabled = !navigator.mediaDevices?.getDisplayMedia;
     const hand = root.querySelector("#tmt-hand"), rec = root.querySelector("#tmt-rec");
-    hand.textContent = rtc.handUp ? "Lower hand" : "Raise hand"; hand.classList.toggle("on", rtc.handUp);
-    rec.textContent = rtc.recorder ? "Stop recording" : "Record"; rec.classList.toggle("on", Boolean(rtc.recorder));
+    hand.textContent = rtc.handUp ? trUI("Lower hand") : trUI("Raise hand"); hand.classList.toggle("on", rtc.handUp);
+    rec.textContent = rtc.recorder ? trUI("Stop recording") : trUI("Record"); rec.classList.toggle("on", Boolean(rtc.recorder));
     rec.disabled = !(window.MediaRecorder && window.AudioContext && HTMLCanvasElement.prototype.captureStream);
 }
 
@@ -401,15 +402,15 @@ async function _toggleHand() {
 
 async function _toggleRecording() {
     if (rtc.recorder) return await _stopRecording(true);
-    if (!window.confirm("Record this call on your computer?\n\nThe recording is made in your browser and saved to your own downloads — Teleworkr never receives it. " +
-        "Everyone on the call will be told you are recording. Make sure you have their agreement where your policy requires it.")) return;
+    if (!window.confirm(trUI("Record this call on your computer?\n\nThe recording is made in your browser and saved to your own downloads — Teleworkr never receives it. ") +
+        trUI("Everyone on the call will be told you are recording. Make sure you have their agreement where your policy requires it."))) return;
     const told = await _call(API, "recording", {room_id: rtc.room_id, on: true});
     if (!told) return;
     try {rtc.recorder = _startRecorder();}
     catch (err) {
         LOG.error(`Could not start recording: ${err}`);
         await _call(API, "recording", {room_id: rtc.room_id, on: false}, true);
-        states.toast({message: "This browser couldn't start a recording.", ms: 6000}); return;
+        states.toast({message: trUI("This browser couldn't start a recording."), ms: 6000}); return;
     }
     _paintControls(); _renderBanners(); await _heartbeat();
 }
@@ -433,7 +434,7 @@ function _startRecorder() {
             if (video && tile.classList.contains("has-video") && video.videoWidth) {
                 const scale = Math.min(w/video.videoWidth, h/video.videoHeight), dw = video.videoWidth*scale, dh = video.videoHeight*scale;
                 g.drawImage(video, x + (w - dw)/2, y + (h - dh)/2, dw, dh);
-            } else {g.fillStyle = "#e6e8ee"; g.font = "28px sans-serif"; g.textAlign = "center"; g.fillText(pid == state.myId ? "You" : _nameOf(pid), x + w/2, y + h/2);}
+            } else {g.fillStyle = "#e6e8ee"; g.font = "28px sans-serif"; g.textAlign = "center"; g.fillText(pid == state.myId ? trUI("You") : _nameOf(pid), x + w/2, y + h/2);}
         });
     };
     draw(); const timer = setInterval(draw, 100);
@@ -499,12 +500,12 @@ function _renderBanners() {
     const banners = [];
     if (rtc.note) banners.push(`<div class="tmt-banner info">${states.esc(rtc.note)}</div>`);
     const recorders = (state.data?.people || []).filter(p => p.recording && !p.is_me).map(p => p.display_name);
-    if (rtc.recorder) banners.push(`<div class="tmt-banner">You are recording this call. The file is saved to your computer when you stop or leave.</div>`);
-    if (recorders.length) banners.push(`<div class="tmt-banner">${states.esc(recorders.join(", "))} ${recorders.length > 1 ? "are" : "is"} recording this call on ${recorders.length > 1 ? "their own computers" : "their own computer"}.</div>`);
+    if (rtc.recorder) banners.push(`<div class="tmt-banner">${trUI("You are recording this call. The file is saved to your computer when you stop or leave.")}</div>`);
+    if (recorders.length) banners.push(`<div class="tmt-banner">${trUI`${states.esc(recorders.join(", "))} ${englishSuffix(recorders.length, "is", "are")} recording this call on ${recorders.length > 1 ? trUI("their own computers") : trUI("their own computer")}.`}</div>`);
     const now = Date.now();
     const bad = [...rtc.degraded].filter(([, since]) => now - since > DEGRADED_AFTER_MS).map(([pid]) => _nameOf(pid));
-    if (bad.length) banners.push(`<div class="tmt-banner">Connection degraded with ${states.esc(bad.join(", "))}. ${
-        rtc.stream?.getVideoTracks().some(t => t.enabled) ? `<button class="btn" id="tmt-audioonly">Switch to audio only</button>` : "Trying to reconnect…"}</div>`);
+    if (bad.length) banners.push(`<div class="tmt-banner">${trUI`Connection degraded with ${states.esc(bad.join(", "))}. ${
+        rtc.stream?.getVideoTracks().some(t => t.enabled) ? `<button class="btn" id="tmt-audioonly">${trUI("Switch to audio only")}</button>` : trUI("Trying to reconnect…")}`}</div>`);
     host.innerHTML = banners.join("");
     host.querySelector("#tmt-audioonly")?.addEventListener("click", _ => {
         rtc.stream?.getVideoTracks().forEach(t => t.enabled = false); _paintControls(); _renderGrid(); _renderBanners();});
@@ -519,7 +520,7 @@ function _renderGrid() {
             tile = document.createElement("div");
             tile.className = `tmt-tile${local ? " me" : ""}`;
             tile.innerHTML = `<span class="av">${states.esc(_initial(_nameOf(pid)))}</span><video autoplay playsinline ${local ? "muted" : ""}></video>
-                <span class="tmt-name">${states.esc(local ? "You" : _nameOf(pid))}</span>`;
+                <span class="tmt-name">${states.esc(local ? trUI("You") : _nameOf(pid))}</span>`;
             rtc.tiles.set(pid, tile); grid.appendChild(tile);
         }
         return tile;
@@ -541,43 +542,43 @@ function _renderSide(full) {
     const side = state.root?.querySelector("#tmt-side"); if (!side) return;
     const data = state.data;
     if (full || !side.querySelector("#tmt-people")) side.innerHTML = `
-        <div class="tmt-card"><div class="up t3">In this call</div><div id="tmt-people"></div></div>
-        <div class="tmt-card"><div class="up t3">Chat — deleted when the call ends</div><div class="tmt-chat" id="tmt-chat"></div>
-            <div class="tmt-add"><input class="inp" id="tmt-chat-text" placeholder="Message everyone in the call…" maxlength="500"></div>
-            <button class="btn" id="tmt-chat-send">Send</button></div>
-        <div class="tmt-card"><div class="up t3">Shared notes</div><div class="tmt-notes" id="tmt-notes"></div>
+        <div class="tmt-card"><div class="up t3">${trUI("In this call")}</div><div id="tmt-people"></div></div>
+        <div class="tmt-card"><div class="up t3">${trUI("Chat — deleted when the call ends")}</div><div class="tmt-chat" id="tmt-chat"></div>
+            <div class="tmt-add"><input class="inp" id="tmt-chat-text" placeholder="${trUI("Message everyone in the call…")}" maxlength="500"></div>
+            <button class="btn" id="tmt-chat-send">${trUI("Send")}</button></div>
+        <div class="tmt-card"><div class="up t3">${trUI("Shared notes")}</div><div class="tmt-notes" id="tmt-notes"></div>
             <div class="tmt-add">
-                <input class="inp" id="tmt-note-text" placeholder="Type a note…" maxlength="500">
-                <select class="inp" id="tmt-note-assignee" style="display:none;width:120px"><option value="">Assign to…</option>${
+                <input class="inp" id="tmt-note-text" placeholder="${trUI("Type a note…")}" maxlength="500">
+                <select class="inp" id="tmt-note-assignee" style="display:none;width:120px"><option value="">${trUI("Assign to…")}</option>${
                     data.people.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
             </div>
-            <div class="row" style="gap:6px"><button class="btn" data-add="note">Add note</button>
-                <button class="btn" data-add="action">＋ Action</button><button class="btn" data-add="decision">＋ Decision</button></div>
-            <div class="sm t3">Anyone in the call can edit. On ending, actions become tasks and everything is saved${
-                data.room.task_ref ? ` to ${states.esc(data.room.task_ref)}` : " with the room"}. Your time in the call is logged for you.</div>
+            <div class="row" style="gap:6px"><button class="btn" data-add="note">${trUI("Add note")}</button>
+                <button class="btn" data-add="action">${trUI("＋ Action")}</button><button class="btn" data-add="decision">${trUI("＋ Decision")}</button></div>
+            <div class="sm t3">${trUI`Anyone in the call can edit. On ending, actions become tasks and everything is saved${
+                data.room.task_ref ? trUI` to ${states.esc(data.room.task_ref)}` : trUI(" with the room")}. Your time in the call is logged for you.`}</div>
         </div>`;
     side.querySelector("#tmt-people").innerHTML = data.people.map(p => `<div class="tmt-person">
         <span class="av">${states.esc(_initial(p.display_name))}</span>
-        <div><div style="font-size:12.5px">${states.esc(p.display_name)}${p.is_me ? " · you" : ""}${p.is_owner ? " · host" : ""}${p.hand_raised ? ` · <b class="tmt-hand">hand up</b>` : ""}${p.recording ? ` · <b class="tmt-rec">REC</b>` : ""}</div>
-            <div class="tmt-sub">${p.local_time ? `${states.esc(p.local_time)} local` : "local time unknown"}${
-                p.asleep ? " · outside their hours — gets the notes in their brief" : ""}</div></div>
-        ${p.hand_raised && data.is_owner && !p.is_me ? `<button class="btn" data-lower="${states.esc(p.person_id)}">Lower</button>` : ""}
-        <span class="tmt-chip ${p.in_call ? "in" : (p.asleep ? "asleep" : "invited")}">${p.in_call ? "in call" : (p.asleep ? "asleep" : "invited")}</span></div>`).join("");
+        <div><div style="font-size:12.5px">${states.esc(p.display_name)}${p.is_me ? trUI(" · you") : ""}${p.is_owner ? trUI(" · host") : ""}${p.hand_raised ? ` · <b class="tmt-hand">${trUI("hand up")}</b>` : ""}${p.recording ? ` · <b class="tmt-rec">${trUI("REC")}</b>` : ""}</div>
+            <div class="tmt-sub">${p.local_time ? trUI`${states.esc(p.local_time)} local` : trUI("local time unknown")}${
+                p.asleep ? trUI(" · outside their hours — gets the notes in their brief") : ""}</div></div>
+        ${p.hand_raised && data.is_owner && !p.is_me ? `<button class="btn" data-lower="${states.esc(p.person_id)}">${trUI("Lower")}</button>` : ""}
+        <span class="tmt-chip ${p.in_call ? "in" : (p.asleep ? "asleep" : "invited")}">${p.in_call ? trUI("in call") : (p.asleep ? "asleep" : "invited")}</span></div>`).join("");
     for (const button of side.querySelectorAll("[data-lower]")) button.addEventListener("click", async _ => {
         if (await _call(API, "hand", {room_id: rtc.room_id, raised: false, target_person_id: button.getAttribute("data-lower")})) await _heartbeat();});
 
     const chat = side.querySelector("#tmt-chat"), atEnd = chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 8;
     chat.innerHTML = (data.chat || []).length ? data.chat.map(m => `<div class="tmt-msg${m.person_id == state.myId ? " mine" : ""}">
-        <b>${states.esc(m.person_id == state.myId ? "You" : _nameOf(m.person_id))}</b> <span class="t3">${states.esc(_clock(m.created_at))}</span><br>${states.esc(m.text)}</div>`).join("") :
-        `<div class="sm t3">No messages yet.</div>`;
+        <b>${states.esc(m.person_id == state.myId ? trUI("You") : _nameOf(m.person_id))}</b> <span class="t3">${states.esc(_clock(m.created_at))}</span><br>${states.esc(m.text)}</div>`).join("") :
+        `<div class="sm t3">${trUI("No messages yet.")}</div>`;
     if (atEnd) chat.scrollTop = chat.scrollHeight;
 
     const notes = side.querySelector("#tmt-notes");
     notes.innerHTML = data.notes.length ? data.notes.map(n => `<div class="tmt-line" data-line="${states.esc(n.line_id)}">
         <span class="tmt-kind ${n.kind}">${n.kind}</span>
         <span style="flex:1;word-break:break-word">${states.esc(n.text)}${n.assignee_person_id ? ` <span class="t3">→ ${states.esc(_nameOf(n.assignee_person_id))}</span>` : ""}</span>
-        <span class="tmt-actions"><button data-edit="${states.esc(n.line_id)}">Edit</button><button data-remove="${states.esc(n.line_id)}">✕</button></span></div>`).join("") :
-        `<div class="sm t3">Nothing yet. Type a note, or mark a line as an Action or a Decision.</div>`;
+        <span class="tmt-actions"><button data-edit="${states.esc(n.line_id)}">${trUI("Edit")}</button><button data-remove="${states.esc(n.line_id)}">✕</button></span></div>`).join("") :
+        `<div class="sm t3">${trUI("Nothing yet. Type a note, or mark a line as an Action or a Decision.")}</div>`;
     for (const button of notes.querySelectorAll("[data-edit]")) button.addEventListener("click", _ => _editLine(button.getAttribute("data-edit")));
     for (const button of notes.querySelectorAll("[data-remove]")) button.addEventListener("click", async _ => {
         if (await _call(API, "note_edit", {room_id: rtc.room_id, line_id: button.getAttribute("data-remove"), remove: true})) await _heartbeat();});
@@ -603,7 +604,7 @@ function _renderSide(full) {
 async function _editLine(line_id) {
     const line = state.data.notes.find(n => n.line_id == line_id); if (!line) return;
     const row = state.root.querySelector(`[data-line="${CSS.escape(line_id)}"]`);
-    row.innerHTML = `<input class="inp" style="flex:1" value="${states.esc(line.text)}" maxlength="500"><button class="btn pri" data-save="1">Save</button><button class="btn" data-cancel="1">Cancel</button>`;
+    row.innerHTML = `<input class="inp" style="flex:1" value="${states.esc(line.text)}" maxlength="500"><button class="btn pri" data-save="1">${trUI("Save")}</button><button class="btn" data-cancel="1">${trUI("Cancel")}</button>`;
     const input = row.querySelector("input"); input.focus();
     row.querySelector("[data-cancel]").addEventListener("click", _ => _renderSide());
     row.querySelector("[data-save]").addEventListener("click", async _ => {
@@ -616,7 +617,7 @@ async function _editLine(line_id) {
 
 async function _leaveClicked() {
     const draft = state.root.querySelector("#tmt-note-text")?.value.trim();
-    if (draft && !window.confirm("You have a note you haven't added. Leave anyway?")) return;
+    if (draft && !window.confirm(trUI("You have a note you haven't added. Leave anyway?"))) return;
     await _call(API, "leave", {room_id: rtc.room_id}, true);
     await _finishCall("left");
 }
@@ -645,13 +646,13 @@ async function _finishCall(why) {
     const notes = room?.notes || [];
     state.view = "ended";
     state.root.innerHTML = `<div class="page tmt"><div class="tmt-card">
-        <h2 class="disp" style="font-size:16px">${why == "dropped" ? "You were disconnected" : "You left the call"}${room?.room?.ended_at ? " — the call has ended" : ""}</h2>
-        <div class="sm">${seconds >= 60 ? `${_mins(seconds)} on the call${room?.room?.task_ref ? ` was logged to ${states.esc(room.room.task_ref)}` : " was logged to your timesheet"}.` : "Calls under a minute aren't logged."}</div>
-        ${notes.length ? `<div class="up t3">Notes${room.room.ended_at ? "" : " so far"}</div><div class="tmt-notes">${notes.map(n => `<div class="tmt-line">
+        <h2 class="disp" style="font-size:16px">${why == "dropped" ? trUI("You were disconnected") : trUI("You left the call")}${room?.room?.ended_at ? trUI(" — the call has ended") : ""}</h2>
+        <div class="sm">${seconds >= 60 ? trUI`${_mins(seconds)} on the call${room?.room?.task_ref ? trUI` was logged to ${states.esc(room.room.task_ref)}` : trUI(" was logged to your timesheet")}.` : trUI("Calls under a minute aren't logged.")}</div>
+        ${notes.length ? `<div class="up t3">${trUI`Notes${room.room.ended_at ? "" : trUI(" so far")}`}</div><div class="tmt-notes">${notes.map(n => `<div class="tmt-line">
             <span class="tmt-kind ${n.kind}">${n.kind}</span><span style="flex:1">${states.esc(n.text)}${n.assignee_person_id ? ` <span class="t3">→ ${states.esc(_nameOf(n.assignee_person_id))}</span>` : ""}${
-                n.task_ref_created ? ` <span class="chip">became ${states.esc(n.task_ref_created)}</span>` : ""}</span></div>`).join("")}</div>` : ""}
-        <div class="row"><button class="btn pri" id="tmt-again">Back to calls</button>
-            ${!room?.room?.ended_at ? `<button class="btn" id="tmt-rejoin">Rejoin</button>` : ""}</div></div></div>`;
+                n.task_ref_created ? ` <span class="chip">${trUI`became ${states.esc(n.task_ref_created)}`}</span>` : ""}</span></div>`).join("")}</div>` : ""}
+        <div class="row"><button class="btn pri" id="tmt-again">${trUI("Back to calls")}</button>
+            ${!room?.room?.ended_at ? `<button class="btn" id="tmt-rejoin">${trUI("Rejoin")}</button>` : ""}</div></div></div>`;
     state.root.querySelector("#tmt-again").addEventListener("click", _ => _lobby());
     state.root.querySelector("#tmt-rejoin")?.addEventListener("click", _ => _enter(call.room_id));
 }
@@ -664,7 +665,7 @@ async function _call(api, op, extra = {}, silent = false) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        if (!silent) states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        if (!silent) states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

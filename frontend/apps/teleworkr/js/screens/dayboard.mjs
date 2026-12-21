@@ -16,6 +16,7 @@
  * License: See enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -26,7 +27,7 @@ import {locale} from "../locale.mjs";
 const API_DAYBOARD = "dayboard", API_CLOCK = "clock", API_TASKS = "tasks", API_WINDOWS = "windows", API_TIME = "time";
 
 const BUCKET_ORDER = ["blocks_you", "needs_reply", "moved", "decided"];
-const BUCKET_LABELS = {blocks_you: "Blocks you", needs_reply: "Needs a reply", moved: "Moved", decided: "Decided"};
+const BUCKET_LABELS = {blocks_you: trUI("Blocks you"), needs_reply: trUI("Needs a reply"), moved: trUI("Moved"), decided: trUI("Decided")};
 
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
@@ -41,11 +42,11 @@ export async function render(root) {
     let board; try {
         const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_DAYBOARD}`, "GET",
             {op: "board", ..._me()}, true);
-        if (!response?.result) throw new Error(response?.reason || "The server did not respond.");
+        if (!response?.result) throw new Error(response?.reason || trUI("The server did not respond."));
         board = response;
     } catch (err) {
-        root.innerHTML = `<div class="page">${states.error({title: "Couldn't load your day",
-            what: err.message, safe: "Nothing you have recorded is affected.",
+        root.innerHTML = `<div class="page">${states.error({title: trUI("Couldn't load your day"),
+            what: err.message, safe: trUI("Nothing you have recorded is affected."),
             reference: `C1-${Date.now().toString(36).toUpperCase().slice(-4)}`})}</div>`;
         states.bind(root, {retry: _ => render(root)});
         return;
@@ -80,55 +81,55 @@ export async function render(root) {
 function _workingOn(board) {
     const clock = board.clock;
     if (clock.state == "not_clocked_in") return `<div class="db-card db-clockcard">
-        <div class="up t3">Not clocked in</div>
-        <h3 style="margin-top:6px">Ready when you are</h3>
-        <p class="t2 sm">Use the clock in the header to start the day.</p>
+        <div class="up t3">${trUI("Not clocked in")}</div>
+        <h3 style="margin-top:6px">${trUI("Ready when you are")}</h3>
+        <p class="t2 sm">${trUI("Use the clock in the header to start the day.")}</p>
     </div>`;
 
     if (clock.state == "break") return `<div class="db-card db-clockcard on-break">
-        <div class="up t3">On a break</div>
-        <h3 style="margin-top:6px">${states.esc(locale.formatDuration(clock.today_total_seconds))} logged so far today</h3>
-        <button class="btn pri" data-db="resume">Resume working</button>
+        <div class="up t3">${trUI("On a break")}</div>
+        <h3 style="margin-top:6px">${trUI`${states.esc(locale.formatDuration(clock.today_total_seconds))} logged so far today`}</h3>
+        <button class="btn pri" data-db="resume">${trUI("Resume working")}</button>
     </div>`;
 
     const working = board.working_on;
     if (!working) return `<div class="db-card db-clockcard">
-        <div class="up t3">Working — no task bound</div>
-        <h3 style="margin-top:6px">${states.esc(_hms(clock.today_total_seconds))} today</h3>
-        <p class="t2 sm">Bind the timer to a task from Tasks so it lands in the right place.</p>
+        <div class="up t3">${trUI("Working — no task bound")}</div>
+        <h3 style="margin-top:6px">${trUI`${states.esc(_hms(clock.today_total_seconds))} today`}</h3>
+        <p class="t2 sm">${trUI("Bind the timer to a task from Tasks so it lands in the right place.")}</p>
         <div class="row" style="gap:8px;margin-top:10px">
-            <button class="btn" data-db="pause">☕ Break</button>
+            <button class="btn" data-db="pause">${trUI("☕ Break")}</button>
         </div>
     </div>`;
 
     return `<div class="db-card db-clockcard">
-        <div class="up t3">Working on</div>
+        <div class="up t3">${trUI("Working on")}</div>
         <h3 style="margin-top:6px">${states.esc(working.title || working.task_ref)}</h3>
         <p class="t2 sm">${states.esc(working.task_ref)}${working.project?` · ${states.esc(working.project)}`:""}${
-            working.due_date?` · due ${states.esc(working.due_date)}`:""}</p>
-        <p class="sm" style="margin-top:6px">Timer running · ${states.esc(locale.formatDuration(working.session_seconds))} this session
-            ${working.estimate_minutes ? ` · ${states.esc(locale.formatDuration(working.logged_seconds))} / ${
-                states.esc(locale.formatDuration(working.estimate_minutes*60))} est` : ""}</p>
+            working.due_date?trUI` · due ${states.esc(working.due_date)}`:""}</p>
+        <p class="sm" style="margin-top:6px">${trUI`Timer running · ${states.esc(locale.formatDuration(working.session_seconds))} this session
+            ${working.estimate_minutes ? trUI` · ${states.esc(locale.formatDuration(working.logged_seconds))} / ${
+                states.esc(locale.formatDuration(working.estimate_minutes*60))} est` : ""}`}</p>
         <div class="row" style="gap:8px;margin-top:10px">
-            <button class="btn" data-db="pause">☕ Break</button>
-            <button class="btn" data-db="switch">Switch task</button>
-            <button class="btn pri" data-db="complete">Mark complete</button>
+            <button class="btn" data-db="pause">${trUI("☕ Break")}</button>
+            <button class="btn" data-db="switch">${trUI("Switch task")}</button>
+            <button class="btn pri" data-db="complete">${trUI("Mark complete")}</button>
         </div>
     </div>`;
 }
 
 function _todayStrip(board) {
-    const dueLabel = board.due_today.count == 0 ? "no tasks due" :
-        `${board.due_today.count} task${board.due_today.count==1?"":"s"} due`;
+    const dueLabel = board.due_today.count == 0 ? trUI("no tasks due") :
+        trUI`${board.due_today.count} task${englishSuffix(board.due_today.count)} due`;
     // meetings and focus report their stated absence rather than a number the
     // product cannot back — there is no calendar-event entity yet (see C1 module note)
     return `<div class="db-card db-strip">
-        <span>${states.esc(board.meetings.reason=="not_tracked" ? "Meetings not tracked yet" : `${board.meetings.count} meetings`)}</span>
+        <span>${states.esc(board.meetings.reason=="not_tracked" ? trUI("Meetings not tracked yet") : trUI`${board.meetings.count} meetings`)}</span>
         <span class="dot"></span>
-        <span>${states.esc(board.focus.reason=="not_tracked" ? "Focus time not tracked yet" : `${board.focus.minutes}m focus`)}</span>
+        <span>${states.esc(board.focus.reason=="not_tracked" ? trUI("Focus time not tracked yet") : trUI`${board.focus.minutes}m focus`)}</span>
         <span class="dot"></span>
         <span>${states.esc(dueLabel)}${board.due_today.overdue_count ?
-            ` <span class="t3">(${board.due_today.overdue_count} overdue)</span>` : ""}</span>
+            ` <span class="t3">${trUI`(${board.due_today.overdue_count} overdue)`}</span>` : ""}</span>
     </div>`;
 }
 
@@ -147,9 +148,9 @@ async function _reconstructCardHtml(board) {
 
     return `<div class="db-card" style="border-color:var(--dawn)">
         <div class="row" style="justify-content:space-between;align-items:center">
-            <div><div class="up t3">Reconstruct my day</div>
-                <p class="t2 sm" style="margin-top:4px">${response.gaps.length} gap${response.gaps.length==1?"":"s"} the timer doesn't cover today.</p></div>
-            <button class="btn sm" data-db="reconstruct">Open</button>
+            <div><div class="up t3">${trUI("Reconstruct my day")}</div>
+                <p class="t2 sm" style="margin-top:4px">${trUI`${response.gaps.length} gap${englishSuffix(response.gaps.length)} the timer doesn't cover today.`}</p></div>
+            <button class="btn sm" data-db="reconstruct">${trUI("Open")}</button>
         </div>
     </div>`;
 }
@@ -157,12 +158,12 @@ async function _reconstructCardHtml(board) {
 function _needsYou(board) {
     const items = board.needs_you.items;
     if (!items.length) return `<div class="db-card">
-        <div class="up t3">Needs you</div>
-        <p class="t2 sm" style="margin-top:8px">Nothing needs you right now. Enjoy the quiet.</p>
+        <div class="up t3">${trUI("Needs you")}</div>
+        <p class="t2 sm" style="margin-top:8px">${trUI("Nothing needs you right now. Enjoy the quiet.")}</p>
     </div>`;
 
     return `<div class="db-card">
-        <div class="up t3">Needs you</div>
+        <div class="up t3">${trUI("Needs you")}</div>
         <div class="db-list">${items.map(item => `<div class="db-row">
             <span class="db-dot ${item.other_availability?.online_now?"awake":""}"></span>
             <div class="grow">
@@ -187,7 +188,7 @@ async function _briefSectionHtml(board) {
     let dismissed = false;
     try {dismissed = sessionStorage.getItem(_briefDismissKey(board)) == "1";} catch (err) {}
     if (dismissed) return `<div class="row" style="justify-content:flex-end">
-        <button class="btn sm" data-b4="reopen">↺ Brief dismissed — reopen</button>
+        <button class="btn sm" data-b4="reopen">${trUI("↺ Brief dismissed — reopen")}</button>
     </div>`;
 
     const {shell} = await import("../shell.mjs");
@@ -195,19 +196,19 @@ async function _briefSectionHtml(board) {
     const brief = board.brief;
 
     if (brief.state == "quiet") return `<div class="row" style="justify-content:space-between;align-items:center">
-        <span class="t2 sm">Quiet night — nothing came in while you were away.</span>
-        <button class="btn sm" data-b4="dismiss">Dismiss</button>
+        <span class="t2 sm">${trUI("Quiet night — nothing came in while you were away.")}</span>
+        <button class="btn sm" data-b4="dismiss">${trUI("Dismiss")}</button>
     </div>`;
 
     if (brief.state == "chronological") return `<div class="db-card">
         <div class="row wrap" style="justify-content:space-between;align-items:flex-start;gap:10px">
             <div>
                 <div class="up t3">${states.esc(_greeting(myName))}</div>
-                <p class="t2 sm" style="margin-top:4px">${brief.items.length} thing${brief.items.length==1?"":"s"} while you were away, in time order —
-                    your working hours aren't declared, so ranking by who's awake isn't available.
-                    <a data-b4="declare-window" style="cursor:pointer">Declare them</a>.</p>
+                <p class="t2 sm" style="margin-top:4px">${trUI`${brief.items.length} thing${englishSuffix(brief.items.length)} while you were away, in time order —
+                    your working hours aren't declared, so ranking by who's awake isn't available.`}
+                    <a data-b4="declare-window" style="cursor:pointer">${trUI("Declare them")}</a>.</p>
             </div>
-            <button class="btn sm" data-b4="dismiss">Dismiss</button>
+            <button class="btn sm" data-b4="dismiss">${trUI("Dismiss")}</button>
         </div>
         <div class="db-list" style="margin-top:12px">${brief.items.map(_briefRowHtml).join("")}</div>
     </div>`;
@@ -220,28 +221,28 @@ async function _briefSectionHtml(board) {
         <div class="row wrap" style="justify-content:space-between;align-items:flex-start;gap:10px">
             <div>
                 <div class="up t3">${states.esc(_greeting(myName))}</div>
-                <h3 style="margin-top:6px">${brief.items.length} thing${brief.items.length==1?"":"s"} while you were away</h3>
-                <p class="t2 sm">clocked in at ${states.esc(_clockTime(board.clock.running?.started_at))}</p>
+                <h3 style="margin-top:6px">${trUI`${brief.items.length} thing${englishSuffix(brief.items.length)} while you were away`}</h3>
+                <p class="t2 sm">${trUI`clocked in at ${states.esc(_clockTime(board.clock.running?.started_at))}`}</p>
             </div>
             <div class="row" style="gap:8px">
-                <button class="btn sm" data-b4="dismiss">Dismiss</button>
+                <button class="btn sm" data-b4="dismiss">${trUI("Dismiss")}</button>
                 ${topSuggestion ? `<button class="btn sm pri" data-b4="start" data-task="${states.esc(topSuggestion.task_ref)}">
-                    Start on ${states.esc(topSuggestion.task_ref)}</button>` : ""}
+                    ${trUI`Start on ${states.esc(topSuggestion.task_ref)}`}</button>` : ""}
             </div>
         </div>
         <div class="db-grid db-grid-brief" style="margin-top:14px">
             <div>${BUCKET_ORDER.map(bucket => _bucketSectionHtml(brief, bucket)).join("")}</div>
             <div>
                 <div class="db-card" style="padding:12px">
-                    <div class="up t3">Today at a glance</div>
+                    <div class="up t3">${trUI("Today at a glance")}</div>
                     <p class="sm" style="margin-top:6px">${states.esc(_glanceLine(board))}</p>
                     ${overlapLine ? `<p class="sm t3" style="margin-top:4px">${states.esc(overlapLine)}</p>` : ""}
                 </div>
                 ${brief.suggested_order?.length ? `<div class="db-card" style="margin-top:10px;padding:12px">
-                    <div class="up t3">Suggested order</div>
+                    <div class="up t3">${trUI("Suggested order")}</div>
                     <ol class="sm" style="margin-top:8px;padding-left:18px">${brief.suggested_order.map((suggestion, index) =>
                         `<li data-b4-suggestion="${index}" style="margin-top:4px">${states.esc(suggestion.action)}
-                            <button class="btn sm" data-b4="not-useful" style="margin-left:6px;padding:1px 6px">Not useful</button></li>`).join("")}
+                            <button class="btn sm" data-b4="not-useful" style="margin-left:6px;padding:1px 6px">${trUI("Not useful")}</button></li>`).join("")}
                     </ol>
                 </div>` : ""}
             </div>
@@ -262,7 +263,7 @@ function _briefRowHtml(item) {
     return `<div class="db-row">
         <span class="db-dot ${item.other_availability?.online_now?"awake":""}"></span>
         <div class="grow">
-            <div class="sm">${states.esc(item.why)}</div>
+            <div class="sm">${states.esc(trUI(item.why))}</div>
             <div class="xs t3">${states.esc(item.by_name)}${item.task_ref?` · ${states.esc(item.task_ref)}`:""} · ${states.esc(_ago(item.at))}</div>
         </div>
     </div>`;
@@ -270,10 +271,10 @@ function _briefRowHtml(item) {
 
 function _glanceLine(board) {
     const summary = board.brief.summary;
-    const parts = [board.meetings.reason=="not_tracked" ? "Meetings not tracked yet" : `${board.meetings.count} meetings`];
-    if (summary.blocked_tasks) parts.push(`${summary.blocked_tasks} of your tasks blocked`);
-    parts.push(`${summary.due_today} due today`);
-    if (summary.overdue) parts.push(`${summary.overdue} overdue`);
+    const parts = [board.meetings.reason=="not_tracked" ? trUI("Meetings not tracked yet") : trUI`${board.meetings.count} meetings`];
+    if (summary.blocked_tasks) parts.push(trUI`${summary.blocked_tasks} of your tasks blocked`);
+    parts.push(trUI`${summary.due_today} due today`);
+    if (summary.overdue) parts.push(trUI`${summary.overdue} overdue`);
     return parts.join(" · ");
 }
 
@@ -286,13 +287,13 @@ async function _overlapLineFor(board, topItem, shell) {
             {op: "team_overlap", person_ids: [myId, topItem.by_person_id], date: board.date, ..._me()}, true);
     } catch (err) {response = null;}
     if (!response?.result || !response.span) return null;
-    return `Your overlap with ${topItem.by_name} closes at ${_minutesToClock(response.span.to)}.`;
+    return trUI`Your overlap with ${topItem.by_name} closes at ${_minutesToClock(response.span.to)}.`;
 }
 
 function _greeting(name) {
     const hour = new Date().getHours();
-    const part = hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
-    return `Good ${part}${name ? `, ${name}` : ""}`;
+    const part = hour < 12 ? trUI("morning") : hour < 18 ? trUI("afternoon") : trUI("evening");
+    return trUI`Good ${part}${name ? `, ${name}` : ""}`;
 }
 
 const _clockTime = epochSeconds => epochSeconds ? locale.formatTime(epochSeconds) : "—";
@@ -314,8 +315,8 @@ function _wireBrief(root, board) {
         const taskRef = root.querySelector('[data-b4="start"]').getAttribute("data-task");
         const switched = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
             {op: "switch", task_ref: taskRef, ..._me()}, true);
-        if (!switched?.result) {states.toast({message: switched?.reason || "Could not switch the clock."}); return;}
-        states.toast({message: `Clock moved to ${taskRef}.`});
+        if (!switched?.result) {states.toast({message: switched?.reason || trUI("Could not switch the clock.")}); return;}
+        states.toast({message: trUI`Clock moved to ${taskRef}.`});
         render(root);
     });
     for (const button of root.querySelectorAll('[data-b4="not-useful"]'))
@@ -325,9 +326,9 @@ function _wireBrief(root, board) {
 function _presence(board) {
     const p = board.presence;
     return `<div class="db-card">
-        <div class="up t3">Around now</div>
+        <div class="up t3">${trUI("Around now")}</div>
         <p style="margin-top:8px"><span class="mono" style="font-size:18px">${p.online}</span>
-            <span class="t2"> of ${p.total} online</span></p>
+            <span class="t2"> ${trUI`of ${p.total} online`}</span></p>
         <div class="row wrap" style="gap:6px;margin-top:8px">
             ${p.sample.map(person => `<span class="chip">${states.esc(person.display_name||"someone")}</span>`).join("")}
             ${p.total > p.sample.length ? `<span class="chip">+${p.total - p.sample.length}</span>` : ""}
@@ -338,8 +339,8 @@ function _presence(board) {
 function _weekFooter(board) {
     const week = board.week;
     return `<div class="db-card db-week">
-        <span>Week · ${states.esc(locale.formatDuration(week.logged_seconds))} / ${states.esc(locale.formatDuration(week.target_seconds))}</span>
-        <button class="btn push" data-db="timesheet">Open timesheet →</button>
+        <span>${trUI`Week · ${states.esc(locale.formatDuration(week.logged_seconds))} / ${states.esc(locale.formatDuration(week.target_seconds))}`}</span>
+        <button class="btn push" data-db="timesheet">${trUI("Open timesheet →")}</button>
     </div>`;
 }
 
@@ -361,8 +362,8 @@ function _wire(root, board) {
 async function _pause(root) {
     const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
         {op: "break_start", ..._me()}, true);
-    if (!response?.result) {states.toast({message: response?.reason || "Could not start a break."}); return;}
-    states.toast({message: "On a break. The clock stopped."});
+    if (!response?.result) {states.toast({message: response?.reason || trUI("Could not start a break.")}); return;}
+    states.toast({message: trUI("On a break. The clock stopped.")});
     render(root);
 }
 
@@ -370,8 +371,8 @@ async function _resume(root, board) {
     const resumeTask = board.working_on?.task_ref || null;
     const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
         {op: "break_end", resume_task_ref: resumeTask, ..._me()}, true);
-    if (!response?.result) {states.toast({message: response?.reason || "Could not end the break."}); return;}
-    states.toast({message: "Back to work."});
+    if (!response?.result) {states.toast({message: response?.reason || trUI("Could not end the break.")}); return;}
+    states.toast({message: trUI("Back to work.")});
     render(root);
 }
 
@@ -380,8 +381,8 @@ async function _markComplete(root, board) {
     if (!taskRef) return;
     const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TASKS}`, "GET",
         {op: "update", task_ref: taskRef, changes: {status: "done"}, ..._me()}, true);
-    if (!response?.result) {states.toast({message: response?.reason || "Could not update the task."}); return;}
-    states.toast({message: `${taskRef} marked complete.`});
+    if (!response?.result) {states.toast({message: response?.reason || trUI("Could not update the task.")}); return;}
+    states.toast({message: trUI`${taskRef} marked complete.`});
     render(root);
 }
 
@@ -393,24 +394,24 @@ async function _switchTask(root) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TASKS}`, "GET",
             {op: "list", filters: {}, page_size: 200, ..._me()}, true);
     } catch (err) {response = null;}
-    if (!response?.result) {states.toast({message: response?.reason || "Could not load tasks."}); return;}
+    if (!response?.result) {states.toast({message: response?.reason || trUI("Could not load tasks.")}); return;}
     const open = (response.rows || []).filter(task => task.status != "done" && task.status != "blocked");
-    if (!open.length) {states.toast({message: "No open tasks to switch to. Create one in Tasks."}); return;}
+    if (!open.length) {states.toast({message: trUI("No open tasks to switch to. Create one in Tasks.")}); return;}
 
-    const taskRef = await taskPicker.pick({title: "Switch the clock to", tasks: open});
+    const taskRef = await taskPicker.pick({title: trUI("Switch the clock to"), tasks: open});
     if (!taskRef) return;
 
     const prefs = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
         {op: "preferences", ..._me()}, true).catch(_ => null);
     if (prefs?.confirm_before_switch !== false) {
-        const confirmed = await states.confirmAction({title: `Switch the clock to ${taskRef}?`, confirmLabel: "Switch"});
+        const confirmed = await states.confirmAction({title: trUI`Switch the clock to ${taskRef}?`, confirmLabel: trUI("Switch")});
         if (!confirmed) return;
     }
 
     const switched = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
         {op: "switch", task_ref: taskRef, ..._me()}, true);
-    if (!switched?.result) {states.toast({message: switched?.reason || "Could not switch the clock."}); return;}
-    states.toast({message: `Clock moved to ${taskRef}.`});
+    if (!switched?.result) {states.toast({message: switched?.reason || trUI("Could not switch the clock.")}); return;}
+    states.toast({message: trUI`Clock moved to ${taskRef}.`});
     render(root);
 }
 
@@ -423,7 +424,7 @@ const _hms = total => {
 const _ago = epochSeconds => {
     if (!epochSeconds) return "";
     const minutes = Math.max(0, Math.round((Date.now()/1000 - epochSeconds) / 60));
-    if (minutes < 60) return `${minutes}m ago`;
+    if (minutes < 60) return trUI`${minutes}m ago`;
     const hours = Math.round(minutes/60);
-    return hours < 24 ? `${hours}h ago` : `${Math.round(hours/24)}d ago`;
+    return hours < 24 ? trUI`${hours}h ago` : trUI`${Math.round(hours/24)}d ago`;
 };

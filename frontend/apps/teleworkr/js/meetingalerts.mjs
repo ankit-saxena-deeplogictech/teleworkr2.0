@@ -1,4 +1,5 @@
 /** Opt-in per browser. The server decides delivery times and honours muted categories. */
+import {trUI} from "./messages.mjs";
 import {apimanager} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "./states.mjs";
@@ -14,7 +15,7 @@ const enabled = () => supported() && Notification.permission == "granted" && loc
 async function _request(op, subscription) {
     const response = await apimanager.rest(APP_CONSTANTS.API_PATH + "/meetingpush", "POST",
         {op, ...actor(), ...(subscription ? {subscription: subscription.toJSON()} : {})}, true);
-    if (!response?.result) throw new Error("Meeting notification settings could not be saved.");
+    if (!response?.result) throw new Error(trUI("Meeting notification settings could not be saved."));
     return response;
 }
 
@@ -24,7 +25,7 @@ async function _registration() {
     if (!registration.active && worker) await new Promise((resolve, reject) => {
         worker.onstatechange = () => {
             if (worker.state == "activated") resolve();
-            if (worker.state == "redundant") reject(new Error("Could not activate meeting notifications."));
+            if (worker.state == "redundant") reject(new Error(trUI("Could not activate meeting notifications.")));
         };
     });
     return registration;
@@ -32,7 +33,7 @@ async function _registration() {
 
 async function _enable() {
     if (await Notification.requestPermission() != "granted" || Notification.permission != "granted")
-        throw new Error("Allow notifications for this site in your browser settings.");
+        throw new Error(trUI("Allow notifications for this site in your browser settings."));
     const {public_key} = await _request("config");
     const registration = await _registration();
     if (public_key) {
@@ -64,21 +65,21 @@ export function wireMeetingAlerts(root) {
     const host = root.querySelector("[data-meeting-alerts]");
     if (!host) return;
     if (!supported()) {
-        host.textContent = "Browser alerts require a secure connection and a supported browser.";
+        host.textContent = trUI("Browser alerts require a secure connection and a supported browser.");
         return;
     }
     const render = () => {
         const on = enabled();
         const label = on && localStorage.getItem(DEVICE + ".mode") == "open" ?
-            "Meeting alerts while Teleworkr is open" : "Meeting alerts on this device";
-        host.innerHTML = `<span class="grow sm">${label}</span><button class="btn sm">${on ? "Disable" : "Enable"}</button>`;
+            trUI("Meeting alerts while Teleworkr is open") : trUI("Meeting alerts on this device");
+        host.innerHTML = `<span class="grow sm">${label}</span><button class="btn sm">${on ? trUI("Disable") : trUI("Enable")}</button>`;
         const button = host.querySelector("button");
         button.onclick = async () => {
             button.disabled = true;
             try {
                 if (enabled()) await disableMeetingAlerts();
                 else await _enable();
-            } catch (err) {states.toast({message: err.message || "Could not change browser notifications."});}
+            } catch (err) {states.toast({message: err.message || trUI("Could not change browser notifications.")});}
             finally {render();}
         };
     };

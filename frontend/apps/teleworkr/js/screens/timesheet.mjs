@@ -17,6 +17,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -27,9 +28,9 @@ const API_TIME = "time", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const STATUS_LABELS = {open: "Open", submitted: "Submitted", returned: "Returned",
-    approved: "Approved", locked: "Locked"};
+const WEEKDAYS = [trUI("Mon"), trUI("Tue"), trUI("Wed"), trUI("Thu"), trUI("Fri"), trUI("Sat"), trUI("Sun")];
+const STATUS_LABELS = {open: trUI("Open"), submitted: trUI("Submitted"), returned: trUI("Returned"),
+    approved: trUI("Approved"), locked: trUI("Locked")};
 
 let state = null;
 
@@ -70,38 +71,37 @@ async function _view(log) {
             <span class="ts-status s-${status}">${STATUS_LABELS[status] || status}</span>
             <button class="btn sm" data-ts="next">›</button>
             ${(status == "open" || status == "returned") ?
-                `<button class="btn pri sm" data-ts="submit">Submit week</button>` : ""}
+                `<button class="btn pri sm" data-ts="submit">${trUI("Submit week")}</button>` : ""}
         </div>
 
         <div class="ts-totals">
-            <span><span class="mono">${locale.formatDuration(totals.total_seconds)}</span> logged</span>
+            <span><span class="mono">${locale.formatDuration(totals.total_seconds)}</span> ${trUI("logged")}</span>
             <span class="dot"></span>
-            <span><span class="mono">${target ? locale.formatDuration(target.target_seconds) : "—"}</span> target${
-                target?.working_days ? ` · ${target.working_days} working days` : ""}</span>
+            <span><span class="mono">${target ? locale.formatDuration(target.target_seconds) : "—"}</span> ${trUI`target${
+                target?.working_days ? trUI` · ${target.working_days} working days` : ""}`}</span>
             <span class="dot"></span>
-            <span><span class="mono">${locale.formatDuration(totals.billable_seconds)}</span> billable</span>
+            <span><span class="mono">${locale.formatDuration(totals.billable_seconds)}</span> ${trUI("billable")}</span>
             ${totals.reconstructed_count ? `<span class="dot"></span>
-                <span class="ts-recon">${totals.reconstructed_count} reconstructed — check these</span>` : ""}
+                <span class="ts-recon">${trUI`${totals.reconstructed_count} reconstructed — check these`}</span>` : ""}
         </div>
 
         ${status == "returned" ? `<div class="ts-returned">
-            <b>Returned by your manager.</b> ${states.esc(sheet.return_reason || "")}
-            <span class="t2 sm">Only these dates are unlocked: ${
-                unlocked.length ? unlocked.join(", ") : "none"}.</span></div>` : ""}
-        ${status == "submitted" ? `<div class="ts-submitted">Submitted — the entry events are pinned as they stood.
-            A later edit cannot silently change this week; a manager returns it first.</div>` : ""}
-        ${status == "approved" ? `<div class="ts-approved">Approved. The snapshot this week was built from is the record.</div>` : ""}
+            <b>${trUI("Returned by your manager.")}</b> ${states.esc(sheet.return_reason || "")}
+            <span class="t2 sm">${trUI`Only these dates are unlocked: ${
+                unlocked.length ? unlocked.join(", ") : "none"}.`}</span></div>` : ""}
+        ${status == "submitted" ? `<div class="ts-submitted">${trUI("Submitted — the entry events are pinned as they stood.\n            A later edit cannot silently change this week; a manager returns it first.")}</div>` : ""}
+        ${status == "approved" ? `<div class="ts-approved">${trUI("Approved. The snapshot this week was built from is the record.")}</div>` : ""}
 
         ${WEEKDAYS.map((label, i) => _daySection(label, _dateFor(state.weekStart, i),
             events, editable)).join("")}
 
         <div class="ts-card">
-            <div class="up t3">By task</div>
+            <div class="up t3">${trUI("By task")}</div>
             ${totals.by_task.length ? totals.by_task.map(row => `
-                <div class="row sm"><span class="mono grow">${states.esc(row.task_ref || "(no task)")}</span>
+                <div class="row sm"><span class="mono grow">${states.esc(row.task_ref || trUI("(no task)"))}</span>
                 <span class="t2">${locale.formatDuration(row.seconds)}</span>
-                ${row.billable_seconds != row.seconds ? `<span class="t3 xs">${locale.formatDuration(row.seconds - row.billable_seconds)} non-billable</span>` : ""}</div>`).join("") :
-                `<p class="t3 sm">No time recorded this week yet.</p>`}
+                ${row.billable_seconds != row.seconds ? `<span class="t3 xs">${trUI`${locale.formatDuration(row.seconds - row.billable_seconds)} non-billable`}</span>` : ""}</div>`).join("") :
+                `<p class="t3 sm">${trUI("No time recorded this week yet.")}</p>`}
         </div>
     </div>`;
 
@@ -120,22 +120,22 @@ async function _view(log) {
 function _logForm(root, draft, editable) {
     const totals = root.querySelector(".ts-totals");
     if (!editable(draft.date)) {
-        totals.insertAdjacentHTML("afterend", '<div class="ts-card" role="alert">This date is locked. Ask your manager to return it before logging more time.</div>');
+        totals.insertAdjacentHTML("afterend", `<div class="ts-card" role="alert">${trUI("This date is locked. Ask your manager to return it before logging more time.")}</div>`);
         return;
     }
     totals.insertAdjacentHTML("afterend", `<form class="ts-card">
-        <div class="up t3">Log time</div>
+        <div class="up t3">${trUI("Log time")}</div>
         <div class="row wrap">
-            <label class="col sm">Date<input class="inp" id="log-date" type="date" required
+            <label class="col sm">${trUI("Date")}<input class="inp" id="log-date" type="date" required
                 min="${state.weekStart}" max="${_dateFor(state.weekStart, 6)}" value="${states.esc(draft.date)}"></label>
-            <label class="col sm">Minutes<input class="inp" id="log-minutes" type="number" min="1" max="1440"
+            <label class="col sm">${trUI("Minutes")}<input class="inp" id="log-minutes" type="number" min="1" max="1440"
                 required value="${states.esc(draft.minutes ?? "")}"></label>
-            <label class="col sm">Task ID (optional)<input class="inp" id="log-task" placeholder="TASK-…" value="${states.esc(draft.task_ref)}"></label>
-            <label class="sm"><input type="checkbox" id="log-billable" checked> Billable</label>
+            <label class="col sm">${trUI("Task ID (optional)")}<input class="inp" id="log-task" placeholder="TASK-…" value="${states.esc(draft.task_ref)}"></label>
+            <label class="sm"><input type="checkbox" id="log-billable" checked> ${trUI("Billable")}</label>
         </div>
         <div class="row wrap">
-            <button class="btn pri" type="submit">Log time</button>
-            <button class="btn" type="button">Cancel</button>
+            <button class="btn pri" type="submit">${trUI("Log time")}</button>
+            <button class="btn" type="button">${trUI("Cancel")}</button>
             <span class="sm" role="alert"></span>
         </div>
     </form>`);
@@ -148,7 +148,7 @@ function _logForm(root, draft, editable) {
         event.preventDefault();
         if (form.inert) return;
         const entry_date = form.querySelector("#log-date").value;
-        if (!editable(entry_date)) {error.textContent = "Choose an unlocked date."; return;}
+        if (!editable(entry_date)) {error.textContent = trUI("Choose an unlocked date."); return;}
         const ref = form.querySelector("#log-task").value.trim().toUpperCase();
         const task_ref = /^\d+$/.test(ref) ? `TASK-${ref}` : ref;
         form.inert = true;
@@ -156,14 +156,14 @@ function _logForm(root, draft, editable) {
             if (task_ref) {
                 const result = await _rest("tasks", "get", {task_ref});
                 if (!result?.task || result.task.archived_at) {
-                    error.textContent = "Couldn’t open that task. Check the ID or leave it blank."; return;
+                    error.textContent = trUI("Couldn’t open that task. Check the ID or leave it blank."); return;
                 }
             }
             if (!form.isConnected) return;
             const entry = await _rest(API_TIME, "record", {client_event_id, entry_date, source: "manual",
                 ...(task_ref ? {task_ref} : {}), duration_seconds: Number(minutes.value)*60,
                 billable: form.querySelector("#log-billable").checked});
-            if (!entry) {error.textContent = "Couldn’t log time. Try again."; return;}
+            if (!entry) {error.textContent = trUI("Couldn’t log time. Try again."); return;}
             if (form.isConnected) await _view();
         } finally {form.inert = false;}
     };
@@ -177,7 +177,7 @@ function _daySection(label, date, events, editable) {
             <span class="up t3">${label}</span>
             <span class="t3 xs">${states.esc(date)}</span>
             <span class="push"></span>
-            ${editable(date) ? `<button class="btn sm" data-ts="reconstruct" data-date="${states.esc(date)}">Reconstruct</button>` : ""}
+            ${editable(date) ? `<button class="btn sm" data-ts="reconstruct" data-date="${states.esc(date)}">${trUI("Reconstruct")}</button>` : ""}
             <span class="mono sm">${locale.formatDuration(dayEvents.reduce((sum, e) => sum + _liveSeconds(e), 0))}</span>
         </div>
         ${dayEvents.length ? dayEvents.map(event => _entryRow(event, editable(date))).join("") :
@@ -192,10 +192,10 @@ function _entryRow(event, canEdit) {
         <span class="grow sm">${states.esc(event.note || event.task_ref || event.source)}${
             event.task_ref ? ` · ${states.esc(event.task_ref)}` : ""}</span>
         ${event.category ? `<span class="ts-chip">${states.esc(event.category)}</span>` : ""}
-        ${event.reconstructed ? `<span class="ts-chip recon">reconstructed</span>` : ""}
-        ${running ? `<span class="ts-chip live">running</span>` : ""}
+        ${event.reconstructed ? `<span class="ts-chip recon">${trUI("reconstructed")}</span>` : ""}
+        ${running ? `<span class="ts-chip live">${trUI("running")}</span>` : ""}
         <span class="mono sm">${locale.formatDuration(_liveSeconds(event))}</span>
-        ${canEdit && !running ? `<button class="btn sm" data-ts="edit" data-entry="${states.esc(event.entry_event_id)}">Edit</button>` : ""}
+        ${canEdit && !running ? `<button class="btn sm" data-ts="edit" data-entry="${states.esc(event.entry_event_id)}">${trUI("Edit")}</button>` : ""}
     </div>`;
 }
 
@@ -213,20 +213,20 @@ async function _editEntry(root, event) {
     row.outerHTML = `<div class="ts-edit">
         <input class="inp" type="number" min="0" id="ts-e-h" value="${hours}" style="width:70px"> h
         <input class="inp" type="number" min="0" max="59" id="ts-e-m" value="${minutes}" style="width:70px"> m
-        <input class="inp grow" id="ts-e-note" placeholder="note" value="${states.esc(event.note || "")}">
-        <input class="inp grow" id="ts-e-reason" placeholder="reason — required, shown on the edit trail">
-        <button class="btn pri sm" data-ts="edit-save" data-entry="${states.esc(event.entry_event_id)}">Save</button>
-        <button class="btn sm" data-ts="edit-cancel">Cancel</button>
+        <input class="inp grow" id="ts-e-note" placeholder="${trUI("note")}" value="${states.esc(event.note || "")}">
+        <input class="inp grow" id="ts-e-reason" placeholder="${trUI("reason — required, shown on the edit trail")}">
+        <button class="btn pri sm" data-ts="edit-save" data-entry="${states.esc(event.entry_event_id)}">${trUI("Save")}</button>
+        <button class="btn sm" data-ts="edit-cancel">${trUI("Cancel")}</button>
     </div>`;
     const edit = root.querySelector(`[data-ts="edit-save"]`);
     edit.addEventListener("click", async _ => {
         const reason = root.querySelector("#ts-e-reason").value.trim();
-        if (!reason) {states.toast({message: "An edit needs a reason — the edit trail shows it forever (C5)."}); return;}
+        if (!reason) {states.toast({message: trUI("An edit needs a reason — the edit trail shows it forever (C5).")}); return;}
         const h = parseInt(root.querySelector("#ts-e-h").value || "0", 10);
         const m = parseInt(root.querySelector("#ts-e-m").value || "0", 10);
         const saved = await _rest(API_TIME, "edit", {entry_event_id: event.entry_event_id, reason,
             changes: {duration_seconds: h*3600 + m*60, note: root.querySelector("#ts-e-note").value.trim() || null}});
-        if (saved) {states.toast({message: "Entry edited. The original survives on the edit trail."}); await _view();}
+        if (saved) {states.toast({message: trUI("Entry edited. The original survives on the edit trail.")}); await _view();}
     });
     root.querySelector("[data-ts=\"edit-cancel\"]").addEventListener("click", _ => _view());
 }
@@ -236,18 +236,18 @@ async function _submit(root) {
     if (!week) return;
     const totals = week.totals || {};
     const checks = [
-        `Total this week: ${locale.formatDuration(totals.total_seconds || 0)}`,
+        trUI`Total this week: ${locale.formatDuration(totals.total_seconds || 0)}`,
         ...(totals.reconstructed_count ?
-            [`${totals.reconstructed_count} entry${totals.reconstructed_count == 1 ? " was" : "s were"} reconstructed from signals — worth a look.`] : []),
-        `Billable: ${locale.formatDuration(totals.billable_seconds || 0)} of ${locale.formatDuration(totals.total_seconds || 0)}`];
+            [trUI`${totals.reconstructed_count} entry${englishSuffix(totals.reconstructed_count, " was", "s were")} reconstructed from signals — worth a look.`] : []),
+        trUI`Billable: ${locale.formatDuration(totals.billable_seconds || 0)} of ${locale.formatDuration(totals.total_seconds || 0)}`];
     const confirmed = await states.confirmAction({
-        title: "Submit this week?",
-        body: "Submitting pins the entry events as they stood. A later edit cannot silently change a submitted week — your manager returns it first.",
-        collateral: checks, confirmLabel: "Submit week"});
+        title: trUI("Submit this week?"),
+        body: trUI("Submitting pins the entry events as they stood. A later edit cannot silently change a submitted week — your manager returns it first."),
+        collateral: checks, confirmLabel: trUI("Submit week")});
     if (!confirmed) return;
     const submitted = await _rest(API_TIME, "submit", {week_start: state.weekStart});
     if (!submitted) return;
-    states.toast({message: "Week submitted. Your manager sees the mirror, not the ledger."});
+    states.toast({message: trUI("Week submitted. Your manager sees the mirror, not the ledger.")});
     await _view();
 }
 
@@ -266,7 +266,7 @@ async function _rest(api, op, extra={}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET",
             {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
-    if (!response?.result) {states.toast({message: response?.reason || "The service did not respond.", ms: 8000}); return null;}
+    if (!response?.result) {states.toast({message: response?.reason || trUI("The service did not respond."), ms: 8000}); return null;}
     return response;
 }
 
@@ -285,7 +285,7 @@ const _liveSeconds = event => {
 const _span = event => {
     if (!event.started_at) return "";
     const start = locale.formatTime(event.started_at);
-    const end = event.ended_at ? locale.formatTime(event.ended_at) : "now";
+    const end = event.ended_at ? locale.formatTime(event.ended_at) : trUI("now");
     return `${start}–${end}`;
 };
 
@@ -306,10 +306,10 @@ const _weekLabel = weekStart => {
     const d = new Date(`${weekStart}T00:00:00Z`);
     const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
     const week = Math.ceil((((d - yearStart)/86400000) + yearStart.getUTCDay() + 1) / 7);
-    return `Week ${week}`;
+    return trUI`Week ${week}`;
 };
 
 const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {day: "numeric", month: "short"});
+    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {day: "numeric", month: "short"});
     return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 6))}`;
 };

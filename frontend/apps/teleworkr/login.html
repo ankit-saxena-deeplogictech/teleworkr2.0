@@ -88,7 +88,7 @@ div.langbox {
 {{{APP_CONSTANTS.MOBILE_MEDIA_QUERY_PORTRAIT_END}}}
 
 <!doctype html>
-<html>
+<html lang="{{lang}}">
 <head>
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
@@ -125,22 +125,20 @@ div.langbox {
 <body>
 <div class="login">
 	<div class="hero">
-		<div class="mark"><img src="./img/logo.svg" alt=""><span>TeleWorkr <span class="t3">by Tekmonks</span></span></div>
-		<h1>All-in-one digital office for remote work.</h1>
-		<p class="sub">The features of a physical office, replicated — accountability,
-			connectivity, communication and transparency — in one product rather than nine.</p>
-		<div class="trust"><span>Zero Trust</span><span>No VPN</span><span>AES-256</span><span>ISO 9001:2016</span></div>
+		<div class="mark"><img src="./img/logo.svg" alt=""><span>TeleWorkr <span class="t3">{{i18n.ByTekmonks}}</span></span></div>
+		<h1>{{i18n.Hero}}</h1>
+		<p class="sub">{{i18n.Tagline}}</p>
+		<div class="trust"><span>{{i18n.ZeroTrust}}</span><span>{{i18n.NoVPN}}</span><span>AES-256</span><span>ISO 9001:2016</span></div>
 	</div>
 
 	<div class="panel" id="lgbox" role="button" tabindex="0">
-		<h2>Welcome back</h2>
-		<p class="lead">Your organisation uses <b>Tekmonks</b> for identity. Password sign-in
-			is available only to break-glass administrators.</p>
-		<button class="cta" aria-label="Sign in with Tekmonks">
-			<img src="./img/tkmlogodark.svg" alt=""> Continue with Tekmonks
+		<h2>{{i18n.Welcome}}</h2>
+		<p class="lead">{{i18n.IdentityNote}}</p>
+		<button class="cta" aria-label="{{i18n.LoginMsg}}">
+			<img src="./img/tkmlogodark.svg" alt=""> {{i18n.SignIn}}
 		</button>
 		{{#url._error}}<span class="error">{{i18n.LoginFailed}}</span>{{/url._error}}
-		<p class="note">Zero Trust · phishing-resistant MFA · biometrics supported</p>
+		<p class="note">{{i18n.TrustNote}}</p>
 	</div>
 </div>
 
@@ -150,7 +148,7 @@ div.langbox {
 		<span class="langsel" onclick="monkshu_env.apps[APP_CONSTANTS.APP_NAME].language.changeLanguage('hi')">हिंदी</span>
 		<span class="langsel" onclick="monkshu_env.apps[APP_CONSTANTS.APP_NAME].language.changeLanguage('ja')">日本語</span>
 	</span>
-	<span>© 2026 Tekmonks · Privacy · Status</span>
+	<span>© 2026 Tekmonks · {{i18n.Privacy}} · {{i18n.Status}}</span>
 </div>
 
 </body>

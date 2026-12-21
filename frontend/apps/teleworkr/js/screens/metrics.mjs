@@ -9,6 +9,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -38,9 +39,9 @@ async function _view() {
     root.innerHTML = `<div class="page tr">
         <div class="row wrap" style="gap:6px">
             <input class="inp" id="mt-from" type="date" value="${states.esc(state.fromDate)}">
-            <span class="sm t3">to</span>
+            <span class="sm t3">${trUI("to")}</span>
             <input class="inp" id="mt-to" type="date" value="${states.esc(state.toDate)}">
-            <button class="btn" data-mt="rollup">Retention rollup…</button>
+            <button class="btn" data-mt="rollup">${trUI("Retention rollup…")}</button>
         </div>
         <div id="mt-view"></div>
     </div>`;
@@ -59,8 +60,8 @@ async function _load() {
         state.summary = result;
         _renderSummary(view);
     } catch (err) {
-        view.innerHTML = states.error({title: "Couldn't load metrics", what: err.message,
-            safe: "Nothing was changed.", reference: `A10-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        view.innerHTML = states.error({title: trUI("Couldn't load metrics"), what: err.message,
+            safe: trUI("Nothing was changed."), reference: `A10-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _load()});
     }
 }
@@ -70,36 +71,36 @@ function _renderSummary(view) {
     const card = (title, body) => `<div class="tr-panel"><div class="up t3">${states.esc(title)}</div>${body}</div>`;
 
     view.innerHTML = `<div class="tr-panels">
-        ${card("Time to first clock-in", s.time_to_first_clockin.sample_size ?
-            `<div class="sm">Median ${_secs(s.time_to_first_clockin.median_seconds)} · ${s.time_to_first_clockin.sample_size} activation(s)</div>` :
-            `<div class="tr-empty">No activations in range.</div>`)}
+        ${card(trUI("Time to first clock-in"), s.time_to_first_clockin.sample_size ?
+            `<div class="sm">${trUI`Median ${_secs(s.time_to_first_clockin.median_seconds)} · ${s.time_to_first_clockin.sample_size} activation(s)`}</div>` :
+            `<div class="tr-empty">${trUI("No activations in range.")}</div>`)}
 
-        ${card("Timer vs. reconstructed", s.timer_vs_reconstructed.total ?
+        ${card(trUI("Timer vs. reconstructed"), s.timer_vs_reconstructed.total ?
             Object.entries(s.timer_vs_reconstructed.by_source).map(([source, count]) =>
                 `<div class="sm">${states.esc(source)} — ${count} (${_pct(count/s.timer_vs_reconstructed.total)})</div>`).join("") :
-            `<div class="tr-empty">No time entries in range.</div>`)}
+            `<div class="tr-empty">${trUI("No time entries in range.")}</div>`)}
 
-        ${card("Timesheet edits after submission", s.post_submit_edit_rate.sample_size ?
-            `<div class="sm">${_pct(s.post_submit_edit_rate.rate)} of ${s.post_submit_edit_rate.sample_size} edit(s)</div>` :
-            `<div class="tr-empty">No edits in range.</div>`)}
+        ${card(trUI("Timesheet edits after submission"), s.post_submit_edit_rate.sample_size ?
+            `<div class="sm">${trUI`${_pct(s.post_submit_edit_rate.rate)} of ${s.post_submit_edit_rate.sample_size} edit(s)`}</div>` :
+            `<div class="tr-empty">${trUI("No edits in range.")}</div>`)}
 
-        ${card("Median approval latency", s.median_approval_latency_seconds.sample_size ?
-            `<div class="sm">${_secs(s.median_approval_latency_seconds.median_seconds)} · ${s.median_approval_latency_seconds.sample_size} decision(s)</div>` :
-            `<div class="tr-empty">No decisions in range.</div>`)}
+        ${card(trUI("Median approval latency"), s.median_approval_latency_seconds.sample_size ?
+            `<div class="sm">${trUI`${_secs(s.median_approval_latency_seconds.median_seconds)} · ${s.median_approval_latency_seconds.sample_size} decision(s)`}</div>` :
+            `<div class="tr-empty">${trUI("No decisions in range.")}</div>`)}
 
-        ${card("Median blocked duration", s.median_blocked_duration_seconds.sample_size ?
-            `<div class="sm">${_secs(s.median_blocked_duration_seconds.median_seconds)} · ${s.median_blocked_duration_seconds.sample_size} unblock(s)</div>` :
-            `<div class="tr-empty">No unblocks in range.</div>`)}
+        ${card(trUI("Median blocked duration"), s.median_blocked_duration_seconds.sample_size ?
+            `<div class="sm">${trUI`${_secs(s.median_blocked_duration_seconds.median_seconds)} · ${s.median_blocked_duration_seconds.sample_size} unblock(s)`}</div>` :
+            `<div class="tr-empty">${trUI("No unblocks in range.")}</div>`)}
 
-        ${card("Wellbeing mute rate", s.wellbeing_mute_rate.shown ?
-            `<div class="sm">${_pct(s.wellbeing_mute_rate.rate)} of ${s.wellbeing_mute_rate.shown} shown</div>` :
-            `<div class="tr-empty">No signals shown in range.</div>`)}
+        ${card(trUI("Wellbeing mute rate"), s.wellbeing_mute_rate.shown ?
+            `<div class="sm">${trUI`${_pct(s.wellbeing_mute_rate.rate)} of ${s.wellbeing_mute_rate.shown} shown`}</div>` :
+            `<div class="tr-empty">${trUI("No signals shown in range.")}</div>`)}
 
-        ${card("Pages inside their review window", s.pages_in_review_window.total_published ?
-            `<div class="sm">${_pct(s.pages_in_review_window.rate)} — ${s.pages_in_review_window.in_window} of ${s.pages_in_review_window.total_published} published page(s)</div>` :
-            `<div class="tr-empty">No published pages.</div>`)}
+        ${card(trUI("Pages inside their review window"), s.pages_in_review_window.total_published ?
+            `<div class="sm">${trUI`${_pct(s.pages_in_review_window.rate)} — ${s.pages_in_review_window.in_window} of ${s.pages_in_review_window.total_published} published page(s)`}</div>` :
+            `<div class="tr-empty">${trUI("No published pages.")}</div>`)}
 
-        ${card("Weekly active use of the overlap board", `<div class="tr-empty">${states.esc(s.weekly_overlap_board_use.note)}</div>`)}
+        ${card(trUI("Weekly active use of the overlap board"), `<div class="tr-empty">${states.esc(trUI(s.weekly_overlap_board_use.note))}</div>`)}
     </div>
     <div id="mt-rollup" class="sm t3" style="margin-top:10px"></div>`;
 }
@@ -109,12 +110,12 @@ async function _rollup() {
     if (!result) return;
     state.retentionPreview = result;
     const box = state.root.querySelector("#mt-rollup");
-    box.innerHTML = `${result.rows_to_aggregate} raw row(s) older than ${states.esc(result.cutoff_date)} would be rolled up and dropped.
-        ${result.rows_to_aggregate ? `<button class="btn" data-mt="execute">Run it</button>` : ""}`;
+    box.innerHTML = trUI`${result.rows_to_aggregate} raw row(s) older than ${states.esc(result.cutoff_date)} would be rolled up and dropped.
+        ${result.rows_to_aggregate ? `<button class="btn" data-mt="execute">${trUI("Run it")}</button>` : ""}`;
     box.querySelector("[data-mt=\"execute\"]")?.addEventListener("click", async _ => {
         const executed = await _rest("execute_retention_run", {});
         if (!executed) return;
-        box.innerHTML = `Rolled up ${executed.rows_aggregated} row(s).`;
+        box.innerHTML = trUI`Rolled up ${executed.rows_aggregated} row(s).`;
     });
 }
 
@@ -128,7 +129,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

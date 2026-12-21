@@ -1,10 +1,11 @@
 /** A3 command grammar. Parsing never executes a write or creates a task. */
+import {trUI} from "../../js/messages.mjs";
 export const actions = {
-    clock: {label: "Clock in", hint: "Start the timer", surface: "day", capability: "time.read_own"},
-    focus: {label: "Block focus time", hint: "Choose a slot on your calendar", surface: "calendar"},
-    leave: {label: "Request leave", hint: "Choose dates and a leave type", surface: "leave"},
-    log: {label: "Log time", hint: "Enter a duration or try “log 30m to 1042”", surface: "timesheet", capability: "time.read_own"},
-    submit: {label: "Submit timesheet", hint: "Submit this week’s time entries", surface: "timesheet", capability: "time.read_own"}
+    clock: {label: trUI("Clock in"), hint: trUI("Start the timer"), surface: "day", capability: "time.read_own"},
+    focus: {label: trUI("Block focus time"), hint: trUI("Choose a slot on your calendar"), surface: "calendar"},
+    leave: {label: trUI("Request leave"), hint: trUI("Choose dates and a leave type"), surface: "leave"},
+    log: {label: trUI("Log time"), hint: trUI("Enter a duration or try “log 30m to 1042”"), surface: "timesheet", capability: "time.read_own"},
+    submit: {label: trUI("Submit timesheet"), hint: trUI("Submit this week’s time entries"), surface: "timesheet", capability: "time.read_own"}
 };
 
 export function localDate(days=0) {

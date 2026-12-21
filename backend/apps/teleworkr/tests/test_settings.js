@@ -14,6 +14,8 @@ const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const clock = require(`${TELEWORKR_CONSTANTS.LIBDIR}/clock.js`);
+const settings = require(`${TELEWORKR_CONSTANTS.APIDIR}/settings.js`);
+const shell = require(`${TELEWORKR_CONSTANTS.APIDIR}/shell.js`);
 
 let passed = 0, failed = 0;
 
@@ -38,6 +40,7 @@ exports.runTestsAsync = async function(argv) {
         w = await _buildWorld();
         await _testProfile(w);
         await _testConfirmBeforeSwitch(w);
+        await _testLanguage(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  settings tests threw: ${err}\n`); LOG.error(`Settings tests threw: ${err.stack}`);
     } finally {
@@ -65,6 +68,35 @@ async function _testProfile(w) {
     _check("updating only display_name leaves home_timezone and email untouched",
         unchangedEmail.home_timezone == "Asia/Kolkata" && unchangedEmail.email == reread.email,
         JSON.stringify(unchangedEmail));
+}
+
+async function _testLanguage(w) {
+    const account = {org: w.org_id, id: `alice.settings.${w.stamp}@example.invalid`};
+    const bootstrap = extra => shell.doService({...account, op: "bootstrap", ...extra});
+    const save = (language, extra) => settings.doService({...account, op: "set_language", language, ...extra});
+    _check("an unset preference lets the shell keep the login choice", (await bootstrap()).language === null);
+    for (const language of ["hi", "en", "ja"]) {
+        const saved = await save(language, {person_id: w.bob});
+        _check(`the caller's ${language} selection survives a fresh bootstrap`, saved.result &&
+            saved.language === language && (await bootstrap()).language === language);
+    }
+    _check("a supplied person id cannot change another account",
+        (await bootstrap({id: `bob.settings.${w.stamp}@example.invalid`})).language === null);
+    _check("unknown languages do not overwrite the last supported choice",
+        !(await save("fr")).result && !(await save(["en"])).result && (await bootstrap()).language === "ja");
+    const other = await spine.createOrgAsync({name: "Other language workspace"});
+    try {
+        const foreign = {org: other.org_id};
+        _check("an account without employment cannot save a preference", !(await save("en", foreign)).result);
+        await spine.recordEmploymentAsync({org_id: other.org_id, person_id: w.alice, status: "active",
+            jurisdiction: "GB", contract_type: "employee", valid_from: "2026-01-01", source: "manual"});
+        _check("one person's organisations keep separate choices", (await bootstrap(foreign)).language === null &&
+            (await save("hi", foreign)).result && (await bootstrap(foreign)).language === "hi" &&
+            (await bootstrap()).language === "ja");
+    } finally {
+        for (const table of ["language_preference", "employment", "org"])
+            await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [other.org_id]);
+    }
 }
 
 async function _testConfirmBeforeSwitch(w) {
@@ -105,7 +137,7 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["clock_preference", "role_capability", "role", "capability_grant", "employment"])
+    for (const table of ["language_preference", "clock_preference", "role_capability", "role", "capability_grant", "employment"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
     for (const who of ["alice", "bob"])

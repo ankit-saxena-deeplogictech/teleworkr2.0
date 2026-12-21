@@ -101,6 +101,8 @@ const REGISTER = Object.freeze({
         note: "A scheduled run's record — previewable before it executes, batch-tagged and reversible after."},
     notification: {shape: SHAPES.APPEND_ONLY, erasure: ERASURE.ERASE, keep: "90d", anchor: ANCHORS.NONE,
         note: "The A9 spine's history: catalogue-gated, window-routed, with the recipient's volume applied."},
+    language_preference: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
+        note: "The recipient's language for the interface and messages in one organisation."},
     notification_setting: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
         note: "The recipient's volume control, per catalogue category — never per module."},
     notification_read: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,

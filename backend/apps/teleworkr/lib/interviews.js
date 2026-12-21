@@ -189,7 +189,8 @@ exports.notifyAsync = async function(panel, cancelled=false) {
     for (const recipient_person_id of new Set(cancelled ? [...ids, scheduled_by] : ids)) {
         try {
             await notifications.notifyAsync({org_id, recipient_person_id, category, object_ref: meeting_id,
-                payload: {meeting_id, starts_at, ends_at, title}});
+                payload: {meeting_id, starts_at, ends_at, title,
+                    interview_event: cancelled ? "cancelled" : panel.calendar_sequence ? "moved" : "booked"}});
         } catch {LOG.error("Interview saved but a panel notification could not be delivered.");}
     }
 };

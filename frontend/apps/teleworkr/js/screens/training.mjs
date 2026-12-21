@@ -15,6 +15,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -45,9 +46,9 @@ export async function render(root) {
 async function _view() {
     clearInterval(state.ticker);
     const root = state.root;
-    const tabs = [["catalogue", "Training"], ["certificates", "My certificates"],
-        ...(state.canTrack ? [["track", "Assign & track"]] : []),
-        ...(state.canPublish ? [["courses", "Courses"]] : [])];
+    const tabs = [["catalogue", trUI("Training")], ["certificates", trUI("My certificates")],
+        ...(state.canTrack ? [["track", trUI("Assign & track")]] : []),
+        ...(state.canPublish ? [["courses", trUI("Courses")]] : [])];
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">${tabs.map(([id, label]) =>
             `<button class="tr-tab${state.tab == id ? " on" : ""}" data-tr="tab" data-tab="${id}">${label}</button>`).join("")}
@@ -67,8 +68,8 @@ async function _view() {
         if (state.tab == "courses") return await _courses(view);
         return await _catalogue(view);
     } catch (err) {
-        view.innerHTML = states.error({title: "Couldn't load training",
-            what: err.message, safe: "Nothing you have recorded is affected.",
+        view.innerHTML = states.error({title: trUI("Couldn't load training"),
+            what: err.message, safe: trUI("Nothing you have recorded is affected."),
             reference: `P-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _view()});
     }
@@ -82,19 +83,19 @@ async function _catalogue(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 4})}</div>`;
     const response = await _rest("catalogue");
     if (!Array.isArray(response?.required) || !Array.isArray(response?.recommended))
-        throw new Error("The course catalogue is unavailable. Try again.");
+        throw new Error(trUI("The course catalogue is unavailable. Try again."));
 
     root.innerHTML = `
         <div class="row wrap" style="gap:8px">
-            <h2 class="grow">Training catalogue</h2>
-            <div role="group" aria-label="Course filter" class="row wrap">
+            <h2 class="grow">${trUI("Training catalogue")}</h2>
+            <div role="group" aria-label="${trUI("Course filter")}" class="row wrap">
                 ${["All", "Required", "Recommended"].map(label =>
-                    `<button class="btn sm" data-filter="${label.toLowerCase()}">${label}</button>`).join("")}
+                    `<button class="btn sm" data-filter="${label.toLowerCase()}">${trUI(label)}</button>`).join("")}
             </div>
-            <input type="search" class="inp" aria-label="Search courses" placeholder="Search courses"
+            <input type="search" class="inp" aria-label="${trUI("Search courses")}" placeholder="${trUI("Search courses")}"
                 value="${states.esc(state.search)}">
         </div>
-        <div class="tr-note">Training counts as paid working time and appears on your timesheet.</div>
+        <div class="tr-note">${trUI("Training counts as paid working time and appears on your timesheet.")}</div>
         <div class="tr-band" data-catalogue aria-live="polite"></div>`;
     const results = root.querySelector("[data-catalogue]");
     const filters = root.querySelectorAll("[data-filter]");
@@ -112,11 +113,11 @@ async function _catalogue(root) {
                 <div class="tr-band-title"><span class="code">${title}</span>
                     <span class="sm t2">${items.length}</span></div>
                 ${items.length ? items.map(courseCard[key]).join("") :
-                    `<div class="tr-empty">${query ? "No matching courses." : empty}</div>`}
+                    `<div class="tr-empty">${query ? trUI("No matching courses.") : empty}</div>`}
             </section>`;
         };
-        results.innerHTML = band("required", "Required of you", "No required courses are assigned to you.") +
-            band("recommended", "Recommended for you", "No recommendations are available right now.");
+        results.innerHTML = band("required", trUI("Required of you"), trUI("No required courses are assigned to you.")) +
+            band("recommended", trUI("Recommended for you"), trUI("No recommendations are available right now."));
         courseCard.wire(results, code => {state.course = code; state.player = null; _view();});
     }
     for (const button of filters) button.onclick = () => {state.filter = button.dataset.filter; update();};
@@ -131,40 +132,40 @@ async function _catalogue(root) {
 async function _courseDetail(root, code) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 4})}</div>`;
     const response = await _rest("course", {course_code: code});
-    if (!response) throw new Error("The selected course could not be loaded.");
+    if (!response) throw new Error(trUI("The selected course could not be loaded."));
     const course = response.course, policy = response.policy;
     const startedSomething = response.modules.some(module => module.state != "not_started");
 
     root.innerHTML = `
-        <button class="tr-back" data-tr="back">← Training</button>
+        <button class="tr-back" data-tr="back">${trUI("← Training")}</button>
         <div class="tr-card">
             <div class="tr-card-top">
                 <div class="grow"><h2>${states.esc(course.title)}</h2>
-                    <p class="t2 sm">v${course.version} · ${response.modules.length} modules · ~${course.minutes}m${
-                        course.validity_years ? ` · certificate valid ${course.validity_years}y` : ""}</p></div>
-                ${course.state == "passed" ? `<span class="cc-pass">Passed</span>` :
-                    `<button class="btn pri" data-tr="begin">${startedSomething ? "Resume" : "Start"}</button>`}
+                    <p class="t2 sm">${trUI`v${course.version} · ${response.modules.length} modules · ~${course.minutes}m${
+                        course.validity_years ? trUI` · certificate valid ${course.validity_years}y` : ""}`}</p></div>
+                ${course.state == "passed" ? `<span class="cc-pass">${trUI("Passed")}</span>` :
+                    `<button class="btn pri" data-tr="begin">${startedSomething ? trUI("Resume") : trUI("Start")}</button>`}
             </div>
             <div class="tr-panels">
                 <div class="tr-panel">
-                    <div class="up t3">Modules</div>
+                    <div class="up t3">${trUI("Modules")}</div>
                     ${response.modules.map(module => `<div class="tr-module s-${module.state}">
                         <span class="tr-module-dot"></span>
                         <span class="grow">${states.esc(module.title)}</span>
-                        <span class="sm t3">${module.questions?.length ? `${module.questions.length} questions · ` : ""}~${module.minutes}m</span>
+                        <span class="sm t3">${module.questions?.length ? trUI`${module.questions.length} questions · ` : ""}~${module.minutes}m</span>
                     </div>`).join("")}
                 </div>
                 <div class="tr-panel">
-                    <div class="up t3">Before you begin</div>
-                    <p class="t2 sm">${states.esc(response.time_policy)}</p>
-                    ${policy.pass_mark ? `<p class="sm"><b>Pass mark ${states.esc(policy.pass_mark)}%.</b> ${states.esc(policy.attempts)}</p>` :
-                        `<p class="sm">Read-and-acknowledge — completing each module is the pass.</p>`}
-                    ${policy.failure ? `<p class="sm" style="margin-top:6px">${states.esc(policy.failure)}</p>` : ""}
+                    <div class="up t3">${trUI("Before you begin")}</div>
+                    <p class="t2 sm">${states.esc(trUI(response.time_policy))}</p>
+                    ${policy.pass_mark ? `<p class="sm"><b>${trUI`Pass mark ${states.esc(policy.pass_mark)}%.`}</b> ${states.esc(trUI(policy.attempts))}</p>` :
+                        `<p class="sm">${trUI("Read-and-acknowledge — completing each module is the pass.")}</p>`}
+                    ${policy.failure ? `<p class="sm" style="margin-top:6px">${states.esc(trUI(policy.failure))}</p>` : ""}
                 </div>
                 <div class="tr-panel">
-                    <div class="up t3">What your lead sees</div>
-                    ${response.lead_sees.map(item => `<p class="sm" style="margin-top:4px">✓ ${states.esc(item)}</p>`).join("")}
-                    ${response.lead_never_sees.map(item => `<p class="sm t3" style="margin-top:4px">✕ ${states.esc(item)}</p>`).join("")}
+                    <div class="up t3">${trUI("What your lead sees")}</div>
+                    ${response.lead_sees.map(item => `<p class="sm" style="margin-top:4px">✓ ${states.esc(trUI(item))}</p>`).join("")}
+                    ${response.lead_never_sees.map(item => `<p class="sm t3" style="margin-top:4px">✕ ${states.esc(trUI(item))}</p>`).join("")}
                 </div>
             </div>
         </div>`;
@@ -202,9 +203,9 @@ async function _player(root) {
     root.innerHTML = `
         <div class="tr-player">
             <div class="tr-player-head">
-                <button class="tr-back" data-tr="exit">Save & exit</button>
+                <button class="tr-back" data-tr="exit">${trUI("Save & exit")}</button>
                 <div class="grow"><div class="up t3">${states.esc(course.title)}</div>
-                    <div class="sm">Module ${currentIndex+1} of ${modules.length} · ${states.esc(current.title)}</div></div>
+                    <div class="sm">${trUI`Module ${currentIndex+1} of ${modules.length} · ${states.esc(current.title)}`}</div></div>
                 <span class="mono" data-tr="elapsed">00:00</span>
             </div>
             <div class="tr-bar"><span id="tr-bar-fill"></span></div>
@@ -213,9 +214,9 @@ async function _player(root) {
                     `<div style="margin-bottom:14px">${questionCard.render({id: question.id, text: question.text,
                         type: question.type, options: question.options, required: false, free_text: false},
                         {index: i+1, skipAllowed: false})}</div>`).join("")
-                    : `<div class="tr-empty">This module has no questions — reading it completes it.</div>`}
-                ${questions.length ? `<button class="btn pri" data-tr="check">Check answers</button>` :
-                    `<button class="btn pri" data-tr="complete-module">Complete module & log time</button>`}
+                    : `<div class="tr-empty">${trUI("This module has no questions — reading it completes it.")}</div>`}
+                ${questions.length ? `<button class="btn pri" data-tr="check">${trUI("Check answers")}</button>` :
+                    `<button class="btn pri" data-tr="complete-module">${trUI("Complete module & log time")}</button>`}
                 <div class="tr-feedback" id="tr-feedback"></div>
             </div>
         </div>`;
@@ -244,14 +245,13 @@ async function _player(root) {
                 answers, elapsed_seconds: elapsedSeconds, client_event_id: crypto.randomUUID()});
             if (!attempt) return;
             if (attempt.passed) {
-                feedback.innerHTML = `<div class="tr-pass">Passed — ${attempt.score}%.
-                    Complete the module to log the time on your timesheet.</div>
-                    <button class="btn pri" data-tr="complete-module">Complete module & log time</button>`;
+                feedback.innerHTML = `<div class="tr-pass">${trUI`Passed — ${attempt.score}%.
+                    Complete the module to log the time on your timesheet.`}</div>
+                    <button class="btn pri" data-tr="complete-module">${trUI("Complete module & log time")}</button>`;
                 feedback.querySelector("[data-tr=\"complete-module\"]").addEventListener("click",
                     _ => _completeModule(code, moduleId));
-            } else feedback.innerHTML = `<div class="tr-fail">Not passed.
-                <b>Revisit the topic — ${states.esc(current.title)}.</b> Retry as often as you like;
-                only your passing attempt is recorded.</div>`;
+            } else feedback.innerHTML = `<div class="tr-fail">${trUI("Not passed.")}
+                <b>${trUI`Revisit the topic — ${states.esc(current.title)}.`}</b> ${trUI("Retry as often as you like;\n                only your passing attempt is recorded.")}</div>`;
         });
     } else root.querySelector("[data-tr=\"complete-module\"]").addEventListener("click",
         _ => _completeModule(code, moduleId));
@@ -262,7 +262,7 @@ async function _completeModule(code, moduleId) {
     const done = await _rest("complete_module", {course_code: code, module_id: moduleId,
         elapsed_seconds: elapsedSeconds, client_event_id: crypto.randomUUID()});
     if (!done) return;
-    states.toast({message: `Module complete — ${_ms(elapsedSeconds)} logged under training.`});
+    states.toast({message: trUI`Module complete — ${_ms(elapsedSeconds)} logged under training.`});
 
     const detail = await _rest("course", {course_code: code});
     if (detail) {
@@ -277,7 +277,7 @@ async function _completeModule(code, moduleId) {
         const certificate = await _rest("pass_course", {course_code: code});
         if (!certificate) return;
         state.player = null;
-        states.toast({message: `Passed — certificate ${certificate.verification_code} issued.`});
+        states.toast({message: trUI`Passed — certificate ${certificate.verification_code} issued.`});
         return await _view();
     }
     state.player = null; await _view();
@@ -296,13 +296,12 @@ async function _certificates(root) {
     root.innerHTML = `
         <div class="tr-card">
             <div class="tr-card-top">
-                <div class="grow"><div class="up t3">Certificates</div>
-                    <p class="sm">A certificate is a record — the PDF is rendered from it on demand.
-                    Expiry is warned at 90, 30 and 7 days; expired records stay in history.</p></div>
-                <button class="btn" data-tr="export">Export my record</button>
+                <div class="grow"><div class="up t3">${trUI("Certificates")}</div>
+                    <p class="sm">${trUI("A certificate is a record — the PDF is rendered from it on demand.\n                    Expiry is warned at 90, 30 and 7 days; expired records stay in history.")}</p></div>
+                <button class="btn" data-tr="export">${trUI("Export my record")}</button>
             </div>
             ${rows.length ? rows.map(certificateRow.render).join("") :
-                `<div class="tr-empty">No certificates yet. Passing a course issues the first one.</div>`}
+                `<div class="tr-empty">${trUI("No certificates yet. Passing a course issues the first one.")}</div>`}
         </div>`;
     certificateRow.wire(root, {
         view: id => _printCertificate(rows.find(row => row.certificate_id == id)),
@@ -317,27 +316,27 @@ async function _verify(row) {
         {op: "verify", code: row.verification_code}, true);}
     catch {response = null;}
     states.toast({message: response?.result && response.exists ?
-        `Code verifies: ${row.title} v${row.version}, ${response.state}.` :
-        "That code does not verify.", ms: 8000});
+        trUI`Code verifies: ${row.title} v${row.version}, ${response.state}.` :
+        trUI("That code does not verify."), ms: 8000});
 }
 
 function _printCertificate(row) {
     if (!row) return;
     const win = window.open("", "_blank");
     if (!win) return;
-    win.document.write(`<!doctype html><html><head><title>Certificate — ${row.title}</title>
+    win.document.write(`<!doctype html><html><head><title>${trUI`Certificate — ${row.title}`}</title>
         <style>body{font-family:Georgia,serif;max-width:720px;margin:40px auto;padding:0 20px;color:#111}
         h1{font-size:26px}.rule{border-top:1px solid #ccc;margin:24px 0}.mono{font-family:monospace}
         .muted{color:#555}</style></head><body>
-        <h1>TeleWorkr — Certificate</h1>
-        <p class="muted">This certificate is rendered from the training record, not stored as a file.</p>
+        <h1>${trUI("TeleWorkr — Certificate")}</h1>
+        <p class="muted">${trUI("This certificate is rendered from the training record, not stored as a file.")}</p>
         <div class="rule"></div>
-        <p><b>Course:</b> ${row.title} (v${row.version})</p>
-        <p><b>Issued:</b> ${new Date(row.issued_at*1000).toLocaleDateString(undefined,
+        <p><b>${trUI("Course:")}</b> ${row.title} (v${row.version})</p>
+        <p><b>${trUI("Issued:")}</b> ${new Date(row.issued_at*1000).toLocaleDateString(uiLanguage,
             {year:"numeric", month:"long", day:"numeric"})}</p>
-        <p><b>Expires:</b> ${row.expires_on || "does not expire"}</p>
+        <p><b>${trUI("Expires:")}</b> ${row.expires_on || trUI("does not expire")}</p>
         <div class="rule"></div>
-        <p class="mono">Verification code: ${row.verification_code}</p>
+        <p class="mono">${trUI`Verification code: ${row.verification_code}`}</p>
         <script>window.print()</script></body></html>`);
     win.document.close();
 }
@@ -350,7 +349,7 @@ async function _export() {
     link.href = URL.createObjectURL(blob);
     link.download = `teleworkr-training-record-${new Date().toISOString().substring(0, 10)}.json`;
     link.click(); URL.revokeObjectURL(link.href);
-    states.toast({message: "Training record exported — it leaves with you, which is the point."});
+    states.toast({message: trUI("Training record exported — it leaves with you, which is the point.")});
 }
 
 // ---------------------------------------------------------------------------
@@ -364,50 +363,49 @@ async function _track(root) {
 
     root.innerHTML = `
         <div class="tr-summary">
-            <span class="chip">${board.summary.assigned} assigned</span>
-            <span class="chip">${board.summary.complete} complete</span>
-            <span class="chip warn">${board.summary.overdue} overdue</span>
-            <span class="chip">${board.summary.certificates_expiring} certificates expiring</span>
+            <span class="chip">${trUI`${board.summary.assigned} assigned`}</span>
+            <span class="chip">${trUI`${board.summary.complete} complete`}</span>
+            <span class="chip warn">${trUI`${board.summary.overdue} overdue`}</span>
+            <span class="chip">${trUI`${board.summary.certificates_expiring} certificates expiring`}</span>
         </div>
         <div class="tr-card">
-            <div class="up t3">Overdue — by name, and only this</div>
+            <div class="up t3">${trUI("Overdue — by name, and only this")}</div>
             ${board.overdue.length ? board.overdue.map(row => `
                 <div class="tr-track-row">
                     <span class="grow"><b>${states.esc(row.name)}</b> · ${states.esc(row.course_code)}</span>
                     <span class="sm t3">${states.esc(row.reason)}${row.source_rule ? ` · ${states.esc(row.source_rule)}` : ""}</span>
-                    <span class="sm ${row.state == "overdue" ? "late" : ""}">due ${states.esc(row.effective_due)}${
-                        row.leave_days ? ` · ${row.leave_days}d leave` : ""}</span>
+                    <span class="sm ${row.state == "overdue" ? "late" : ""}">${trUI`due ${states.esc(row.effective_due)}${
+                        row.leave_days ? trUI` · ${row.leave_days}d leave` : ""}`}</span>
                 </div>`).join("") :
-                `<div class="tr-empty">Fully compliant. Said plainly, not as an empty table.</div>`}
+                `<div class="tr-empty">${trUI("Fully compliant. Said plainly, not as an empty table.")}</div>`}
         </div>
         <div class="tr-card">
-            <div class="up t3">Certificates expiring</div>
+            <div class="up t3">${trUI("Certificates expiring")}</div>
             ${board.expiring.length ? board.expiring.map(row => `
                 <div class="tr-track-row"><span class="grow"><b>${states.esc(row.name)}</b> · ${states.esc(row.course_code)}</span>
-                    <span class="sm warn">in ${row.days_left} days</span></div>`).join("") :
-                `<div class="tr-empty">Nothing expiring soon.</div>`}
+                    <span class="sm warn">${trUI`in ${row.days_left} days`}</span></div>`).join("") :
+                `<div class="tr-empty">${trUI("Nothing expiring soon.")}</div>`}
         </div>
         <div class="tr-card">
-            <div class="up t3">Assign — the exception, not the rule</div>
-            <p class="sm t2">Rule-based assignment lands with the day-one checklist. A manual
-                assignment carries a reason the person can see.</p>
+            <div class="up t3">${trUI("Assign — the exception, not the rule")}</div>
+            <p class="sm t2">${trUI("Rule-based assignment lands with the day-one checklist. A manual\n                assignment carries a reason the person can see.")}</p>
             <div class="row wrap" style="margin-top:10px">
-                <input class="inp" id="tr-assign-course" placeholder="course code" style="width:130px">
-                <input class="inp" id="tr-assign-person" placeholder="person id" style="width:200px">
+                <input class="inp" id="tr-assign-course" placeholder="${trUI("course code")}" style="width:130px">
+                <input class="inp" id="tr-assign-person" placeholder="${trUI("person id")}" style="width:200px">
                 <input class="inp" id="tr-assign-due" type="date" style="width:150px">
-                <input class="inp grow" id="tr-assign-reason" placeholder="reason — shown to the person" style="min-width:220px">
-                <button class="btn pri" data-tr="assign">Assign</button>
+                <input class="inp grow" id="tr-assign-reason" placeholder="${trUI("reason — shown to the person")}" style="min-width:220px">
+                <button class="btn pri" data-tr="assign">${trUI("Assign")}</button>
             </div>
         </div>`;
 
     root.querySelector("[data-tr=\"assign\"]").addEventListener("click", async _ => {
         const due = root.querySelector("#tr-assign-due").value;
         const reason = root.querySelector("#tr-assign-reason").value.trim();
-        if (!due || !reason) {states.toast({message: "A due date and a visible reason are required."}); return;}
+        if (!due || !reason) {states.toast({message: trUI("A due date and a visible reason are required.")}); return;}
         const assigned = await _rest("assign", {course_code: root.querySelector("#tr-assign-course").value.trim(),
             subject_person_id: root.querySelector("#tr-assign-person").value.trim(),
             due_date: due, reason});
-        if (assigned) {states.toast({message: "Assigned. The reason is visible to the person."}); _track(root);}
+        if (assigned) {states.toast({message: trUI("Assigned. The reason is visible to the person.")}); _track(root);}
     });
 }
 
@@ -418,19 +416,19 @@ async function _track(root) {
 async function _courses(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 3})}</div>`;
     const board = await _rest("manage_list");
-    if (!board) throw new Error("The course list is unavailable.");
+    if (!board) throw new Error(trUI("The course list is unavailable."));
     state.draft = null;
     _renderCourses(root, board);
 }
 
 function _renderCourses(root, board) {
     root.innerHTML = `
-        <div class="row wrap"><h2 class="grow">Courses you manage</h2>
-            <button class="btn pri" data-tr="new">Create New Course</button></div>
+        <div class="row wrap"><h2 class="grow">${trUI("Courses you manage")}</h2>
+            <button class="btn pri" data-tr="new">${trUI("Create New Course")}</button></div>
         ${state.draft ? _courseComposerHtml(state.draft, board) : ""}
         <div class="tr-card" style="padding:0">
             ${board.courses.length ? board.courses.map(_courseRow).join("") :
-                `<div class="tr-empty">No courses published yet.</div>`}
+                `<div class="tr-empty">${trUI("No courses published yet.")}</div>`}
         </div>`;
 
     root.querySelector('[data-tr="new"]').onclick = () => {
@@ -465,12 +463,12 @@ function _renderCourses(root, board) {
 const _courseRow = course => `
     <div class="tr-track-row sv-manage-row" data-course-row="${states.esc(course.course_code)}">
         <span class="grow"><b>${states.esc(course.title)}</b> ·
-            <span class="chip">${states.esc(course.kind)}</span> · v${course.version}</span>
-        <span class="sm t3">${states.esc(course.course_code)} · ${course.modules} module${course.modules == 1 ? "" : "s"} ·
-            ~${course.minutes}m · ${course.validity_years ? `certificate valid ${course.validity_years}y` : "no certificate expiry"} ·
-            ${course.assigned} assigned</span>
+            <span class="chip">${states.esc(statusLabel(course.kind))}</span> · v${course.version}</span>
+        <span class="sm t3">${trUI`${states.esc(course.course_code)} · ${course.modules} module${englishSuffix(course.modules)} ·
+            ~${course.minutes}m · ${course.validity_years ? trUI`certificate valid ${course.validity_years}y` : trUI("no certificate expiry")} ·
+            ${course.assigned} assigned`}</span>
         <span class="sv-manage-actions">
-            <button class="btn sm" data-tr="new-version">New version</button>
+            <button class="btn sm" data-tr="new-version">${trUI("New version")}</button>
         </span>
     </div>`;
 
@@ -488,54 +486,54 @@ function _courseComposerHtml(draft, board) {
     const existing = draft.base;
     return `<div class="tr-card">
         <div class="tr-card-top">
-            <div class="grow"><h2>${existing ? `New version of ${states.esc(existing.title)}` : "Create New Course"}</h2>
-                <p class="sm t2">${existing ? "The current version stays published until you publish your changes." :
-                    "Choose a unique code. Your course will be published as version 1."}</p></div>
-            <button class="btn" data-tr="composer-close">Close</button>
+            <div class="grow"><h2>${existing ? trUI`New version of ${states.esc(existing.title)}` : trUI("Create New Course")}</h2>
+                <p class="sm t2">${existing ? trUI("The current version stays published until you publish your changes.") :
+                    trUI("Choose a unique code. Your course will be published as version 1.")}</p></div>
+            <button class="btn" data-tr="composer-close">${trUI("Close")}</button>
         </div>
-        ${existing ? `<details><summary>Version history (${draft.history.length})</summary>
+        ${existing ? `<details><summary>${trUI`Version history (${draft.history.length})`}</summary>
             ${draft.history.map(row => `<p class="sm">v${row.version} · ${states.esc(row.title)} ·
-                ${new Date(row.published_at * 1000).toISOString().slice(0, 10)}${row.version === existing.version ? " · Published" : ""}</p>`).join("")}
+                ${new Date(row.published_at * 1000).toISOString().slice(0, 10)}${row.version === existing.version ? trUI(" · Published") : ""}</p>`).join("")}
             </details>` : ""}
         <div class="tc-fields">
-            <label>Course title<input class="inp" id="tc-title" value="${states.esc(draft.title)}"></label>
-            <label>Course code<input class="inp" id="tc-code" placeholder="course-code" ${existing ? "readonly" : ""}
+            <label>${trUI("Course title")}<input class="inp" id="tc-title" value="${states.esc(draft.title)}"></label>
+            <label>${trUI("Course code")}<input class="inp" id="tc-code" placeholder="${trUI("course-code")}" ${existing ? "readonly" : ""}
                 value="${states.esc(draft.code)}"></label>
-            <label>Course type<select class="inp" id="tc-kind">${board.kinds.map(kind =>
-                `<option value="${kind}"${draft.kind == kind ? " selected" : ""}>${states.esc(kind)}</option>`).join("")}</select></label>
-            <label>Validity in years<input class="inp" id="tc-validity" type="number" min="1" placeholder="No expiry"
+            <label>${trUI("Course type")}<select class="inp" id="tc-kind">${board.kinds.map(kind =>
+                `<option value="${kind}"${draft.kind == kind ? " selected" : ""}>${states.esc(statusLabel(kind))}</option>`).join("")}</select></label>
+            <label>${trUI("Validity in years")}<input class="inp" id="tc-validity" type="number" min="1" placeholder="${trUI("No expiry")}"
                 value="${states.esc(draft.validity_years)}"></label>
-            <label>Pass mark (%)<input class="inp" id="tc-passmark" type="number" min="1" max="100"
+            <label>${trUI("Pass mark (%)")}<input class="inp" id="tc-passmark" type="number" min="1" max="100"
                 value="${draft.pass_mark}"></label>
         </div>
-        <span class="sm t3">The pass mark applies to modules with questions. Reading completes other modules.</span>
-        <label class="tr-band">Applicable jurisdictions
-            <input class="inp" id="tc-juris" placeholder="Comma-separated codes, for example IN, GB"
+        <span class="sm t3">${trUI("The pass mark applies to modules with questions. Reading completes other modules.")}</span>
+        <label class="tr-band">${trUI("Applicable jurisdictions")}
+            <input class="inp" id="tc-juris" placeholder="${trUI("Comma-separated codes, for example IN, GB")}"
                 value="${states.esc(draft.jurisdictions)}"></label>
-        <div class="row wrap"><span class="t2 sm">Recommended roles</span>
+        <div class="row wrap"><span class="t2 sm">${trUI("Recommended roles")}</span>
             ${Object.keys(draft.roles).map(role => `<label class="build-check">
-                <input type="checkbox" data-tc-role="${states.esc(role)}"${draft.roles[role] ? " checked" : ""}> ${states.esc(role)}</label>`).join("")}
+                <input type="checkbox" data-tc-role="${states.esc(role)}"${draft.roles[role] ? " checked" : ""}> ${states.esc(statusLabel(role))}</label>`).join("")}
         </div>
-        <span class="sm t3">Leave both fields empty to recommend an optional course to everyone.</span>
+        <span class="sm t3">${trUI("Leave both fields empty to recommend an optional course to everyone.")}</span>
 
         ${existing ? `
-        <div class="up t3">Changes to v${existing.version}</div>
+        <div class="up t3">${trUI`Changes to v${existing.version}`}</div>
         <div class="row wrap">
             <select class="inp" id="tc-invalidates">${board.invalidations.map(inv =>
-                `<option value="${inv}"${draft.invalidates == inv ? " selected" : ""}>${states.esc(inv)}</option>`).join("")}</select>
-            ${draft.invalidates == "major" ? `<input class="inp" id="tc-reissue" type="number" min="1" placeholder="reissue in (days)" style="width:170px" value="${draft.reissue_days}">` : ""}
+                `<option value="${inv}"${draft.invalidates == inv ? " selected" : ""}>${states.esc(statusLabel(inv))}</option>`).join("")}</select>
+            ${draft.invalidates == "major" ? `<input class="inp" id="tc-reissue" type="number" min="1" placeholder="${trUI("reissue in (days)")}" style="width:170px" value="${draft.reissue_days}">` : ""}
         </div>
         <span class="sm t3">${draft.invalidates == "none" ?
-            "Typo fix — nobody retakes, certificates stay valid." : draft.invalidates == "minor" ?
-            "Existing certificates stay valid to expiry; new enrolments get this version." :
-            "Every live assignment is superseded and reissued with a fresh due date — everyone told why."}</span>` : ""}
+            trUI("Typo fix — nobody retakes, certificates stay valid.") : draft.invalidates == "minor" ?
+            trUI("Existing certificates stay valid to expiry; new enrolments get this version.") :
+            trUI("Every live assignment is superseded and reissued with a fresh due date — everyone told why.")}</span>` : ""}
 
-        <div class="up t3">Modules</div>
+        <div class="up t3">${trUI("Modules")}</div>
         ${draft.modules.map((module, mi) => _courseModuleHtml(module, mi)).join("")}
-        <button class="btn sm" data-tr="add-module">+ Module</button>
+        <button class="btn sm" data-tr="add-module">${trUI("+ Module")}</button>
 
         <div class="row">
-            <button class="btn pri push" data-tr="publish">${existing ? "Publish new version" : "Publish course"}</button>
+            <button class="btn pri push" data-tr="publish">${existing ? trUI("Publish new version") : trUI("Publish course")}</button>
         </div>
     </div>`;
 }
@@ -543,32 +541,32 @@ function _courseComposerHtml(draft, board) {
 function _courseModuleHtml(module, mi) {
     return `<div class="build-section" data-section="${mi}">
         <div class="row wrap">
-            <span class="t2 sm">Module ${mi + 1}</span>
-            <input class="inp grow" placeholder="Module title" data-mod-title value="${states.esc(module.title)}">
-            <label class="row">Minutes <input class="inp" type="number" min="0" data-mod-minutes value="${module.minutes}" style="width:90px"></label>
-            <button class="btn sm" data-move="-1" ${mi ? "" : "disabled"}>Move up</button>
-            <button class="btn sm" data-move="1" ${mi + 1 < state.draft.modules.length ? "" : "disabled"}>Move down</button>
-            <button class="btn sm" data-tr="remove-module">Remove module</button>
+            <span class="t2 sm">${trUI`Module ${mi + 1}`}</span>
+            <input class="inp grow" placeholder="${trUI("Module title")}" data-mod-title value="${states.esc(module.title)}">
+            <label class="row">${trUI("Minutes")} <input class="inp" type="number" min="0" data-mod-minutes value="${module.minutes}" style="width:90px"></label>
+            <button class="btn sm" data-move="-1" ${mi ? "" : "disabled"}>${trUI("Move up")}</button>
+            <button class="btn sm" data-move="1" ${mi + 1 < state.draft.modules.length ? "" : "disabled"}>${trUI("Move down")}</button>
+            <button class="btn sm" data-tr="remove-module">${trUI("Remove module")}</button>
         </div>
         ${module.questions.map((q, qi) => _courseQuestionHtml(q, mi, qi)).join("")}
-        <button class="btn sm" data-tr="add-question">+ Question</button>
+        <button class="btn sm" data-tr="add-question">${trUI("+ Question")}</button>
     </div>`;
 }
 
 function _courseQuestionHtml(q, mi, qi) {
     return `<div class="build-q" data-qi="${qi}">
         <div class="row wrap">
-            <input class="inp grow" placeholder="Question text" data-q-text value="${states.esc(q.text)}">
-            <button class="btn sm" data-tr="remove-question">Remove</button>
+            <input class="inp grow" placeholder="${trUI("Question text")}" data-q-text value="${states.esc(q.text)}">
+            <button class="btn sm" data-tr="remove-question">${trUI("Remove")}</button>
         </div>
-        ${q.type === "text" ? `<label>Correct answer <input class="inp" data-text-answer value="${states.esc(q.answer)}"></label>` :
+        ${q.type === "text" ? `<label>${trUI("Correct answer")} <input class="inp" data-text-answer value="${states.esc(q.answer)}"></label>` :
         `<div class="build-opts">
             ${q.options.map((option, oi) => `<div class="row" data-oi="${oi}">
-                <label class="build-check"><input type="radio" name="tc-answer-${mi}-${qi}" data-q-answer${q.answer == oi ? " checked" : ""}> correct</label>
-                <input class="inp grow" placeholder="Option ${String.fromCharCode(97 + oi)}" data-q-opt value="${states.esc(option)}">
+                <label class="build-check"><input type="radio" name="tc-answer-${mi}-${qi}" data-q-answer${q.answer == oi ? " checked" : ""}> ${trUI("correct")}</label>
+                <input class="inp grow" placeholder="${trUI`Option ${String.fromCharCode(97 + oi)}`}" data-q-opt value="${states.esc(option)}">
                 ${q.options.length > 2 ? `<button class="btn sm" data-tr="remove-option">×</button>` : ""}
             </div>`).join("")}
-            <button class="btn sm" data-tr="add-option">+ Option</button>
+            <button class="btn sm" data-tr="add-option">${trUI("+ Option")}</button>
         </div>`}
     </div>`;
 }
@@ -661,32 +659,32 @@ function _syncCourseDraft(root) {
 async function _doCoursePublish(root, board) {
     _syncCourseDraft(root);
     const d = state.draft;
-    if (!d.title.trim()) {states.toast({message: "A course needs a title."}); return;}
+    if (!d.title.trim()) {states.toast({message: trUI("A course needs a title.")}); return;}
     if (!/^[a-z0-9-]{2,64}$/.test(d.code)) {
-        states.toast({message: "The code must be lowercase letters, digits and dashes (2-64)."}); return;}
-    if (!d.modules.length) {states.toast({message: "A course needs at least one module."}); return;}
+        states.toast({message: trUI("The code must be lowercase letters, digits and dashes (2-64).")}); return;}
+    if (!d.modules.length) {states.toast({message: trUI("A course needs at least one module.")}); return;}
 
     const fail = message => states.toast({message});
     if (!d.base && board.courses.some(course => course.course_code === d.code))
-        return fail("That course code is already in use. Choose a different code or select New version.");
+        return fail(trUI("That course code is already in use. Choose a different code or select New version."));
     const positive = value => Number.isSafeInteger(Number(value)) && Number(value) > 0;
-    if (d.validity_years && !positive(d.validity_years)) return fail("Validity must be a whole number of years.");
-    if (d.invalidates === "major" && !positive(d.reissue_days)) return fail("Enter a positive number of days.");
+    if (d.validity_years && !positive(d.validity_years)) return fail(trUI("Validity must be a whole number of years."));
+    if (d.invalidates === "major" && !positive(d.reissue_days)) return fail(trUI("Enter a positive number of days."));
     const modules = [];
     for (const module of d.modules) {
         const id = `m${modules.length + 1}`, minutes = Number(module.minutes);
-        if (!module.title.trim()) return fail("Enter a title for each module.");
+        if (!module.title.trim()) return fail(trUI("Enter a title for each module."));
         if (module.minutes === "" || !Number.isSafeInteger(minutes) || minutes < 0)
-            return fail("Enter a whole number of minutes for each module.");
+            return fail(trUI("Enter a whole number of minutes for each module."));
         const questions = [];
         for (const q of module.questions) {
             if (q.type === "text") {
-                if (!q.text.trim() || !q.answer.trim()) return fail("Complete the question and correct answer.");
+                if (!q.text.trim() || !q.answer.trim()) return fail(trUI("Complete the question and correct answer."));
                 questions.push({id: `${id}q${questions.length + 1}`, type: q.type, text: q.text.trim(), answer: q.answer.trim()});
                 continue;
             }
             if (!q.text.trim() || q.options.length < 2 || q.options.some(text => !text.trim()) || !q.options[q.answer])
-                return fail("Complete each question, its options and its correct answer.");
+                return fail(trUI("Complete each question, its options and its correct answer."));
             const options = q.options.map((text, index) => ({code: String.fromCharCode(97 + index), text: text.trim()}));
             questions.push({id: `${id}q${questions.length + 1}`, text: q.text.trim(), type: q.type || "choice",
                 options, answer: options[q.answer].code});
@@ -696,7 +694,7 @@ async function _doCoursePublish(root, board) {
     const hasQuestions = modules.some(module => module.questions.length);
     const passMark = Number(d.pass_mark);
     if (hasQuestions && (!positive(passMark) || passMark > 100))
-        return fail("A course with questions needs a pass mark between 1 and 100.");
+        return fail(trUI("A course with questions needs a pass mark between 1 and 100."));
     const request = {mode: d.base ? "version" : "create", course_code: d.code, title: d.title.trim(), kind: d.kind, modules,
         jurisdictions: [...new Set(d.jurisdictions.split(",").map(j => j.trim()).filter(Boolean))],
         recommended_roles: Object.entries(d.roles).filter(([, on]) => on).map(([role]) => role)};
@@ -713,8 +711,8 @@ async function _doCoursePublish(root, board) {
     const response = await _rest("publish", request);
     publish.disabled = false;
     if (!response || !publish.isConnected) return;
-    states.toast({message: `Published — v${response.version}.${response.reassigned ?
-        ` ${response.reassigned} live assignment${response.reassigned == 1 ? "" : "s"} reissued.` : ""}`, ms: 9000});
+    states.toast({message: trUI`Published — v${response.version}.${response.reassigned ?
+        trUI` ${response.reassigned} live assignment${englishSuffix(response.reassigned)} reissued.` : ""}`, ms: 9000});
     state.draft = null;
     await _courses(root);
 }
@@ -731,7 +729,7 @@ async function _rest(op, extra={}) {
             response = await apiman.rest({url, type: "GET", req, sendToken: true, sendErrResp: true, timeout: 20000});
         else response = await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`Training op ${op} failed: ${err}`);}
-    if (!response?.result) {states.toast({message: response?.reason || "The training service did not respond.", ms: 8000}); return null;}
+    if (!response?.result) {states.toast({message: response?.reason || trUI("The training service did not respond."), ms: 8000}); return null;}
     return response;
 }
 

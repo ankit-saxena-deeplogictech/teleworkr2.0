@@ -15,6 +15,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -69,8 +70,8 @@ async function _view() {
 
         _render(root);
     } catch (err) {
-        root.innerHTML = states.error({title: "Couldn't load the approvals queue", what: err.message,
-            safe: "Nothing was changed.", reference: `C7-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        root.innerHTML = states.error({title: trUI("Couldn't load the approvals queue"), what: err.message,
+            safe: trUI("Nothing was changed."), reference: `C7-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(root, {retry: _ => _view()});
     }
 }
@@ -101,8 +102,8 @@ function _render(root) {
     root.innerHTML = `<div class="page tr">
         ${state.canApproveTimesheets ? _timesheetSectionHtml() + _missingSectionHtml() : ""}
         ${state.canApproveLeave ? _leaveSectionHtml() : ""}
-        ${(!state.canApproveTimesheets && !state.canApproveLeave) ? states.empty({title: "Nothing to approve here",
-            body: "You don't currently hold an approval capability."}) : ""}
+        ${(!state.canApproveTimesheets && !state.canApproveLeave) ? states.empty({title: trUI("Nothing to approve here"),
+            body: trUI("You don't currently hold an approval capability.")}) : ""}
     </div>`;
     _wire(root);
 }
@@ -113,9 +114,9 @@ function _render(root) {
 
 function _flagsFor(row) {
     const flags = [];
-    if (row.reconstructed_count > 0) flags.push(`${row.reconstructed_count} reconstructed`);
+    if (row.reconstructed_count > 0) flags.push(trUI`${row.reconstructed_count} reconstructed`);
     if (row.target_seconds != null && row.total_seconds > row.target_seconds)
-        flags.push(`over by ${_hm(row.total_seconds - row.target_seconds)}`);
+        flags.push(trUI`over by ${_hm(row.total_seconds - row.target_seconds)}`);
     return flags;
 }
 
@@ -123,9 +124,9 @@ function _timesheetSectionHtml() {
     const cleanSelected = [...state.selected].some(key => state.queue.some(row =>
         `${row.person_id}|${row.week_start}` == key));
     return `<div class="tr-card">
-        <div class="up t3">Timesheets awaiting approval</div>
+        <div class="up t3">${trUI("Timesheets awaiting approval")}</div>
         ${state.queue.length ? state.queue.map(row => _timesheetRowHtml(row)).join("") :
-            `<div class="tr-empty">Nothing waiting.</div>`}
+            `<div class="tr-empty">${trUI("Nothing waiting.")}</div>`}
         ${cleanSelected ? _bulkBarHtml() : ""}
     </div>`;
 }
@@ -141,9 +142,9 @@ function _timesheetRowHtml(row) {
         <span class="grow"><b>${states.esc(_nameOf(row.person_id))}</b> · ${states.esc(row.week_start)} – ${states.esc(row.week_end)}
             <br><span class="sm t3">${_hm(row.total_seconds)}${flags.length ?
                 " · " + flags.map(f => `<span class="chip warn">${states.esc(f)}</span>`).join(" ") :
-                ` · <span class="chip">Clean</span>`}</span></span>
-        ${clean ? `<button class="btn sm pri" data-c7="approve" data-key="${states.esc(key)}">Approve</button>` :
-            `<button class="btn sm" data-c7="open" data-key="${states.esc(key)}">${open ? "Close" : "Open"}</button>`}
+                ` · <span class="chip">${trUI("Clean")}</span>`}</span></span>
+        ${clean ? `<button class="btn sm pri" data-c7="approve" data-key="${states.esc(key)}">${trUI("Approve")}</button>` :
+            `<button class="btn sm" data-c7="open" data-key="${states.esc(key)}">${open ? trUI("Close") : trUI("Open")}</button>`}
     </div>
     ${open ? _returnFormHtml(row) : ""}`;
 }
@@ -153,19 +154,19 @@ function _returnFormHtml(row) {
     const byTask = detail?.totals?.by_task || [];
     const days = _weekDates(row.week_start);
     return `<div class="tr-panel" style="margin-top:4px">
-        ${byTask.length ? `<div class="up t3">Per-task totals</div>` +
-            byTask.map(t => `<div class="sm">${states.esc(t.task_ref || "(no task)")} — ${_hm(t.seconds)}${
-                t.reconstructed ? ` · <span class="chip warn">reconstructed</span>` : ""}</div>`).join("") : ""}
+        ${byTask.length ? `<div class="up t3">${trUI("Per-task totals")}</div>` +
+            byTask.map(t => `<div class="sm">${states.esc(t.task_ref || trUI("(no task)"))} — ${_hm(t.seconds)}${
+                t.reconstructed ? ` · <span class="chip warn">${trUI("reconstructed")}</span>` : ""}</div>`).join("") : ""}
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp grow" id="c7-return-reason" placeholder="Reason, shown to them">
+            <input class="inp grow" id="c7-return-reason" placeholder="${trUI("Reason, shown to them")}">
         </div>
         <div class="row wrap" style="gap:4px;margin-top:6px">
-            <label class="sm"><input type="checkbox" id="c7-return-all"> Unlock the whole week</label>
+            <label class="sm"><input type="checkbox" id="c7-return-all"> ${trUI("Unlock the whole week")}</label>
             ${days.map(d => `<label class="sm"><input type="checkbox" data-c7-unlock="${d}"> ${d.slice(5)}</label>`).join("")}
         </div>
-        <div class="sm t3" style="margin-top:4px">Only the unlocked dates become editable again — select the whole week, or just the ones that need fixing.</div>
+        <div class="sm t3" style="margin-top:4px">${trUI("Only the unlocked dates become editable again — select the whole week, or just the ones that need fixing.")}</div>
         <button class="btn sm danger" data-c7="do-return" data-person="${states.esc(row.person_id)}"
-            data-week="${states.esc(row.week_start)}" style="margin-top:6px">Return</button>
+            data-week="${states.esc(row.week_start)}" style="margin-top:6px">${trUI("Return")}</button>
     </div>`;
 }
 
@@ -173,13 +174,13 @@ function _bulkBarHtml() {
     const n = state.selected.size;
     if (!n) return "";
     return `<div class="tr-panel" style="margin-top:6px">
-        <span class="sm">${n} selected</span>
+        <span class="sm">${trUI`${n} selected`}</span>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <button class="btn sm pri" data-c7="bulk-approve">Approve selected</button>
-            <input class="inp grow" id="c7-bulk-reason" placeholder="Reason for a bulk return">
-            <button class="btn sm danger" data-c7="bulk-return">Return selected with a note</button>
+            <button class="btn sm pri" data-c7="bulk-approve">${trUI("Approve selected")}</button>
+            <input class="inp grow" id="c7-bulk-reason" placeholder="${trUI("Reason for a bulk return")}">
+            <button class="btn sm danger" data-c7="bulk-return">${trUI("Return selected with a note")}</button>
         </div>
-        <div class="sm t3" style="margin-top:4px">Approving is a signature — each lands in the audit log with your name and the totals as they stood. A bulk return reopens each selected week whole.</div>
+        <div class="sm t3" style="margin-top:4px">${trUI("Approving is a signature — each lands in the audit log with your name and the totals as they stood. A bulk return reopens each selected week whole.")}</div>
     </div>`;
 }
 
@@ -189,11 +190,11 @@ function _bulkBarHtml() {
 
 function _missingSectionHtml() {
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">Not yet submitted</div>
+        <div class="up t3">${trUI("Not yet submitted")}</div>
         ${state.missing.length ? `<div class="row wrap"><span class="push"></span>
-            <button class="btn sm" data-c7="remind-all">Remind all missing</button></div>
+            <button class="btn sm" data-c7="remind-all">${trUI("Remind all missing")}</button></div>
             ${state.missing.map(m => _missingRowHtml(m)).join("")}` :
-            `<div class="tr-empty">Everyone's caught up.</div>`}
+            `<div class="tr-empty">${trUI("Everyone's caught up.")}</div>`}
     </div>`;
 }
 
@@ -202,9 +203,9 @@ function _missingRowHtml(missing) {
     const daysLate = late ? _daysBetween(missing.week_end, today) : null;
     return `<div class="tr-track-row">
         <span class="grow"><b>${states.esc(_nameOf(missing.person_id))}</b> · ${states.esc(missing.week_start)} – ${states.esc(missing.week_end)}
-            <br><span class="sm t3">${late ? `<span class="chip warn">${daysLate} day${daysLate == 1 ? "" : "s"} late</span>` : "not yet due"}</span></span>
+            <br><span class="sm t3">${late ? `<span class="chip warn">${trUI`${daysLate} day${englishSuffix(daysLate)} late`}</span>` : trUI("not yet due")}</span></span>
         <button class="btn sm" data-c7="nudge" data-person="${states.esc(missing.person_id)}"
-            data-week="${states.esc(missing.week_start)}">Nudge</button>
+            data-week="${states.esc(missing.week_start)}">${trUI("Nudge")}</button>
     </div>`;
 }
 
@@ -214,9 +215,9 @@ function _missingRowHtml(missing) {
 
 function _leaveSectionHtml() {
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">Leave requests awaiting approval</div>
+        <div class="up t3">${trUI("Leave requests awaiting approval")}</div>
         ${state.leaveQueue.length ? state.leaveQueue.map(r => _leaveRowHtml(r)).join("") :
-            `<div class="tr-empty">Nothing waiting.</div>`}
+            `<div class="tr-empty">${trUI("Nothing waiting.")}</div>`}
     </div>`;
 }
 
@@ -225,14 +226,14 @@ function _leaveRowHtml(request) {
     const waitingDays = request.submitted_at ? Math.floor((Date.now()/1000 - request.submitted_at) / 86400) : null;
     return `<div class="tr-track-row">
         <span class="grow"><b>${states.esc(_nameOf(request.person_id))}</b> · ${states.esc(request.leave_type)} ·
-            ${states.esc(request.from_date)} – ${states.esc(request.to_date)} (${request.days_deducted}d${request.duration == "am" ? " · first half" : request.duration == "pm" ? " · second half" : ""})
-            <br><span class="sm t3">step ${states.esc(request.step)}${
-                request.short_notice ? ` · <span class="chip warn">short notice</span>` : ""}${
-                request.proof_provided ? ` · <span class="chip">proof provided</span>` : ""}${
-                waitingDays != null ? ` · waiting ${waitingDays}d` : ""}</span></span>
+            ${states.esc(request.from_date)} – ${states.esc(request.to_date)} (${request.days_deducted}d${request.duration == "am" ? trUI(" · first half") : request.duration == "pm" ? trUI(" · second half") : ""})
+            <br><span class="sm t3">${trUI`step ${states.esc(request.step)}${
+                request.short_notice ? ` · <span class="chip warn">${trUI("short notice")}</span>` : ""}${
+                request.proof_provided ? ` · <span class="chip">${trUI("proof provided")}</span>` : ""}${
+                waitingDays != null ? trUI` · waiting ${waitingDays}d` : ""}`}</span></span>
         <button class="btn sm pri" data-c7="leave-approve" data-id="${states.esc(key)}"${
-            request.short_notice ? ` data-exception="1"` : ""}>${request.short_notice ? "Approve as exception" : "Approve"}</button>
-        <button class="btn sm" data-c7="leave-open" data-id="${states.esc(key)}">${open ? "Close" : "Decline"}</button>
+            request.short_notice ? ` data-exception="1"` : ""}>${request.short_notice ? trUI("Approve as exception") : trUI("Approve")}</button>
+        <button class="btn sm" data-c7="leave-open" data-id="${states.esc(key)}">${open ? trUI("Close") : trUI("Decline")}</button>
     </div>
     ${open ? _leaveDeclineFormHtml(key) : ""}`;
 }
@@ -240,8 +241,8 @@ function _leaveRowHtml(request) {
 function _leaveDeclineFormHtml(leaveRequestId) {
     return `<div class="tr-panel" style="margin-top:4px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="c7-decline-reason" placeholder="Reason, required">
-            <button class="btn sm danger" data-c7="do-decline" data-id="${states.esc(leaveRequestId)}">Decline</button>
+            <input class="inp grow" id="c7-decline-reason" placeholder="${trUI("Reason, required")}">
+            <button class="btn sm danger" data-c7="do-decline" data-id="${states.esc(leaveRequestId)}">${trUI("Decline")}</button>
         </div>
     </div>`;
 }
@@ -258,7 +259,7 @@ function _wire(root) {
     for (const button of root.querySelectorAll("[data-c7=\"approve\"]")) button.addEventListener("click", async _ => {
         const [subject_person_id, week_start] = button.getAttribute("data-key").split("|");
         const result = await _rest("approve", {subject_person_id, week_start});
-        if (result) {states.toast({message: "Approved."}); state.selected.delete(button.getAttribute("data-key"));
+        if (result) {states.toast({message: trUI("Approved.")}); state.selected.delete(button.getAttribute("data-key"));
             await _reloadTimesheets(root);}
     });
 
@@ -275,55 +276,55 @@ function _wire(root) {
         const button = root.querySelector("[data-c7=\"do-return\"]");
         const subject_person_id = button.getAttribute("data-person"), week_start = button.getAttribute("data-week");
         const reason = root.querySelector("#c7-return-reason").value.trim();
-        if (!reason) {states.toast({message: "A reason is required."}); return;}
+        if (!reason) {states.toast({message: trUI("A reason is required.")}); return;}
         const whole = root.querySelector("#c7-return-all")?.checked;
         const picked = [...root.querySelectorAll("[data-c7-unlock]:checked")].map(box => box.getAttribute("data-c7-unlock"));
         const unlock_dates = whole ? _weekDates(week_start) : picked;
-        if (!unlock_dates.length) {states.toast({message: "Select at least one date to unlock, or the whole week."}); return;}
+        if (!unlock_dates.length) {states.toast({message: trUI("Select at least one date to unlock, or the whole week.")}); return;}
         const result = await _rest("return", {subject_person_id, week_start, reason, unlock_dates});
-        if (result) {states.toast({message: "Returned."}); await _reloadTimesheets(root);}
+        if (result) {states.toast({message: trUI("Returned.")}); await _reloadTimesheets(root);}
     });
 
     root.querySelector("[data-c7=\"bulk-approve\"]")?.addEventListener("click", async _ => {
         const items = [...state.selected].map(key => {
             const [subject_person_id, week_start] = key.split("|"); return {subject_person_id, week_start};});
-        const confirmed = await states.confirmAction({title: `Approve ${items.length} timesheet(s)?`,
-            body: "Each approval is its own signature in the audit log with the totals as they stood.",
-            confirmLabel: "Approve"});
+        const confirmed = await states.confirmAction({title: trUI`Approve ${items.length} timesheet(s)?`,
+            body: trUI("Each approval is its own signature in the audit log with the totals as they stood."),
+            confirmLabel: trUI("Approve")});
         if (!confirmed) return;
         const result = await _rest("approve_many", {items});
         if (!result) return;
-        states.toast({message: `Approved ${result.succeeded.length}.${result.failed.length ? ` ${result.failed.length} failed.` : ""}`});
+        states.toast({message: trUI`Approved ${result.succeeded.length}.${result.failed.length ? trUI` ${result.failed.length} failed.` : ""}`});
         state.selected.clear(); await _reloadTimesheets(root);
     });
 
     root.querySelector("[data-c7=\"bulk-return\"]")?.addEventListener("click", async _ => {
         const reason = root.querySelector("#c7-bulk-reason").value.trim();
-        if (!reason) {states.toast({message: "A reason is required."}); return;}
+        if (!reason) {states.toast({message: trUI("A reason is required.")}); return;}
         const items = [...state.selected].map(key => {
             const [subject_person_id, week_start] = key.split("|"); return {subject_person_id, week_start};});
         const result = await _rest("return_many", {items, reason});
         if (!result) return;
-        states.toast({message: `Returned ${result.succeeded.length}.${result.failed.length ? ` ${result.failed.length} failed.` : ""}`});
+        states.toast({message: trUI`Returned ${result.succeeded.length}.${result.failed.length ? trUI` ${result.failed.length} failed.` : ""}`});
         state.selected.clear(); await _reloadTimesheets(root);
     });
 
     root.querySelector("[data-c7=\"remind-all\"]")?.addEventListener("click", async _ => {
         for (const missing of state.missing) await _call(API_NOTIF, "notify", {category: "timesheet_reminder",
             recipient_person_id: missing.person_id, payload: {week_start: missing.week_start}, object_ref: missing.week_start});
-        states.toast({message: "Recorded."});
+        states.toast({message: trUI("Recorded.")});
     });
     for (const button of root.querySelectorAll("[data-c7=\"nudge\"]")) button.addEventListener("click", async _ => {
         const result = await _call(API_NOTIF, "notify", {category: "timesheet_reminder",
             recipient_person_id: button.getAttribute("data-person"),
             payload: {week_start: button.getAttribute("data-week")}, object_ref: button.getAttribute("data-week")});
-        if (result) states.toast({message: "Recorded."});
+        if (result) states.toast({message: trUI("Recorded.")});
     });
 
     for (const button of root.querySelectorAll("[data-c7=\"leave-approve\"]")) button.addEventListener("click", async _ => {
         const result = await _call(API_LEAVE, "approve", {leave_request_id: button.getAttribute("data-id"),
             approve_as_exception: button.getAttribute("data-exception") == "1"});
-        if (result) {states.toast({message: result.final ? "Approved." : "Step approved. Waiting for the next approver."}); await _reloadLeave(root);}
+        if (result) {states.toast({message: result.final ? trUI("Approved.") : trUI("Step approved. Waiting for the next approver.")}); await _reloadLeave(root);}
     });
     for (const button of root.querySelectorAll("[data-c7=\"leave-open\"]")) button.addEventListener("click", _ => {
         state.openLeave = state.openLeave == button.getAttribute("data-id") ? null : button.getAttribute("data-id");
@@ -332,9 +333,9 @@ function _wire(root) {
     root.querySelector("[data-c7=\"do-decline\"]")?.addEventListener("click", async _ => {
         const button = root.querySelector("[data-c7=\"do-decline\"]");
         const reason = root.querySelector("#c7-decline-reason").value.trim();
-        if (!reason) {states.toast({message: "A reason is required."}); return;}
+        if (!reason) {states.toast({message: trUI("A reason is required.")}); return;}
         const result = await _call(API_LEAVE, "decline", {leave_request_id: button.getAttribute("data-id"), reason});
-        if (result) {states.toast({message: "Declined."}); await _reloadLeave(root);}
+        if (result) {states.toast({message: trUI("Declined.")}); await _reloadLeave(root);}
     });
 }
 
@@ -347,7 +348,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${decision ? "leavepost" : api}`, decision ? "POST" : "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

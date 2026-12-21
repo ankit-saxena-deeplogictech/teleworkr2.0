@@ -10,10 +10,11 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, uiLanguage, statusLabel} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
 const _esc = states.esc;
-const _ymd = seconds => seconds ? new Date(seconds*1000).toLocaleDateString(undefined,
+const _ymd = seconds => seconds ? new Date(seconds*1000).toLocaleDateString(uiLanguage,
     {year: "numeric", month: "short", day: "numeric"}) : "—";
 
 /**
@@ -29,20 +30,20 @@ function render(row) {
         <div class="cert-main">
             <div class="grow">
                 <div class="cert-title">${_esc(row.title)}
-                    <span class="cert-state s-${row.state}">${_esc(row.state)}</span>
-                    ${row.external ? `<span class="cert-state s-ext">external${row.verified_by ? "" : " · unverified"}</span>` : ""}
+                    <span class="cert-state s-${row.state}">${_esc(statusLabel(row.state))}</span>
+                    ${row.external ? `<span class="cert-state s-ext">${trUI`external${row.verified_by ? "" : trUI(" · unverified")}`}</span>` : ""}
                 </div>
-                <div class="sm t3">v${row.version} · issued ${_ymd(row.issued_at)}${
-                    row.expires_on ? ` · expires ${_esc(row.expires_on)}` : " · does not expire"}</div>
+                <div class="sm t3">${trUI`v${row.version} · issued ${_ymd(row.issued_at)}${
+                    row.expires_on ? trUI` · expires ${_esc(row.expires_on)}` : trUI(" · does not expire")}`}</div>
             </div>
             <div class="cert-right">
-                ${row.warning ? `<span class="cert-warn">Expires in ${row.days_left} days</span>` : ""}
-                <span class="mono cert-code" title="Verification code">${_esc(row.verification_code)}</span>
+                ${row.warning ? `<span class="cert-warn">${trUI`Expires in ${row.days_left} days`}</span>` : ""}
+                <span class="mono cert-code" title="${trUI("Verification code")}">${_esc(row.verification_code)}</span>
             </div>
         </div>
         <div class="cert-actions">
-            <button class="btn" data-cert="view">View</button>
-            <button class="btn" data-cert="verify">Verify</button>
+            <button class="btn" data-cert="view">${trUI("View")}</button>
+            <button class="btn" data-cert="verify">${trUI("Verify")}</button>
         </div>
     </div>`;
 }

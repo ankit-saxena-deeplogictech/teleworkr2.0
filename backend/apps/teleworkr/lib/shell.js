@@ -24,6 +24,7 @@ const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const capabilities = require(`${TELEWORKR_CONSTANTS.LIBDIR}/capabilities.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 
 /**
  * A7 classifies every screen, because the classification decides where the gating
@@ -232,7 +233,7 @@ exports.projectAsync = async function(request) {
     // here would throw "no person" for exactly the case this branch exists to
     // catch.
     if (!await spine.getOrgAsync(org_id)) return {
-        org_missing: true, org_id, person: null, employment: null, capabilities: [],
+        org_missing: true, org_id, person: null, language: null, employment: null, capabilities: [],
         tabs: [], consoles: [], home: null,
         coverage: {visible: 0, total: Object.keys(SURFACES).length},
         banners: [{level: "blocked", source: "org_missing",
@@ -245,7 +246,7 @@ exports.projectAsync = async function(request) {
 
     const employment = await spine.employmentAsOfAsync(org_id, person_id, asOf);
     if (!employment) return {          // signed in, but nothing is in force for them here
-        person: _person(person), employment: null, capabilities: [], tabs: [], consoles: [], home: null,
+        person: _person(person), language: null, employment: null, capabilities: [], tabs: [], consoles: [], home: null,
         coverage: {visible: 0, total: Object.keys(SURFACES).length},
         banners: [{level: "blocked", source: "employment",
             message: "No employment is in force for you in this organisation on this date.",
@@ -268,6 +269,7 @@ exports.projectAsync = async function(request) {
 
     return {
         person: _person(person),
+        language: await languages.preferenceAsync(org_id, person_id),
         employment: {status: employment.status, jurisdiction: employment.jurisdiction,
             manager_person_id: employment.manager_person_id, contract_type: employment.contract_type,
             valid_from: employment.valid_from},

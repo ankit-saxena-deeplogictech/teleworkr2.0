@@ -11,6 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, uiLanguage} from "./messages.mjs";
 import {APP_CONSTANTS} from "./constants.mjs";
 import {states} from "./states.mjs";
 import {joinLink, localZone, meetingUrl, safeZone, slotEpoch, slotText} from "./interview.mjs";
@@ -22,10 +23,12 @@ let state = null;
 
 /** Renders the portal. @param {HTMLElement} root */
 export async function render(root) {
+    document.documentElement.lang = uiLanguage;
+    document.title = trUI("Your application");
     state = {root, editingRecord: false, requestingDeletion: false, diversityOpen: false};
     if (!token) {
-        root.innerHTML = states.error({title: "This link is incomplete", what: "No token was found in the URL.",
-            safe: "Check the link you were sent, or ask your recruiter for a new one.", actions: []});
+        root.innerHTML = states.error({title: trUI("This link is incomplete"), what: trUI("No token was found in the URL."),
+            safe: trUI("Check the link you were sent, or ask your recruiter for a new one."), actions: []});
         return;
     }
     await _view();
@@ -37,8 +40,8 @@ async function _view() {
     const [status, myRecord, accessLog, diversityData] = await Promise.all(
         [_rest("status"), _rest("my_record"), _rest("access_log"), _rest("diversity")]);
     if (!status || !myRecord || !accessLog || !diversityData) {
-        root.innerHTML = states.error({title: "Couldn’t open this application",
-            what: "Check your connection and try again. If the link has been revoked, ask your recruiter for a new one."});
+        root.innerHTML = states.error({title: trUI("Couldn’t open this application"),
+            what: trUI("Check your connection and try again. If the link has been revoked, ask your recruiter for a new one.")});
         states.bind(root, {retry: _view});
         return;
     }
@@ -49,12 +52,12 @@ function _render(root, status, myRecord, accessLog, diversityData) {
     const {candidate, requisition, pipeline, slot_offers, terminal, consent_retain, deletion_status} = status;
     root.innerHTML = `
         <div class="portal-hero">
-            <h1>${states.esc(requisition?.title || "Your application")}</h1>
-            <p class="sm t3">Applicant · ${states.esc(candidate.full_name)}</p>
+            <h1>${states.esc(requisition?.title || trUI("Your application"))}</h1>
+            <p class="sm t3">${trUI`Applicant · ${states.esc(candidate.full_name)}`}</p>
         </div>
 
         <div class="tr-card">
-            <div class="up t3">Status</div>
+            <div class="up t3">${trUI("Status")}</div>
             <div class="row wrap" style="gap:5px">
                 ${pipeline.map(round => {
                     const color = round.status == "passed" ? "var(--mint)" : round.status == "rejected" ? "var(--ember)" :
@@ -70,9 +73,9 @@ function _render(root, status, myRecord, accessLog, diversityData) {
         ${!terminal ? _interviews(status).map(round => _nextRoundHtml(round, candidate)).join("") : ""}
         ${!terminal ? _availabilityHtml(candidate) : ""}
         ${!terminal ? `<div class="tr-card">
-            <div class="up t3">Withdraw</div>
-            <p class="sm t3">One click. No justification needed.</p>
-            <button class="btn danger sm" data-pt="withdraw">Withdraw my application</button>
+            <div class="up t3">${trUI("Withdraw")}</div>
+            <p class="sm t3">${trUI("One click. No justification needed.")}</p>
+            <button class="btn danger sm" data-pt="withdraw">${trUI("Withdraw my application")}</button>
         </div>` : ""}
 
         ${_myRecordHtml(myRecord)}
@@ -80,35 +83,32 @@ function _render(root, status, myRecord, accessLog, diversityData) {
         ${_deletionHtml(deletion_status)}
         ${_diversityHtml(diversityData)}
 
-        <p class="sm t3" style="margin-top:10px">This link is yours alone — don't forward it. Your recruiter can
-            revoke it at any time.</p>`;
+        <p class="sm t3" style="margin-top:10px">${trUI("This link is yours alone — don't forward it. Your recruiter can\n            revoke it at any time.")}</p>`;
     _wire(root, status, myRecord, accessLog, diversityData);
 }
 
 function _terminalHtml(terminal, consent_retain) {
     if (terminal.kind == "completed") return `<div class="tr-card">
-        <div class="up t3" style="color:var(--mint)">Completed</div>
-        <p class="sm">You've completed every stage of this process. Your recruiter will be in touch about next steps.</p>
+        <div class="up t3" style="color:var(--mint)">${trUI("Completed")}</div>
+        <p class="sm">${trUI("You've completed every stage of this process. Your recruiter will be in touch about next steps.")}</p>
     </div>`;
     if (terminal.kind == "withdrawn") return `<div class="tr-card">
-        <div class="up t3">Withdrawn</div>
-        <p class="sm">You withdrew this application${terminal.reason ? ` — ${states.esc(terminal.reason)}` : ""}.</p>
+        <div class="up t3">${trUI("Withdrawn")}</div>
+        <p class="sm">${trUI`You withdrew this application${terminal.reason ? ` — ${states.esc(terminal.reason)}` : ""}.`}</p>
     </div>`;
     if (terminal.kind == "deletion_pending") return `<div class="tr-card">
-        <div class="up t3">Deletion requested</div>
-        <p class="sm">Your application is paused while your deletion request is reviewed. Nobody can act on it
-            until that's decided.</p>
+        <div class="up t3">${trUI("Deletion requested")}</div>
+        <p class="sm">${trUI("Your application is paused while your deletion request is reviewed. Nobody can act on it\n            until that's decided.")}</p>
     </div>`;
     return `<div class="tr-card" style="border-color:var(--ember)">
-        <div class="up t3" style="color:var(--ember)">Not moving forward this time</div>
+        <div class="up t3" style="color:var(--ember)">${trUI("Not moving forward this time")}</div>
         <p class="sm">${states.esc(terminal.reason || "")}</p>
-        <p class="sm t3">This isn't a judgement about your ability generally — we'd genuinely welcome an application
-            for a different role.</p>
+        <p class="sm t3">${trUI("This isn't a judgement about your ability generally — we'd genuinely welcome an application\n            for a different role.")}</p>
         <label class="sm" style="display:flex;gap:6px;align-items:flex-start;margin-top:6px">
             <input type="checkbox" id="pt-consent" ${consent_retain ? "checked" : ""}>
-            <span>Keep my details for future roles — we'll delete everything otherwise, per our retention policy.</span>
+            <span>${trUI("Keep my details for future roles — we'll delete everything otherwise, per our retention policy.")}</span>
         </label>
-        <button class="btn sm" data-pt="save-consent" style="margin-top:6px">Save</button>
+        <button class="btn sm" data-pt="save-consent" style="margin-top:6px">${trUI("Save")}</button>
     </div>`;
 }
 
@@ -120,12 +120,12 @@ function _offerHtml(offer, candidate) {
     const zone = _zone(candidate, offer);
     const slots = offer.slots.filter(slot => slot.scheduled_start > Date.now()/1000);
     return `<fieldset class="tr-card" data-offer="${states.esc(offer.offer_id)}">
-        <h3>Choose an interview time · ${states.esc(offer.round_title)}</h3>
-        ${slots.length ? `<p class="sm t2">Times in ${states.esc(zone)}. Choose one to confirm your interview.</p>
+        <h3>${trUI`Choose an interview time · ${states.esc(offer.round_title)}`}</h3>
+        ${slots.length ? `<p class="sm t2">${trUI`Times in ${states.esc(zone)}. Choose one to confirm your interview.`}</p>
             ${slots.map(s => `<label class="sm row"><input type="radio" name="${states.esc(offer.offer_id)}"
                 value="${s.scheduled_start}">${states.esc(slotText(s, zone))}</label>`).join("")}
-            <div><button class="btn pri" data-pt="choose-slot" disabled>Confirm interview</button></div>` :
-            '<p class="sm t2">These times have passed. Ask your recruiter for new options.</p>'}
+            <div><button class="btn pri" data-pt="choose-slot" disabled>${trUI("Confirm interview")}</button></div>` :
+            `<p class="sm t2">${trUI("These times have passed. Ask your recruiter for new options.")}</p>`}
         <div class="sm" data-pt-status role="status"></div>
     </fieldset>`;
 }
@@ -141,25 +141,25 @@ function _nextRoundHtml(round, candidate) {
     return `<fieldset class="tr-card" data-interview="${states.esc(round.panel_assignment_id)}">
         <h3>${states.esc(round.round_title)}</h3>
         <b class="sm">${states.esc(slotText(round, zone))}</b>
-        <p class="sm t2">With ${round.interviewers.map(i => states.esc(i.name)).join(", ") || "the panel"}</p>
+        <p class="sm t2">${trUI`With ${round.interviewers.map(i => states.esc(i.name)).join(", ") || trUI("the panel")}`}</p>
         <div class="row wrap">
             ${joinLink(round.meeting_url)}
-            <button class="btn sm" data-pt="ics">Add to calendar</button>
+            <button class="btn sm" data-pt="ics">${trUI("Add to calendar")}</button>
         </div>
         ${future ? `<div class="row wrap">
-            ${!round.meeting_url ? '<span class="sm t2">Contact your recruiter for a meeting link or a new time.</span>' :
-                round.candidate_reschedule_count < 2 ? '<button class="btn sm" data-pt="reschedule-open">Reschedule</button>' :
-                '<span class="sm t2">Already rescheduled twice. Contact your recruiter to move it again.</span>'}
-            <button class="btn sm" data-pt="cancel-open">Cancel interview</button>
+            ${!round.meeting_url ? `<span class="sm t2">${trUI("Contact your recruiter for a meeting link or a new time.")}</span>` :
+                round.candidate_reschedule_count < 2 ? `<button class="btn sm" data-pt="reschedule-open">${trUI("Reschedule")}</button>` :
+                `<span class="sm t2">${trUI("Already rescheduled twice. Contact your recruiter to move it again.")}</span>`}
+            <button class="btn sm" data-pt="cancel-open">${trUI("Cancel interview")}</button>
         </div>
         <div data-pt-reschedule hidden>
-            <label class="sm">New start · ${states.esc(zone)} · ${minutes} min
+            <label class="sm">${trUI`New start · ${states.esc(zone)} · ${minutes} min`}
                 <input class="inp" type="datetime-local" data-pt-start required></label>
-            <button class="btn sm pri" data-pt="do-reschedule">Confirm new time</button>
+            <button class="btn sm pri" data-pt="do-reschedule">${trUI("Confirm new time")}</button>
         </div>
         <div data-pt-cancel hidden>
-            <label class="sm">Reason for cancellation<input class="inp" data-pt-reason required></label>
-            <button class="btn sm danger" data-pt="cancel-panel">Cancel this interview</button>
+            <label class="sm">${trUI("Reason for cancellation")}<input class="inp" data-pt-reason required></label>
+            <button class="btn sm danger" data-pt="cancel-panel">${trUI("Cancel this interview")}</button>
         </div>` : ""}
         <div class="sm" data-pt-status role="status"></div>
     </fieldset>`;
@@ -170,12 +170,12 @@ function _wireInterviews(root, status) {
         if (!card.isConnected || card.disabled) return;
         card.disabled = true;
         const info = card.querySelector("[data-pt-status]");
-        info.textContent = "Checking…";
+        info.textContent = trUI("Checking…");
         const result = await _rest(op, payload);
         if (!card.isConnected) return;
         if (!result) {
             card.disabled = false;
-            info.innerHTML = 'The change could not be confirmed. <button class="btn sm">Refresh interviews</button>';
+            info.innerHTML = `${trUI("The change could not be confirmed.")} <button class="btn sm">${trUI("Refresh interviews")}</button>`;
             info.querySelector("button").onclick = _view;
             return;
         }
@@ -189,7 +189,7 @@ function _wireInterviews(root, status) {
         button.onclick = () => {
             const scheduled_start = Number(card.querySelector("input:checked")?.value);
             if (scheduled_start) send(card, "choose_slot", {offer_id: card.dataset.offer, scheduled_start},
-                "Interview confirmed. Add it to your calendar below.");
+                trUI("Interview confirmed. Add it to your calendar below."));
         };
     }
     const rounds = _interviews(status);
@@ -214,29 +214,29 @@ function _wireInterviews(root, status) {
             const [date, time] = field.value.split("T");
             const scheduled_start = slotEpoch(date, time, _zone(status.candidate, round));
             if (!scheduled_start || scheduled_start <= Date.now()/1000 || scheduled_start == round.scheduled_start) {
-                $("[data-pt-status]").textContent = "Choose a different future time outside the daylight-saving change.";
+                $("[data-pt-status]").textContent = trUI("Choose a different future time outside the daylight-saving change.");
                 return;
             }
             const scheduled_end = scheduled_start + (round.scheduled_end - round.scheduled_start);
-            send(card, "reschedule", {panel_assignment_id, scheduled_start, scheduled_end}, "Interview rescheduled.");
+            send(card, "reschedule", {panel_assignment_id, scheduled_start, scheduled_end}, trUI("Interview rescheduled."));
         };
         $('[data-pt="cancel-panel"]').onclick = async () => {
             const field = $("[data-pt-reason]"), reason = field.value.trim();
             if (!reason) {field.value = ""; field.reportValidity(); return;}
-            if (await states.confirmAction({title: "Cancel this interview?", body: "Your application will stay active.",
-                cancelLabel: "Keep interview", confirmLabel: "Cancel interview"}))
-                await send(card, "cancel_panel", {panel_assignment_id, reason}, "Interview cancelled. Your application is still active.");
+            if (await states.confirmAction({title: trUI("Cancel this interview?"), body: trUI("Your application will stay active."),
+                cancelLabel: trUI("Keep interview"), confirmLabel: trUI("Cancel interview")}))
+                await send(card, "cancel_panel", {panel_assignment_id, reason}, trUI("Interview cancelled. Your application is still active."));
         };
     }
 }
 
 function _availabilityHtml(candidate) {
     return `<div class="tr-card">
-        <div class="up t3">Your availability</div>
+        <div class="up t3">${trUI("Your availability")}</div>
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="pt-tz" aria-label="Time zone" placeholder="Timezone, e.g. Asia/Kolkata" value="${states.esc(candidate.timezone || "")}">
-            <input class="inp grow" id="pt-avail" aria-label="Availability" placeholder="When you're generally free" value="${states.esc(candidate.availability_notes || "")}">
-            <button class="btn sm" data-pt="save-availability">Save</button>
+            <input class="inp" id="pt-tz" aria-label="${trUI("Time zone")}" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" value="${states.esc(candidate.timezone || "")}">
+            <input class="inp grow" id="pt-avail" aria-label="${trUI("Availability")}" placeholder="${trUI("When you're generally free")}" value="${states.esc(candidate.availability_notes || "")}">
+            <button class="btn sm" data-pt="save-availability">${trUI("Save")}</button>
         </div>
     </div>`;
 }
@@ -244,23 +244,23 @@ function _availabilityHtml(candidate) {
 /** K12 slice 2: what you submitted — never scorecards or evaluations, those stay with the hiring team. */
 function _myRecordHtml(record) {
     if (!state.editingRecord) return `<div class="tr-card">
-        <div class="up t3">Your record</div>
+        <div class="up t3">${trUI("Your record")}</div>
         <p class="sm">${states.esc(record.full_name)} · ${states.esc(record.email)}${record.phone ? ` · ${states.esc(record.phone)}` : ""}</p>
-        <p class="sm t3">Source: ${states.esc(record.source)}${record.resume_ref ? ` · Résumé: ${states.esc(record.resume_ref)}` : ""}
-            · Applied ${new Date(record.applied_at*1000).toLocaleDateString()}</p>
-        <button class="btn sm" data-pt="edit-record-open" style="margin-top:6px">Correct this</button>
+        <p class="sm t3">${trUI`Source: ${states.esc(record.source)}${record.resume_ref ? trUI` · Résumé: ${states.esc(record.resume_ref)}` : ""}
+            · Applied ${new Date(record.applied_at*1000).toLocaleDateString(uiLanguage)}`}</p>
+        <button class="btn sm" data-pt="edit-record-open" style="margin-top:6px">${trUI("Correct this")}</button>
     </div>`;
     return `<div class="tr-card">
-        <div class="up t3">Your record</div>
+        <div class="up t3">${trUI("Your record")}</div>
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="pt-rec-name" placeholder="Full name" value="${states.esc(record.full_name)}">
-            <input class="inp" id="pt-rec-email" placeholder="Email" value="${states.esc(record.email)}">
-            <input class="inp" id="pt-rec-phone" placeholder="Phone" value="${states.esc(record.phone || "")}">
-            <input class="inp grow" id="pt-rec-resume" placeholder="Résumé link" value="${states.esc(record.resume_ref || "")}">
+            <input class="inp" id="pt-rec-name" placeholder="${trUI("Full name")}" value="${states.esc(record.full_name)}">
+            <input class="inp" id="pt-rec-email" placeholder="${trUI("Email")}" value="${states.esc(record.email)}">
+            <input class="inp" id="pt-rec-phone" placeholder="${trUI("Phone")}" value="${states.esc(record.phone || "")}">
+            <input class="inp grow" id="pt-rec-resume" placeholder="${trUI("Résumé link")}" value="${states.esc(record.resume_ref || "")}">
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <button class="btn sm pri" data-pt="save-record">Save</button>
-            <button class="btn sm" data-pt="edit-record-cancel">Cancel</button>
+            <button class="btn sm pri" data-pt="save-record">${trUI("Save")}</button>
+            <button class="btn sm" data-pt="edit-record-cancel">${trUI("Cancel")}</button>
         </div>
     </div>`;
 }
@@ -268,66 +268,64 @@ function _myRecordHtml(record) {
 /** K12 slice 2: "see who viewed it." */
 function _accessLogHtml(log) {
     return `<div class="tr-card">
-        <div class="up t3">Who's viewed this</div>
+        <div class="up t3">${trUI("Who's viewed this")}</div>
         ${log.accesses.length ? log.accesses.map(a => `<div class="sm t3" style="padding:3px 0">
-            ${states.esc(a.actor_name)} — ${a.count}× · last ${new Date(a.last_at*1000).toLocaleDateString()}</div>`).join("") :
-            `<p class="sm t3">Nobody has viewed your record yet.</p>`}
+            ${trUI`${states.esc(a.actor_name)} — ${a.count}× · last ${new Date(a.last_at*1000).toLocaleDateString(uiLanguage)}`}</div>`).join("") :
+            `<p class="sm t3">${trUI("Nobody has viewed your record yet.")}</p>`}
     </div>`;
 }
 
 /** K12 slice 2: pauses the application rather than silently rejecting the candidate. */
 function _deletionHtml(status) {
     if (status.pending) return `<div class="tr-card">
-        <div class="up t3">Deletion request</div>
-        <p class="sm">Pending review since ${new Date(status.requested_at*1000).toLocaleDateString()}.</p>
+        <div class="up t3">${trUI("Deletion request")}</div>
+        <p class="sm">${trUI`Pending review since ${new Date(status.requested_at*1000).toLocaleDateString(uiLanguage)}.`}</p>
     </div>`;
     if (status.decision == "declined") return `<div class="tr-card">
-        <div class="up t3">Deletion request</div>
-        <p class="sm">Declined: ${states.esc(status.decision_reason || "")}</p>
-        <button class="btn sm" data-pt="delete-request-open" style="margin-top:6px">Request again</button>
+        <div class="up t3">${trUI("Deletion request")}</div>
+        <p class="sm">${trUI`Declined: ${states.esc(status.decision_reason || "")}`}</p>
+        <button class="btn sm" data-pt="delete-request-open" style="margin-top:6px">${trUI("Request again")}</button>
     </div>`;
     if (!state.requestingDeletion) return `<div class="tr-card">
-        <div class="up t3">Delete my data</div>
-        <p class="sm t3">Pauses this application while HR reviews your request — never a silent rejection.</p>
-        <button class="btn danger sm" data-pt="delete-request-open" style="margin-top:6px">Request deletion</button>
+        <div class="up t3">${trUI("Delete my data")}</div>
+        <p class="sm t3">${trUI("Pauses this application while HR reviews your request — never a silent rejection.")}</p>
+        <button class="btn danger sm" data-pt="delete-request-open" style="margin-top:6px">${trUI("Request deletion")}</button>
     </div>`;
     return `<div class="tr-card">
-        <div class="up t3">Delete my data</div>
+        <div class="up t3">${trUI("Delete my data")}</div>
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="pt-delete-reason" placeholder="Reason (optional)">
-            <button class="btn sm danger" data-pt="do-delete-request">Send request</button>
-            <button class="btn sm" data-pt="delete-request-cancel">Cancel</button>
+            <input class="inp grow" id="pt-delete-reason" placeholder="${trUI("Reason (optional)")}">
+            <button class="btn sm danger" data-pt="do-delete-request">${trUI("Send request")}</button>
+            <button class="btn sm" data-pt="delete-request-cancel">${trUI("Cancel")}</button>
         </div>
     </div>`;
 }
 
-const GENDER_OPTIONS = [["", "— Not answered —"], ["woman", "Woman"], ["man", "Man"],
-    ["non_binary", "Non-binary"], ["prefer_not_to_say", "Prefer not to say"]];
-const DISABILITY_OPTIONS = [["", "— Not answered —"], ["yes", "Yes"], ["no", "No"], ["prefer_not_to_say", "Prefer not to say"]];
+const GENDER_OPTIONS = [["", trUI("— Not answered —")], ["woman", trUI("Woman")], ["man", trUI("Man")],
+    ["non_binary", trUI("Non-binary")], ["prefer_not_to_say", trUI("Prefer not to say")]];
+const DISABILITY_OPTIONS = [["", trUI("— Not answered —")], ["yes", trUI("Yes")], ["no", trUI("No")], ["prefer_not_to_say", trUI("Prefer not to say")]];
 
 /** K12 slice 3: collected optionally, collapsed by default — not the first thing a candidate sees. */
 function _diversityHtml(data) {
     if (!state.diversityOpen) return `<div class="tr-card">
-        <div class="up t3">Diversity monitoring (optional)</div>
-        <p class="sm t3">Used only in anonymous, aggregate fairness reporting — never seen by anyone making a
-            decision about you, and never shown below a minimum group size.</p>
-        <button class="btn sm" data-pt="diversity-open" style="margin-top:6px">Tell us about yourself</button>
+        <div class="up t3">${trUI("Diversity monitoring (optional)")}</div>
+        <p class="sm t3">${trUI("Used only in anonymous, aggregate fairness reporting — never seen by anyone making a\n            decision about you, and never shown below a minimum group size.")}</p>
+        <button class="btn sm" data-pt="diversity-open" style="margin-top:6px">${trUI("Tell us about yourself")}</button>
     </div>`;
     const selectHtml = (id, options, current) => `<select class="inp" id="${id}">
         ${options.map(([value, label]) => `<option value="${states.esc(value)}"${value == (current || "") ? " selected" : ""}>${states.esc(label)}</option>`).join("")}
     </select>`;
     return `<div class="tr-card">
-        <div class="up t3">Diversity monitoring (optional)</div>
-        <p class="sm t3">Used only in anonymous, aggregate fairness reporting — never seen by anyone making a
-            decision about you. Answer as much or as little as you like.</p>
+        <div class="up t3">${trUI("Diversity monitoring (optional)")}</div>
+        <p class="sm t3">${trUI("Used only in anonymous, aggregate fairness reporting — never seen by anyone making a\n            decision about you. Answer as much or as little as you like.")}</p>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <label class="sm t3">Gender<br>${selectHtml("pt-div-gender", GENDER_OPTIONS, data.gender)}</label>
-            <label class="sm t3">Disability status<br>${selectHtml("pt-div-disability", DISABILITY_OPTIONS, data.disability_status)}</label>
-            <label class="sm t3">Ethnicity<br><input class="inp" id="pt-div-ethnicity" placeholder="Optional, free text" value="${states.esc(data.ethnicity || "")}"></label>
+            <label class="sm t3">${trUI("Gender")}<br>${selectHtml("pt-div-gender", GENDER_OPTIONS, data.gender)}</label>
+            <label class="sm t3">${trUI("Disability status")}<br>${selectHtml("pt-div-disability", DISABILITY_OPTIONS, data.disability_status)}</label>
+            <label class="sm t3">${trUI("Ethnicity")}<br><input class="inp" id="pt-div-ethnicity" placeholder="${trUI("Optional, free text")}" value="${states.esc(data.ethnicity || "")}"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <button class="btn sm pri" data-pt="save-diversity">Save</button>
-            <button class="btn sm" data-pt="diversity-cancel">Close</button>
+            <button class="btn sm pri" data-pt="save-diversity">${trUI("Save")}</button>
+            <button class="btn sm" data-pt="diversity-cancel">${trUI("Close")}</button>
         </div>
     </div>`;
 }
@@ -336,18 +334,18 @@ function _wire(root, status, myRecord, accessLog, diversityData) {
     root.querySelector("[data-pt=\"save-availability\"]")?.addEventListener("click", async _ => {
         const result = await _rest("update_availability", {timezone: root.querySelector("#pt-tz").value.trim() || undefined,
             availability_notes: root.querySelector("#pt-avail").value.trim() || undefined});
-        if (result) {states.toast({message: "Saved."}); await _view();}
+        if (result) {states.toast({message: trUI("Saved.")}); await _view();}
     });
     root.querySelector("[data-pt=\"save-consent\"]")?.addEventListener("click", async _ => {
         const result = await _rest("set_consent", {consent_retain: root.querySelector("#pt-consent").checked});
-        if (result) states.toast({message: "Saved."});
+        if (result) states.toast({message: trUI("Saved.")});
     });
     root.querySelector("[data-pt=\"withdraw\"]")?.addEventListener("click", async _ => {
-        const confirmed = await states.confirmDestructive({title: "Withdraw your application?",
-            body: "This can't be undone. No justification is needed.", confirmLabel: "Withdraw"});
+        const confirmed = await states.confirmDestructive({title: trUI("Withdraw your application?"),
+            body: trUI("This can't be undone. No justification is needed."), confirmLabel: trUI("Withdraw")});
         if (!confirmed) return;
         const result = await _rest("withdraw", {});
-        if (result) {states.toast({message: "Withdrawn."}); await _view();}
+        if (result) {states.toast({message: trUI("Withdrawn.")}); await _view();}
     });
     _wireInterviews(root, status);
 
@@ -359,11 +357,11 @@ function _wire(root, status, myRecord, accessLog, diversityData) {
     });
     root.querySelector("[data-pt=\"save-record\"]")?.addEventListener("click", async _ => {
         const full_name = root.querySelector("#pt-rec-name").value.trim(), email = root.querySelector("#pt-rec-email").value.trim();
-        if (!full_name || !email) {states.toast({message: "A name and an email are both required."}); return;}
+        if (!full_name || !email) {states.toast({message: trUI("A name and an email are both required.")}); return;}
         const result = await _rest("update_record", {full_name, email,
             phone: root.querySelector("#pt-rec-phone").value.trim() || undefined,
             resume_ref: root.querySelector("#pt-rec-resume").value.trim() || undefined});
-        if (result) {states.toast({message: "Saved."}); state.editingRecord = false; await _view();}
+        if (result) {states.toast({message: trUI("Saved.")}); state.editingRecord = false; await _view();}
     });
 
     root.querySelector("[data-pt=\"delete-request-open\"]")?.addEventListener("click", _ => {
@@ -373,12 +371,12 @@ function _wire(root, status, myRecord, accessLog, diversityData) {
         state.requestingDeletion = false; _render(root, status, myRecord, accessLog, diversityData);
     });
     root.querySelector("[data-pt=\"do-delete-request\"]")?.addEventListener("click", async _ => {
-        const confirmed = await states.confirmDestructive({title: "Request deletion of your data?",
-            body: "Your application is paused while this is reviewed. This isn't reversible once approved.",
-            confirmLabel: "Request deletion"});
+        const confirmed = await states.confirmDestructive({title: trUI("Request deletion of your data?"),
+            body: trUI("Your application is paused while this is reviewed. This isn't reversible once approved."),
+            confirmLabel: trUI("Request deletion")});
         if (!confirmed) return;
         const result = await _rest("request_deletion", {reason: root.querySelector("#pt-delete-reason")?.value.trim() || undefined});
-        if (result) {states.toast({message: "Request sent."}); state.requestingDeletion = false; await _view();}
+        if (result) {states.toast({message: trUI("Request sent.")}); state.requestingDeletion = false; await _view();}
     });
 
     root.querySelector("[data-pt=\"diversity-open\"]")?.addEventListener("click", _ => {
@@ -392,7 +390,7 @@ function _wire(root, status, myRecord, accessLog, diversityData) {
             gender: root.querySelector("#pt-div-gender").value || undefined,
             disability_status: root.querySelector("#pt-div-disability").value || undefined,
             ethnicity: root.querySelector("#pt-div-ethnicity").value.trim() || undefined});
-        if (result) {states.toast({message: "Saved. Thank you."}); await _view();}
+        if (result) {states.toast({message: trUI("Saved. Thank you.")}); await _view();}
     });
 }
 
@@ -438,7 +436,7 @@ async function _call(op, extra = {}) {
         if (result.ok) response = await result.json();
     } catch {response = null;}
     if (!response?.result) {
-        states.toast({message: response?.reason || "The portal service did not respond.", ms: 8000});
+        states.toast({message: response?.reason || trUI("The portal service did not respond."), ms: 8000});
         return null;
     }
     return response;

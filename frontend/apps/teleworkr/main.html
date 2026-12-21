@@ -43,10 +43,10 @@ A1 fixes sit in it; everything else in the IA is reachable from the Me menu.
 <body>
 <div class="app">
 	<header class="hdr">
-		<div class="mark"><span class="wm">TeleWorkr</span><span class="by">by Tekmonks</span></div>
+		<div class="mark"><span class="wm">TeleWorkr</span><span class="by">{{i18n.ByTekmonks}}</span></div>
 
 		<!-- the five tabs A1 fixes; drawn from the projection, never from a role name -->
-		<nav class="tabs" id="tabs" aria-label="Sections"></nav>
+		<nav class="tabs" id="tabs" aria-label="{{i18n.Sections}}"></nav>
 
 		<!-- one search field, and it takes commands -->
 		<div class="omni" id="omni" role="button" tabindex="0">
@@ -58,24 +58,24 @@ A1 fixes sit in it; everything else in the IA is reachable from the Me menu.
 		<div class="clock idle" id="clock">
 			<span class="live"></span>
 			<span class="val mono" id="clock-val">00:00:00</span>
-			<span class="on-task" id="clock-task">not clocked in</span>
-			<button class="act" id="clock-act">Clock in</button>
+			<span class="on-task" id="clock-task">{{i18n.ClockIdle}}</span>
+			<button class="act" id="clock-act">{{i18n.ClockIn}}</button>
 		</div>
 
 		<!-- status is a control, not a readout -->
 		<button class="statusctl" id="statusctl" data-status="offline">
-			<span class="dot"></span><span id="status-label">Off the clock</span>
+			<span class="dot"></span><span id="status-label">{{i18n.ClockOff}}</span>
 		</button>
 
 		<!-- overlap chip: live count plus whether you are inside the shared window -->
-		<button class="overlap" id="overlap" title="Team overlap"><span class="n">—</span> overlap</button>
+		<button class="overlap" id="overlap" title="{{i18n.TeamOverlap}}"><span class="n">—</span> {{i18n.Overlap}}</button>
 
 		<div class="whenwhere">
 			<span id="hdr-date"></span>
 			<span class="l2" id="hdr-logged">—</span>
 		</div>
 
-		<button class="iconb" type="button" id="notifbtn" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" aria-controls="notifpanel">
+		<button class="iconb" type="button" id="notifbtn" aria-label="{{i18n.Notifications}}" aria-haspopup="true" aria-expanded="false" aria-controls="notifpanel">
 			<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
 			<span class="badge" id="notifbadge" aria-live="polite" aria-atomic="true" hidden></span>
 		</button>

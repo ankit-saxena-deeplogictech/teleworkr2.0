@@ -43,6 +43,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix} from "./messages.mjs";
 import {apiman} from "./apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "./states.mjs";
@@ -94,9 +95,9 @@ function _view() {
     const root = state.root;
     root.innerHTML = `<div id="mob-card">${states.loading({rows: 4})}</div>
         <nav class="mob-tabs">
-            <button data-tab="clock" class="on"><span>⏱</span><span>Clock</span></button>
-            <button data-tab="next"><span>📅</span><span>Next</span></button>
-            <button data-tab="who"><span>✅</span><span>Who needs me</span></button>
+            <button data-tab="clock" class="on"><span>⏱</span><span>${trUI("Clock")}</span></button>
+            <button data-tab="next"><span>📅</span><span>${trUI("Next")}</span></button>
+            <button data-tab="who"><span>✅</span><span>${trUI("Who needs me")}</span></button>
         </nav>`;
     for (const button of root.querySelectorAll("[data-tab]"))
         button.addEventListener("click", _ => _switchTab(button.getAttribute("data-tab")));
@@ -129,9 +130,9 @@ async function _loadClock() {
 
     if (!board && !state.queue.running) {
         const card = state.root.querySelector("#mob-card");
-        card.innerHTML = `<div class="tr-card">${states.error({title: "Clock unavailable",
-            what: "Could not reach the server.", safe: "Nothing was recorded.",
-            actions: [{id: "retry", label: "Retry", primary: true}]})}</div>`;
+        card.innerHTML = `<div class="tr-card">${states.error({title: trUI("Clock unavailable"),
+            what: trUI("Could not reach the server."), safe: trUI("Nothing was recorded."),
+            actions: [{id: "retry", label: trUI("Retry"), primary: true}]})}</div>`;
         states.bind(card, {retry: _ => _loadClock()});
         return;
     }
@@ -150,22 +151,22 @@ function _renderClock() {
 
     let body;
     if (clockState == "not_clocked_in") {
-        body = `<div class="up t3">Not clocked in</div>
+        body = `<div class="up t3">${trUI("Not clocked in")}</div>
             <div class="mono" style="font-size:34px;margin:10px 0">00:00:00</div>
-            <button class="btn pri" data-mb="in" style="width:100%;min-height:44px">Clock in</button>`;
+            <button class="btn pri" data-mb="in" style="width:100%;min-height:44px">${trUI("Clock in")}</button>`;
     } else if (clockState == "break") {
-        body = `<div class="up t3">On a break</div>
-            <div class="sm" style="margin:10px 0">${states.esc(_hm(todayTotal))} logged today</div>
-            <button class="btn pri" data-mb="resume" style="width:100%;min-height:44px">Resume</button>`;
+        body = `<div class="up t3">${trUI("On a break")}</div>
+            <div class="sm" style="margin:10px 0">${trUI`${states.esc(_hm(todayTotal))} logged today`}</div>
+            <button class="btn pri" data-mb="resume" style="width:100%;min-height:44px">${trUI("Resume")}</button>`;
     } else {
-        body = `<div class="up t3">${workingOn?.task_ref ? "Working on" : "Running"}</div>
-            <div class="sm t3">${workingOn?.task_ref ? states.esc(`${workingOn.task_ref}${workingOn.project?` · ${workingOn.project}`:""}`) : "No task bound"}</div>
+        body = `<div class="up t3">${workingOn?.task_ref ? trUI("Working on") : trUI("Running")}</div>
+            <div class="sm t3">${workingOn?.task_ref ? states.esc(`${workingOn.task_ref}${workingOn.project?` · ${workingOn.project}`:""}`) : trUI("No task bound")}</div>
             <div class="mono" id="mb-elapsed" style="font-size:34px;margin:10px 0">00:00:00</div>
             <div class="row" style="gap:8px">
-                <button class="btn" data-mb="pause" style="flex:1;min-height:44px">Pause</button>
-                <button class="btn" data-mb="switch" style="flex:1;min-height:44px">Switch</button>
+                <button class="btn" data-mb="pause" style="flex:1;min-height:44px">${trUI("Pause")}</button>
+                <button class="btn" data-mb="switch" style="flex:1;min-height:44px">${trUI("Switch")}</button>
             </div>
-            <button class="btn" data-mb="out" style="width:100%;min-height:44px;margin-top:8px">Clock out</button>`;
+            <button class="btn" data-mb="out" style="width:100%;min-height:44px;margin-top:8px">${trUI("Clock out")}</button>`;
     }
 
     const showOffline = !navigator.onLine || queuedSeconds > 0 || localRunning;
@@ -173,8 +174,8 @@ function _renderClock() {
         ${body}
         ${showOffline ? states.offline({buffered: queuedSeconds ? _hm(queuedSeconds) : (localRunning ? "0m" : null)}) : ""}
         ${(state.queue.conflicts||[]).length ? `<div class="tr-empty" style="color:var(--ember);margin-top:8px">
-            ${state.queue.conflicts.length} buffered entr${state.queue.conflicts.length==1?"y":"ies"} didn't match
-            the server — review in Timesheet &amp; Friday close on the full site.</div>` : ""}
+            ${trUI`${state.queue.conflicts.length} buffered entr${englishSuffix(state.queue.conflicts.length, "y", "ies")} didn't match
+            the server — review in Timesheet &amp; Friday close on the full site.`}</div>` : ""}
     </div>`;
 
     card.querySelector('[data-mb="in"]')?.addEventListener("click", _ => _clockIn());
@@ -207,7 +208,7 @@ async function _clockIn() {
         let response; try {
             response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET", {op: "in", ..._me()}, true);
         } catch (err) {response = null;}
-        if (response?.result) {states.toast({message: "Clocked in."}); await _loadClock(); return;}
+        if (response?.result) {states.toast({message: trUI("Clocked in.")}); await _loadClock(); return;}
         if (response?.reason) {   // a real refusal, not a network failure — don't buffer a duplicate
             states.toast({message: response.reason, ms: 8000}); return;
         }
@@ -216,7 +217,7 @@ async function _clockIn() {
     state.queue.running = {started_at: _now(), task_ref: null, client_event_id: crypto.randomUUID()};
     _saveQueue();
     await _loadClock();
-    states.toast({message: "Clocked in, offline. It'll sync when you're back online."});
+    states.toast({message: trUI("Clocked in, offline. It'll sync when you're back online.")});
 }
 
 async function _clockOut() {
@@ -229,7 +230,7 @@ async function _clockOut() {
         state.queue.running = null;
         _saveQueue();
         await _loadClock();
-        states.toast({message: "Clocked out, offline. It'll sync when you're back online."});
+        states.toast({message: trUI("Clocked out, offline. It'll sync when you're back online.")});
         return;
     }
     if (localRunning && navigator.onLine) {
@@ -241,64 +242,64 @@ async function _clockOut() {
             state.queue.running = null;
             _saveQueue();
             await _loadClock();
-            states.toast({message: "Clocked out, offline. It'll sync when you're back online."});
+            states.toast({message: trUI("Clocked out, offline. It'll sync when you're back online.")});
             return;
         }
     }
 
     const preview = await _call(API_CLOCK, "out_preview", {});
     if (!preview) return;
-    const confirmed = await states.confirmAction({title: "Clock out?",
-        body: `${_hm(preview.session_seconds)} will be recorded, bringing today to ${_hm(preview.today_total_seconds)}.`,
-        collateral: (preview.warnings||[]).map(w => w.message), confirmLabel: "Clock out"});
+    const confirmed = await states.confirmAction({title: trUI("Clock out?"),
+        body: trUI`${_hm(preview.session_seconds)} will be recorded, bringing today to ${_hm(preview.today_total_seconds)}.`,
+        collateral: (preview.warnings||[]).map(w => w.message), confirmLabel: trUI("Clock out")});
     if (!confirmed) return;
 
     const stopped = await _call(API_CLOCK, "out", {});
     if (!stopped) return;
-    states.toast({message: `Clocked out. ${_hm(stopped.recorded_seconds)} recorded.`});
+    states.toast({message: trUI`Clocked out. ${_hm(stopped.recorded_seconds)} recorded.`});
     await _loadClock();
 }
 
 async function _pause() {
-    if (!navigator.onLine) {states.toast({message: "Pause needs a connection. Try again once you're back online."}); return;}
+    if (!navigator.onLine) {states.toast({message: trUI("Pause needs a connection. Try again once you're back online.")}); return;}
     const response = await _call(API_CLOCK, "break_start", {});
     if (!response) return;
-    states.toast({message: "On a break. The clock stopped."});
+    states.toast({message: trUI("On a break. The clock stopped.")});
     await _loadClock();
 }
 
 async function _resume() {
-    if (!navigator.onLine) {states.toast({message: "Resume needs a connection. Try again once you're back online."}); return;}
+    if (!navigator.onLine) {states.toast({message: trUI("Resume needs a connection. Try again once you're back online.")}); return;}
     const resumeTask = state.board?.working_on?.task_ref || null;
     const response = await _call(API_CLOCK, "break_end", {resume_task_ref: resumeTask});
     if (!response) return;
-    states.toast({message: "Back to work."});
+    states.toast({message: trUI("Back to work.")});
     await _loadClock();
 }
 
 /** The clock is bound to a task through the same shared picker the Day board uses. */
 async function _switchTask() {
-    if (!navigator.onLine) {states.toast({message: "Switch needs a connection. Try again once you're back online."}); return;}
+    if (!navigator.onLine) {states.toast({message: trUI("Switch needs a connection. Try again once you're back online.")}); return;}
     let response; try {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TASKS}`, "GET",
             {op: "list", filters: {}, page_size: 50, ..._me()}, true);
     } catch (err) {response = null;}
-    if (!response?.result) {states.toast({message: response?.reason || "Could not load tasks."}); return;}
+    if (!response?.result) {states.toast({message: response?.reason || trUI("Could not load tasks.")}); return;}
     const open = (response.rows || []).filter(task => task.status != "done" && task.status != "blocked");
-    if (!open.length) {states.toast({message: "No open tasks to switch to."}); return;}
+    if (!open.length) {states.toast({message: trUI("No open tasks to switch to.")}); return;}
 
-    const taskRef = await taskPicker.pick({title: "Switch the clock to", tasks: open});
+    const taskRef = await taskPicker.pick({title: trUI("Switch the clock to"), tasks: open});
     if (!taskRef) return;
 
     const prefs = await _call(API_CLOCK, "preferences", {});
     if (prefs?.confirm_before_switch !== false) {
-        const confirmed = await states.confirmAction({title: `Switch the clock to ${taskRef}?`, confirmLabel: "Switch"});
+        const confirmed = await states.confirmAction({title: trUI`Switch the clock to ${taskRef}?`, confirmLabel: trUI("Switch")});
         if (!confirmed) return;
     }
 
     const switched = await _call(API_CLOCK, "switch", {task_ref: taskRef});
     if (!switched) return;
-    states.toast({message: `Clock moved to ${taskRef}.`});
+    states.toast({message: trUI`Clock moved to ${taskRef}.`});
     await _loadClock();
 }
 
@@ -342,7 +343,7 @@ async function _flushQueue() {
             state.queue.queued = state.queue.queued.filter(e => e.client_event_id != result.client_event_id);
             if (state.queue.running?.client_event_id == result.client_event_id) state.queue.running = null;
         } else if (result.result == "invalid") {
-            states.toast({message: result.reason || "A buffered entry could not be saved."});
+            states.toast({message: result.reason || trUI("A buffered entry could not be saved.")});
             state.queue.queued = state.queue.queued.filter(e => e.client_event_id != result.client_event_id);
             if (state.queue.running?.client_event_id == result.client_event_id) state.queue.running = null;
         }
@@ -357,10 +358,8 @@ async function _flushQueue() {
 function _renderNext() {
     const card = state.root.querySelector("#mob-card");
     card.innerHTML = `<div class="tr-card">
-        <div class="up t3">Next meeting</div>
-        <div class="tr-empty" style="margin-top:8px">Not built yet — no meeting or calendar-event entity
-            exists in this product (Telemeet, F5, is still unbuilt). This card will show your next
-            meeting and a one-tap Join once that exists.</div>
+        <div class="up t3">${trUI("Next meeting")}</div>
+        <div class="tr-empty" style="margin-top:8px">${trUI("Not built yet — no meeting or calendar-event entity\n            exists in this product (Telemeet, F5, is still unbuilt). This card will show your next\n            meeting and a one-tap Join once that exists.")}</div>
     </div>`;
 }
 
@@ -375,7 +374,7 @@ async function _loadWho() {
     const canApproveTimesheets = state.capabilities.includes("timesheet.approve");
     const canApproveLeave = state.capabilities.includes("leave.approve");
     if (!canApproveTimesheets && !canApproveLeave) {
-        card.innerHTML = `<div class="tr-card"><div class="tr-empty">Nothing waiting on you.</div></div>`;
+        card.innerHTML = `<div class="tr-card"><div class="tr-empty">${trUI("Nothing waiting on you.")}</div></div>`;
         return;
     }
 
@@ -389,8 +388,8 @@ async function _loadWho() {
         state.timesheetQueue = timesheetQueue?.queue || [];
         state.leaveQueue = leaveQueue?.queue || [];
     } catch (err) {
-        card.innerHTML = states.error({title: "Couldn't load who needs you", what: err.message,
-            safe: "Nothing was changed.", reference: `A11-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        card.innerHTML = states.error({title: trUI("Couldn't load who needs you"), what: err.message,
+            safe: trUI("Nothing was changed."), reference: `A11-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(card, {retry: _ => _loadWho()});
         return;
     }
@@ -401,9 +400,9 @@ function _renderWho() {
     const card = state.root.querySelector("#mob-card");
     const total = state.timesheetQueue.length + state.leaveQueue.length;
     card.innerHTML = `<div class="tr-card">
-        <div class="up t3">${total} waiting</div>
+        <div class="up t3">${trUI`${total} waiting`}</div>
         ${total ? state.timesheetQueue.map(_timesheetRowHtml).join("") + state.leaveQueue.map(_leaveRowHtml).join("") :
-            `<div class="tr-empty">Nothing waiting.</div>`}
+            `<div class="tr-empty">${trUI("Nothing waiting.")}</div>`}
     </div>`;
     _wireWho(card);
 }
@@ -411,14 +410,14 @@ function _renderWho() {
 function _timesheetRowHtml(row) {
     const flagged = row.reconstructed_count > 0;   // "over target" needs a second per-row call — skipped here
     return `<div class="tr-track-row" style="flex-direction:column;align-items:stretch;gap:6px">
-        <div class="sm">${states.esc(_nameOf(row.person_id))}'s timesheet</div>
+        <div class="sm">${trUI`${states.esc(_nameOf(row.person_id))}'s timesheet`}</div>
         <div class="sm t3">${states.esc(row.week_start)} · ${states.esc(_hm(row.total_seconds))}${
-            flagged ? ` · ${row.reconstructed_count} reconstructed` : " · clean"}</div>
+            flagged ? trUI` · ${row.reconstructed_count} reconstructed` : trUI(" · clean")}</div>
         <div class="row" style="gap:8px">
             ${flagged ?
-                `<button class="btn" data-who="open-ts" style="flex:1;min-height:44px">Open</button>` :
+                `<button class="btn" data-who="open-ts" style="flex:1;min-height:44px">${trUI("Open")}</button>` :
                 `<button class="btn pri" data-who="approve-ts" data-person="${states.esc(row.person_id)}"
-                    data-week="${states.esc(row.week_start)}" style="flex:1;min-height:44px">Approve</button>`}
+                    data-week="${states.esc(row.week_start)}" style="flex:1;min-height:44px">${trUI("Approve")}</button>`}
         </div>
     </div>`;
 }
@@ -427,20 +426,20 @@ function _leaveRowHtml(row) {
     const declining = state.decliningLeaveId == row.leave_request_id;
     return `<div class="tr-track-row" style="flex-direction:column;align-items:stretch;gap:6px">
         <div class="sm">${states.esc(_nameOf(row.person_id))} · ${states.esc(row.leave_type)}</div>
-        <div class="sm t3">${states.esc(row.from_date)} – ${states.esc(row.to_date)} · ${row.days_deducted} day(s)${
-            row.short_notice ? " · short notice" : ""}</div>
+        <div class="sm t3">${trUI`${states.esc(row.from_date)} – ${states.esc(row.to_date)} · ${row.days_deducted} day(s)${
+            row.short_notice ? trUI(" · short notice") : ""}`}</div>
         ${declining ? `
-            <input class="inp" id="decline-reason-${states.esc(row.leave_request_id)}" placeholder="Reason" style="min-height:44px">
+            <input class="inp" id="decline-reason-${states.esc(row.leave_request_id)}" placeholder="${trUI("Reason")}" style="min-height:44px">
             <div class="row" style="gap:8px">
-                <button class="btn" data-who="cancel-decline" style="flex:1;min-height:44px">Cancel</button>
+                <button class="btn" data-who="cancel-decline" style="flex:1;min-height:44px">${trUI("Cancel")}</button>
                 <button class="btn danger" data-who="confirm-decline" data-id="${states.esc(row.leave_request_id)}"
-                    style="flex:1;min-height:44px">Send</button>
+                    style="flex:1;min-height:44px">${trUI("Send")}</button>
             </div>` : `
             <div class="row" style="gap:8px">
                 <button class="btn" data-who="decline-leave" data-id="${states.esc(row.leave_request_id)}"
-                    style="flex:1;min-height:44px">Decline</button>
+                    style="flex:1;min-height:44px">${trUI("Decline")}</button>
                 <button class="btn pri" data-who="approve-leave" data-id="${states.esc(row.leave_request_id)}"
-                    data-exception="${row.short_notice?1:0}" style="flex:1;min-height:44px">Approve</button>
+                    data-exception="${row.short_notice?1:0}" style="flex:1;min-height:44px">${trUI("Approve")}</button>
             </div>`}
     </div>`;
 }
@@ -449,7 +448,7 @@ function _wireWho(card) {
     card.querySelectorAll('[data-who="approve-ts"]').forEach(btn => btn.addEventListener("click",
         _ => _approveTimesheet(btn.dataset.person, btn.dataset.week)));
     card.querySelectorAll('[data-who="open-ts"]').forEach(btn => btn.addEventListener("click",
-        _ => _notOnMobile("Timesheet close")));
+        _ => _notOnMobile(trUI("Timesheet close"))));
     card.querySelectorAll('[data-who="approve-leave"]').forEach(btn => btn.addEventListener("click",
         _ => _approveLeave(btn.dataset.id, btn.dataset.exception == "1")));
     card.querySelectorAll('[data-who="decline-leave"]').forEach(btn => btn.addEventListener("click",
@@ -463,7 +462,7 @@ function _wireWho(card) {
 async function _approveTimesheet(personId, weekStart) {
     const response = await _call(API_TIME, "approve", {subject_person_id: personId, week_start: weekStart});
     if (!response) return;
-    states.toast({message: "Approved."});
+    states.toast({message: trUI("Approved.")});
     await _loadWho();
 }
 
@@ -471,18 +470,18 @@ async function _approveLeave(id, asException) {
     const response = await _call(API_LEAVE, "approve",
         {leave_request_id: id, ...(asException ? {approve_as_exception: true} : {})});
     if (!response) return;
-    states.toast({message: "Approved."});
+    states.toast({message: trUI("Approved.")});
     await _loadWho();
 }
 
 async function _declineLeave(id) {
     const input = state.root.querySelector(`#decline-reason-${id}`);
     const reason = input?.value?.trim();
-    if (!reason) {states.toast({message: "A reason is needed."}); return;}
+    if (!reason) {states.toast({message: trUI("A reason is needed.")}); return;}
     const response = await _call(API_LEAVE, "decline", {leave_request_id: id, reason});
     if (!response) return;
     state.decliningLeaveId = null;
-    states.toast({message: "Declined."});
+    states.toast({message: trUI("Declined.")});
     await _loadWho();
 }
 
@@ -491,8 +490,8 @@ function _notOnMobile(featureName) {
     const card = state.root.querySelector("#mob-card");
     card.innerHTML = `<div class="tr-card">
         <div class="up t3">${states.esc(featureName)}</div>
-        <div class="tr-empty" style="margin-top:8px">This needs a bigger screen.</div>
-        <a href="./main.html" class="btn pri" style="display:block;text-align:center;margin-top:10px;min-height:44px;line-height:44px">Open full site</a>
+        <div class="tr-empty" style="margin-top:8px">${trUI("This needs a bigger screen.")}</div>
+        <a href="./main.html" class="btn pri" style="display:block;text-align:center;margin-top:10px;min-height:44px;line-height:44px">${trUI("Open full site")}</a>
     </div>`;
 }
 
@@ -503,7 +502,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

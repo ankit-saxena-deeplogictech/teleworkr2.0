@@ -17,6 +17,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -34,12 +35,12 @@ const _money = (minor, currency) => {
 const _rel = epochSeconds => {
     if (!epochSeconds) return "—";
     const days = Math.floor((Date.now()/1000 - epochSeconds)/86400);
-    if (days <= 0) return "today";
-    if (days == 1) return "yesterday";
-    if (days < 14) return `${days} days ago`;
-    return new Date(epochSeconds*1000).toLocaleDateString();
+    if (days <= 0) return trUI("today");
+    if (days == 1) return trUI("yesterday");
+    if (days < 14) return trUI`${days} days ago`;
+    return new Date(epochSeconds*1000).toLocaleDateString(uiLanguage);
 };
-const _hoursText = seconds => seconds < 3600 ? `${Math.max(1, Math.round(seconds/60))} minutes` : `${Math.round(seconds/3600)} hours`;
+const _hoursText = seconds => seconds < 3600 ? trUI`${Math.max(1, Math.round(seconds/60))} minutes` : trUI`${Math.round(seconds/3600)} hours`;
 
 let state = null;
 
@@ -70,11 +71,11 @@ async function _view(item) {
         if (!loading.isConnected) return;
         _render(root);
         if (item?.type == "app") revealResult(root.querySelector(`[data-app="${CSS.escape(item.id)}"]`),
-            "This app is no longer in your catalogue.");
+            trUI("This app is no longer in your catalogue."));
     } catch (err) {
         if (!loading.isConnected) return;
-        root.innerHTML = states.error({title: "Couldn't load the app catalogue", what: err.message,
-            safe: "Nothing was changed.", reference: `G1-${Date.now().toString(36).toUpperCase().slice(-4)}`});
+        root.innerHTML = states.error({title: trUI("Couldn't load the app catalogue"), what: err.message,
+            safe: trUI("Nothing was changed."), reference: `G1-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(root, {retry: _ => _view()});
     }
 }
@@ -95,28 +96,27 @@ function _render(root) {
     const apps = _visibleApps();
     root.innerHTML = `<div class="page tr">
         <div class="row wrap" style="gap:8px;align-items:center">
-            <span class="up t3">Apps · ${state.catalogue.apps.length} in the catalogue</span>
+            <span class="up t3">${trUI`Apps · ${state.catalogue.apps.length} in the catalogue`}</span>
             <span class="push"></span>
-            <input class="inp" id="ap-q" placeholder="Search apps" value="${states.esc(state.q)}" style="width:180px">
+            <input class="inp" id="ap-q" placeholder="${trUI("Search apps")}" value="${states.esc(state.q)}" style="width:180px">
             ${["all", "mine", "requestable"].map(f => `<button class="chip${state.filter==f?" warn":""}" data-ap="filter" data-f="${f}">${
-                f == "all" ? "All" : f == "mine" ? "Mine" : "Requestable"}</button>`).join("")}
+                f == "all" ? trUI("All") : f == "mine" ? trUI("Mine") : trUI("Requestable")}</button>`).join("")}
         </div>
 
         ${state.catalogue.running_task_ref ? `<div class="tr-panel" style="margin-top:10px">
-            Timer is running on <b>${states.esc(state.catalogue.running_task_ref)}</b>. Anything you open from here
+            ${trUI("Timer is running on")} <b>${states.esc(state.catalogue.running_task_ref)}</b>. Anything you open from here
             attributes its session to that task — you'll confirm it later in reconstruct my day, never silently.
         </div>` : ""}
 
         <div class="tr-card" style="margin-top:10px">
-            ${apps.length ? apps.map(a => _appRowHtml(a)).join("") : `<div class="tr-empty">No apps match.</div>`}
+            ${apps.length ? apps.map(a => _appRowHtml(a)).join("") : `<div class="tr-empty">${trUI("No apps match.")}</div>`}
         </div>
 
         <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">What gets recorded</div>
-            <p class="sm t2" style="margin-top:6px">That you opened an app, when, for how long, and which task the
-                timer was on. <b>Not</b> what you did inside it, not your keystrokes, not your screen.</p>
-            <p class="sm t2" style="margin-top:4px">Deep-link titles come from apps you've connected yourself.
-                <button class="btn sm" data-ap="toggle-links" style="margin-left:4px">${state.showLinks ? "Hide" : "Manage"} connections</button></p>
+            <div class="up t3">${trUI("What gets recorded")}</div>
+            <p class="sm t2" style="margin-top:6px">${trUI("That you opened an app, when, for how long, and which task the\n                timer was on.")} <b>${trUI("Not")}</b> ${trUI("what you did inside it, not your keystrokes, not your screen.")}</p>
+            <p class="sm t2" style="margin-top:4px">${trUI("Deep-link titles come from apps you've connected yourself.")}
+                <button class="btn sm" data-ap="toggle-links" style="margin-left:4px">${trUI`${state.showLinks ? trUI("Hide") : trUI("Manage")} connections`}</button></p>
             ${state.showLinks ? _linksPanelHtml() : ""}
         </div>
 
@@ -133,27 +133,27 @@ function _render(root) {
 function _appRowHtml(a) {
     let openCol;
     if (a.open_link) openCol = `<span class="chip">${states.esc(a.open_link.label)}</span>`;
-    else if (state.catalogue.running_task_ref) openCol = `<button class="btn sm" data-ap="link-toggle" data-id="${states.esc(a.app_id)}">+ Add a link</button>`;
+    else if (state.catalogue.running_task_ref) openCol = `<button class="btn sm" data-ap="link-toggle" data-id="${states.esc(a.app_id)}">${trUI("+ Add a link")}</button>`;
     else openCol = `<span class="t3 sm">—</span>`;
 
     let accessCol, actionCol;
     if (a.access == "granted") {
-        accessCol = `<span class="chip">Yours</span>`;
-        actionCol = `<button class="btn sm" data-ap="open" data-id="${states.esc(a.app_id)}">${states.esc(a.open_link ? "Open" : a.launch_label)}</button>`;
+        accessCol = `<span class="chip">${trUI("Yours")}</span>`;
+        actionCol = `<button class="btn sm" data-ap="open" data-id="${states.esc(a.app_id)}">${states.esc(a.open_link ? trUI("Open") : a.launch_label)}</button>`;
     } else if (a.access == "pending") {
-        accessCol = `<span class="chip warn">Pending</span>`;
-        actionCol = `<span class="t3 sm">Awaiting approval</span>`;
+        accessCol = `<span class="chip warn">${trUI("Pending")}</span>`;
+        actionCol = `<span class="t3 sm">${trUI("Awaiting approval")}</span>`;
     } else if (a.access == "denied") {
-        accessCol = `<span class="chip warn">Denied: ${states.esc(a.decision_reason||"")}</span>`;
-        actionCol = `<button class="btn sm" data-ap="request-toggle" data-id="${states.esc(a.app_id)}">Request again</button>`;
+        accessCol = `<span class="chip warn">${trUI`Denied: ${states.esc(a.decision_reason||"")}`}</span>`;
+        actionCol = `<button class="btn sm" data-ap="request-toggle" data-id="${states.esc(a.app_id)}">${trUI("Request again")}</button>`;
     } else if (a.requires_request) {
         const cost = _money(a.cost_per_seat_minor, a.cost_currency);
         const who = a.colleagues_with_access.length ?
-            `${a.colleagues_with_access.join(", ")} ${a.colleagues_with_access.length == 1 ? "has" : "have"} it` : "";
-        accessCol = `<span class="chip">${states.esc(cost ? `${cost}/mo` : "Needs approval")}</span>${who ? `<div class="t3 xs">${states.esc(who)}</div>` : ""}`;
-        actionCol = `<button class="btn sm pri" data-ap="request-toggle" data-id="${states.esc(a.app_id)}">Request</button>`;
+            trUI`${a.colleagues_with_access.join(", ")} ${englishSuffix(a.colleagues_with_access.length, "has", "have")} it` : "";
+        accessCol = `<span class="chip">${states.esc(cost ? trUI`${cost}/mo` : trUI("Needs approval"))}</span>${who ? `<div class="t3 xs">${states.esc(who)}</div>` : ""}`;
+        actionCol = `<button class="btn sm pri" data-ap="request-toggle" data-id="${states.esc(a.app_id)}">${trUI("Request")}</button>`;
     } else {
-        accessCol = `<span class="chip">Open to all</span>`;
+        accessCol = `<span class="chip">${trUI("Open to all")}</span>`;
         actionCol = `<button class="btn sm" data-ap="open" data-id="${states.esc(a.app_id)}">${states.esc(a.launch_label)}</button>`;
     }
 
@@ -171,32 +171,32 @@ function _appRowHtml(a) {
 function _requestPanelHtml(a) {
     const cost = _money(a.cost_per_seat_minor, a.cost_currency);
     return `<div class="tr-panel" style="margin-top:4px">
-        <div class="sm t2">${states.esc(a.name)}${cost ? ` · ${states.esc(cost)}/month` : ""}${
-            a.approver_person_id ? ` · approver: ${states.esc(_nameOf(a.approver_person_id))}` : ""}</div>
+        <div class="sm t2">${states.esc(a.name)}${cost ? trUI` · ${states.esc(cost)}/month` : ""}${
+            a.approver_person_id ? trUI` · approver: ${states.esc(_nameOf(a.approver_person_id))}` : ""}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp grow" id="ap-reason" placeholder="Why do you need this?">
-            <button class="btn sm pri" data-ap="do-request" data-id="${states.esc(a.app_id)}">Send request</button>
+            <input class="inp grow" id="ap-reason" placeholder="${trUI("Why do you need this?")}">
+            <button class="btn sm pri" data-ap="do-request" data-id="${states.esc(a.app_id)}">${trUI("Send request")}</button>
         </div>
-        ${a.avg_decision_seconds != null ? `<div class="sm t3" style="margin-top:4px">Typically decided in about ${_hoursText(a.avg_decision_seconds)}.</div>` : ""}
+        ${a.avg_decision_seconds != null ? `<div class="sm t3" style="margin-top:4px">${trUI`Typically decided in about ${_hoursText(a.avg_decision_seconds)}.`}</div>` : ""}
     </div>`;
 }
 
 function _linkFormHtml() {
     return `<div class="tr-panel" style="margin-top:4px">
-        <div class="sm t2">Attach a link for ${states.esc(state.catalogue.running_task_ref)}</div>
+        <div class="sm t2">${trUI`Attach a link for ${states.esc(state.catalogue.running_task_ref)}`}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ap-link-label" placeholder="Label, e.g. apibot-hero-v3" style="width:220px">
+            <input class="inp" id="ap-link-label" placeholder="${trUI("Label, e.g. apibot-hero-v3")}" style="width:220px">
             <input class="inp grow" id="ap-link-url" placeholder="URL">
-            <button class="btn sm pri" data-ap="do-link">Save</button>
+            <button class="btn sm pri" data-ap="do-link">${trUI("Save")}</button>
         </div>
     </div>`;
 }
 
 function _linksPanelHtml() {
-    if (!state.myLinks?.length) return `<div class="tr-empty" style="margin-top:6px">No connections yet.</div>`;
+    if (!state.myLinks?.length) return `<div class="tr-empty" style="margin-top:6px">${trUI("No connections yet.")}</div>`;
     return `<div style="margin-top:6px">${state.myLinks.map(l => `<div class="row" style="gap:8px;padding:4px 0">
-        <span class="grow sm">${states.esc(l.app_name)} — ${states.esc(l.label)} <span class="t3 xs">on ${states.esc(l.task_ref)}</span></span>
-        <button class="btn sm" data-ap="remove-link" data-id="${states.esc(l.link_id)}">Remove</button>
+        <span class="grow sm">${states.esc(l.app_name)} — ${states.esc(l.label)} <span class="t3 xs">${trUI`on ${states.esc(l.task_ref)}`}</span></span>
+        <button class="btn sm" data-ap="remove-link" data-id="${states.esc(l.link_id)}">${trUI("Remove")}</button>
     </div>`).join("")}</div>`;
 }
 
@@ -206,19 +206,19 @@ function _linksPanelHtml() {
 
 function _approverSectionHtml() {
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">App-access requests waiting on you</div>
+        <div class="up t3">${trUI("App-access requests waiting on you")}</div>
         ${state.approverQueue.length ? state.approverQueue.map(r => _approverRowHtml(r)).join("") :
-            `<div class="tr-empty">Nothing waiting.</div>`}
+            `<div class="tr-empty">${trUI("Nothing waiting.")}</div>`}
     </div>`;
 }
 
 function _approverRowHtml(r) {
     const open = state.openDecision == r.request_id;
     return `<div class="tr-track-row">
-        <span class="grow"><b>${states.esc(_nameOf(r.requested_by))}</b> wants <b>${states.esc(r.app_name)}</b>
+        <span class="grow"><b>${states.esc(_nameOf(r.requested_by))}</b> ${trUI("wants")} <b>${states.esc(r.app_name)}</b>
             <br><span class="sm t3">"${states.esc(r.reason)}"</span></span>
-        <button class="btn sm pri" data-ap="decide-approve" data-id="${states.esc(r.request_id)}">Approve</button>
-        <button class="btn sm" data-ap="decide-open" data-id="${states.esc(r.request_id)}">${open ? "Close" : "Deny"}</button>
+        <button class="btn sm pri" data-ap="decide-approve" data-id="${states.esc(r.request_id)}">${trUI("Approve")}</button>
+        <button class="btn sm" data-ap="decide-open" data-id="${states.esc(r.request_id)}">${open ? trUI("Close") : trUI("Deny")}</button>
     </div>
     ${open ? _denyFormHtml(r.request_id) : ""}`;
 }
@@ -226,8 +226,8 @@ function _approverRowHtml(r) {
 function _denyFormHtml(requestId) {
     return `<div class="tr-panel" style="margin-top:4px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="ap-deny-reason" placeholder="Reason, required">
-            <button class="btn sm danger" data-ap="do-deny" data-id="${states.esc(requestId)}">Deny</button>
+            <input class="inp grow" id="ap-deny-reason" placeholder="${trUI("Reason, required")}">
+            <button class="btn sm danger" data-ap="do-deny" data-id="${states.esc(requestId)}">${trUI("Deny")}</button>
         </div>
     </div>`;
 }
@@ -239,20 +239,20 @@ function _denyFormHtml(requestId) {
 function _adminSectionHtml() {
     const editing = state.usageReport.find(a => a.app_id == state.editingAppId) || null;
     return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">Admin — catalogue &amp; seats</div>
+        <div class="up t3">${trUI("Admin — catalogue &amp; seats")}</div>
         <div class="tr-track-row" style="border-top:none">
-            <span class="t3 xs up grow">App</span>
-            <span class="t3 xs up" style="flex:.5">Seats</span>
-            <span class="t3 xs up" style="flex:.8">Used/60d</span>
+            <span class="t3 xs up grow">${trUI("App")}</span>
+            <span class="t3 xs up" style="flex:.5">${trUI("Seats")}</span>
+            <span class="t3 xs up" style="flex:.8">${trUI("Used/60d")}</span>
             <span style="flex:.6"></span>
         </div>
         ${state.usageReport.map(a => `<div class="tr-track-row">
-            <span class="grow">${states.esc(a.name)}${a.deprecated ? ` <span class="chip">Deprecated</span>` : ""}</span>
+            <span class="grow">${states.esc(a.name)}${a.deprecated ? ` <span class="chip">${trUI("Deprecated")}</span>` : ""}</span>
             <span class="t3 sm" style="flex:.5">${a.seats}</span>
-            <span class="t3 sm" style="flex:.8">${a.launches_60d}${a.idle ? ` <span class="chip warn">Idle</span>` : ""}</span>
-            <span style="flex:.6;text-align:right"><button class="btn sm" data-ap="admin-edit" data-id="${states.esc(a.app_id)}">Edit</button></span>
+            <span class="t3 sm" style="flex:.8">${a.launches_60d}${a.idle ? ` <span class="chip warn">${trUI("Idle")}</span>` : ""}</span>
+            <span style="flex:.6;text-align:right"><button class="btn sm" data-ap="admin-edit" data-id="${states.esc(a.app_id)}">${trUI("Edit")}</button></span>
         </div>`).join("")}
-        <button class="btn sm" data-ap="admin-new" style="margin-top:8px">+ Add an app</button>
+        <button class="btn sm" data-ap="admin-new" style="margin-top:8px">${trUI("+ Add an app")}</button>
         ${state.showAdminForm ? _adminFormHtml(editing) : ""}
     </div>`;
 }
@@ -260,26 +260,26 @@ function _adminSectionHtml() {
 function _adminFormHtml(editing) {
     const a = editing || {};
     return `<div class="tr-panel" style="margin-top:8px">
-        <div class="up t3">${editing ? `Edit ${states.esc(editing.name)}` : "New app"}</div>
+        <div class="up t3">${editing ? trUI`Edit ${states.esc(editing.name)}` : trUI("New app")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ap-f-name" placeholder="Name" value="${states.esc(a.name||"")}" style="width:160px">
-            <input class="inp" id="ap-f-category" placeholder="Category" value="${states.esc(a.category||"")}" style="width:140px">
-            <input class="inp grow" id="ap-f-url" placeholder="Launch URL" value="${states.esc(a.launch_url||"")}">
-            <input class="inp" id="ap-f-label" placeholder="Button label" value="${states.esc(a.launch_label||"Open")}" style="width:120px">
+            <input class="inp" id="ap-f-name" placeholder="${trUI("Name")}" value="${states.esc(a.name||"")}" style="width:160px">
+            <input class="inp" id="ap-f-category" placeholder="${trUI("Category")}" value="${states.esc(a.category||"")}" style="width:140px">
+            <input class="inp grow" id="ap-f-url" placeholder="${trUI("Launch URL")}" value="${states.esc(a.launch_url||"")}">
+            <input class="inp" id="ap-f-label" placeholder="${trUI("Button label")}" value="${states.esc(a.launch_label||trUI("Open"))}" style="width:120px">
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <label class="sm"><input type="checkbox" id="ap-f-requires"${a.requires_request ? " checked" : ""}> Needs a request</label>
+            <label class="sm"><input type="checkbox" id="ap-f-requires"${a.requires_request ? " checked" : ""}> ${trUI("Needs a request")}</label>
             <input class="inp" id="ap-f-cost" type="number" placeholder="Cost/seat (minor units)" value="${a.cost_per_seat_minor ?? ""}" style="width:180px">
             <input class="inp" id="ap-f-currency" placeholder="GBP" value="${states.esc(a.cost_currency||"")}" style="width:70px">
             <select class="inp" id="ap-f-approver" style="width:190px">
-                <option value="">No named approver</option>
+                <option value="">${trUI("No named approver")}</option>
                 ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${a.approver_person_id==p.person_id?" selected":""}>${states.esc(p.display_name)}</option>`).join("")}
             </select>
-            <label class="sm"><input type="checkbox" id="ap-f-deprecated"${a.deprecated ? " checked" : ""}> Deprecated</label>
+            <label class="sm"><input type="checkbox" id="ap-f-deprecated"${a.deprecated ? " checked" : ""}> ${trUI("Deprecated")}</label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:8px">
-            <button class="btn sm pri" data-ap="admin-save" data-id="${states.esc(editing?.app_id||"")}">Save</button>
-            <button class="btn sm" data-ap="admin-cancel">Cancel</button>
+            <button class="btn sm pri" data-ap="admin-save" data-id="${states.esc(editing?.app_id||"")}">${trUI("Save")}</button>
+            <button class="btn sm" data-ap="admin-cancel">${trUI("Cancel")}</button>
         </div>
     </div>`;
 }
@@ -298,7 +298,7 @@ function _wire(root) {
         const id = button.getAttribute("data-id");
         const app = state.catalogue.apps.find(a => a.app_id == id);
         const url = app?.open_link?.url || app?.launch_url;
-        if (!url) {states.toast({message: "No launch URL is configured for this app yet."}); return;}
+        if (!url) {states.toast({message: trUI("No launch URL is configured for this app yet.")}); return;}
         await _rest("launch", {app_id: id});
         window.open(url, "_blank", "noopener");
     });
@@ -309,9 +309,9 @@ function _wire(root) {
     root.querySelector('[data-ap="do-request"]')?.addEventListener("click", async _ => {
         const button = root.querySelector('[data-ap="do-request"]');
         const reason = root.querySelector("#ap-reason").value.trim();
-        if (!reason) {states.toast({message: "A reason is required."}); return;}
+        if (!reason) {states.toast({message: trUI("A reason is required.")}); return;}
         const result = await _rest("request_access", {app_id: button.getAttribute("data-id"), reason});
-        if (result) {states.toast({message: "Request sent."}); state.openRequest = null; await _view();}
+        if (result) {states.toast({message: trUI("Request sent.")}); state.openRequest = null; await _view();}
     });
 
     for (const button of root.querySelectorAll('[data-ap="link-toggle"]')) button.addEventListener("click", _ => {
@@ -319,9 +319,9 @@ function _wire(root) {
     });
     root.querySelector('[data-ap="do-link"]')?.addEventListener("click", async _ => {
         const label = root.querySelector("#ap-link-label").value.trim(), url = root.querySelector("#ap-link-url").value.trim();
-        if (!label || !url) {states.toast({message: "A label and a URL are both required."}); return;}
+        if (!label || !url) {states.toast({message: trUI("A label and a URL are both required.")}); return;}
         const result = await _rest("link_task", {app_id: state.openLink, task_ref: state.catalogue.running_task_ref, label, url});
-        if (result) {states.toast({message: "Connected."}); state.openLink = null; await _view();}
+        if (result) {states.toast({message: trUI("Connected.")}); state.openLink = null; await _view();}
     });
 
     root.querySelector('[data-ap="toggle-links"]')?.addEventListener("click", async _ => {
@@ -331,12 +331,12 @@ function _wire(root) {
     });
     for (const button of root.querySelectorAll('[data-ap="remove-link"]')) button.addEventListener("click", async _ => {
         const result = await _rest("remove_link", {link_id: button.getAttribute("data-id")});
-        if (result) {states.toast({message: "Removed."}); state.myLinks = (await _rest("my_links", {}))?.links || []; _render(root);}
+        if (result) {states.toast({message: trUI("Removed.")}); state.myLinks = (await _rest("my_links", {}))?.links || []; _render(root);}
     });
 
     for (const button of root.querySelectorAll('[data-ap="decide-approve"]')) button.addEventListener("click", async _ => {
         const result = await _rest("decide_request", {request_id: button.getAttribute("data-id"), decision: "approved"});
-        if (result) {states.toast({message: "Approved."}); await _view();}
+        if (result) {states.toast({message: trUI("Approved.")}); await _view();}
     });
     for (const button of root.querySelectorAll('[data-ap="decide-open"]')) button.addEventListener("click", _ => {
         const id = button.getAttribute("data-id"); state.openDecision = state.openDecision == id ? null : id; _render(root);
@@ -344,10 +344,10 @@ function _wire(root) {
     root.querySelector('[data-ap="do-deny"]')?.addEventListener("click", async _ => {
         const button = root.querySelector('[data-ap="do-deny"]');
         const reason = root.querySelector("#ap-deny-reason").value.trim();
-        if (!reason) {states.toast({message: "A reason is required."}); return;}
+        if (!reason) {states.toast({message: trUI("A reason is required.")}); return;}
         const result = await _rest("decide_request",
             {request_id: button.getAttribute("data-id"), decision: "denied", decision_reason: reason});
-        if (result) {states.toast({message: "Denied."}); await _view();}
+        if (result) {states.toast({message: trUI("Denied.")}); await _view();}
     });
 
     root.querySelector('[data-ap="admin-new"]')?.addEventListener("click", _ => {
@@ -361,7 +361,7 @@ function _wire(root) {
     });
     root.querySelector('[data-ap="admin-save"]')?.addEventListener("click", async _ => {
         const name = root.querySelector("#ap-f-name").value.trim();
-        if (!name) {states.toast({message: "A name is required."}); return;}
+        if (!name) {states.toast({message: trUI("A name is required.")}); return;}
         const costRaw = root.querySelector("#ap-f-cost").value;
         const result = await _rest("save_app", {app_id: state.editingAppId || undefined, name,
             category: root.querySelector("#ap-f-category").value.trim() || undefined,
@@ -372,7 +372,7 @@ function _wire(root) {
             cost_currency: root.querySelector("#ap-f-currency").value.trim() || undefined,
             approver_person_id: root.querySelector("#ap-f-approver").value || undefined,
             deprecated: root.querySelector("#ap-f-deprecated").checked});
-        if (result) {states.toast({message: "Saved."}); state.showAdminForm = false; await _view();}
+        if (result) {states.toast({message: trUI("Saved.")}); state.showAdminForm = false; await _view();}
     });
 }
 
@@ -386,7 +386,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

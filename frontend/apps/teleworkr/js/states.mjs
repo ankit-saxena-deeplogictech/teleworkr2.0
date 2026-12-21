@@ -16,6 +16,7 @@
  * License: See enclosed LICENSE file.
  */
 
+import {trUI} from "./messages.mjs";
 const TOAST_MS = 6000;      // A4: bottom-left, 6 seconds, one at a time
 
 /** Everything rendered here may carry text a person typed, so nothing is trusted. */
@@ -53,7 +54,7 @@ const empty = (options={}) => `<div class="state empty">
 const filteredEmpty = (options={}) => `<div class="state empty">
     <h3>${esc(options.title)}</h3>
     <div class="filters">${(options.filters||[]).map(f => `<span class="chip">${esc(f)}</span>`).join("")}</div>
-    ${_actions(options.actions||[{id: "clear", label: "Clear filters"}])}</div>`;
+    ${_actions(options.actions||[{id: "clear", label: trUI("Clear filters")}])}</div>`;
 
 /**
  * Error. Three things in order: what happened, whether the person's work is safe,
@@ -62,11 +63,11 @@ const filteredEmpty = (options={}) => `<div class="state empty">
  * @param {object} options {title, what, safe, reference, actions}
  */
 const error = (options={}) => `<div class="state error" role="alert">
-    <h3>${esc(options.title||"Something went wrong")}</h3>
+    <h3>${esc(options.title||trUI("Something went wrong"))}</h3>
     <p>${esc(options.what)}</p>
     ${options.safe ? `<p class="safety">${esc(options.safe)}</p>` : ""}
     <div class="row" style="gap:8px;margin-top:6px">
-        ${_actions(options.actions||[{id: "retry", label: "Retry", primary: true}])}
+        ${_actions(options.actions||[{id: "retry", label: trUI("Retry"), primary: true}])}
         ${options.reference ? `<span class="ref">${esc(options.reference)}</span>` : ""}
     </div></div>`;
 
@@ -76,10 +77,10 @@ const error = (options={}) => `<div class="state error" role="alert">
  * @param {object} options {buffered}
  */
 const offline = (options={}) => `<div class="state offline" role="status">
-    <h3>You are offline</h3>
-    <p>Time is still recording locally and syncs when you reconnect.${
-        options.buffered ? ` ${esc(options.buffered)} buffered.` : ""}</p>
-    <p class="t3 xs">Writes queue. The clock never stops.</p></div>`;
+    <h3>${trUI("You are offline")}</h3>
+    <p>${trUI`Time is still recording locally and syncs when you reconnect.${
+        options.buffered ? trUI` ${esc(options.buffered)} buffered.` : ""}`}</p>
+    <p class="t3 xs">${trUI("Writes queue. The clock never stops.")}</p></div>`;
 
 /**
  * Permission denied. Names who can instead, because a refusal with nobody
@@ -87,9 +88,9 @@ const offline = (options={}) => `<div class="state offline" role="status">
  * @param {object} options {title, who_can, actions}
  */
 const denied = (options={}) => `<div class="state denied" role="alert">
-    <h3>${esc(options.title||"You cannot open this")}</h3>
+    <h3>${esc(options.title||trUI("You cannot open this"))}</h3>
     <p>${esc(options.who_can||"")}</p>
-    ${_actions(options.actions||[{id: "request", label: "Request access"}])}</div>`;
+    ${_actions(options.actions||[{id: "request", label: trUI("Request access")}])}</div>`;
 
 /**
  * Degraded. The age of the data is part of the message — stale data presented
@@ -97,9 +98,9 @@ const denied = (options={}) => `<div class="state denied" role="alert">
  * @param {object} options {source, age, safe}
  */
 const degraded = (options={}) => `<div class="state" role="status">
-    <h3>${esc(options.source||"This")} is behind</h3>
-    <p>Last synced ${esc(options.age)}. ${esc(options.safe||"Your own edits are safe.")}</p>
-    ${_actions([{id: "sync", label: "Sync now", primary: true}])}</div>`;
+    <h3>${trUI`${esc(options.source||trUI("This"))} is behind`}</h3>
+    <p>${trUI`Last synced ${esc(options.age)}. ${esc(options.safe||trUI("Your own edits are safe."))}`}</p>
+    ${_actions([{id: "sync", label: trUI("Sync now"), primary: true}])}</div>`;
 
 /**
  * Conflict. Two versions side by side; the person picks and the discarded one
@@ -107,13 +108,13 @@ const degraded = (options={}) => `<div class="state" role="status">
  * @param {object} options {title, mine, theirs}
  */
 const conflict = (options={}) => `<div class="state" role="alert">
-    <h3>${esc(options.title||"This changed while you were away")}</h3>
-    <p>Your version and theirs, side by side. Nothing is discarded silently.</p>
+    <h3>${esc(options.title||trUI("This changed while you were away"))}</h3>
+    <p>${trUI("Your version and theirs, side by side. Nothing is discarded silently.")}</p>
     <div class="conflict">
-        <div class="side"><h4>Keep mine</h4><pre>${esc(options.mine)}</pre></div>
-        <div class="side"><h4>Keep theirs</h4><pre>${esc(options.theirs)}</pre></div>
+        <div class="side"><h4>${trUI("Keep mine")}</h4><pre>${esc(options.mine)}</pre></div>
+        <div class="side"><h4>${trUI("Keep theirs")}</h4><pre>${esc(options.theirs)}</pre></div>
     </div>
-    ${_actions([{id: "mine", label: "Keep mine"}, {id: "theirs", label: "Keep theirs"}])}</div>`;
+    ${_actions([{id: "mine", label: trUI("Keep mine")}, {id: "theirs", label: trUI("Keep theirs")}])}</div>`;
 
 /**
  * A confirm that states its consequences before it offers the verb.
@@ -135,10 +136,10 @@ function confirmAction(options={}) {
             ${options.body ? `<p class="t2 sm" style="margin-top:6px">${esc(options.body)}</p>` : ""}
             ${(options.collateral||[]).length ? `<ul class="collateral">${
                 options.collateral.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
-            ${options.irreversible ? `<div class="irreversible">This cannot be undone.</div>` : ""}
+            ${options.irreversible ? `<div class="irreversible">${trUI("This cannot be undone.")}</div>` : ""}
             <div class="actions">
-                <button class="btn" data-x="cancel">${esc(options.cancelLabel||"Cancel")}</button>
-                <button class="btn ${options.danger?"danger":"pri"}" data-x="confirm">${esc(options.confirmLabel||"Confirm")}</button>
+                <button class="btn" data-x="cancel">${esc(options.cancelLabel||trUI("Cancel"))}</button>
+                <button class="btn ${options.danger?"danger":"pri"}" data-x="confirm">${esc(options.confirmLabel||trUI("Confirm"))}</button>
             </div></div>`;
 
         const done = answer => {back.remove(); document.removeEventListener("keydown", onKey); resolve(answer);};
@@ -168,7 +169,7 @@ function toast(options={}) {
     const element = document.createElement("div");
     element.className = "toast"; element.setAttribute("role", "status");
     element.innerHTML = `<span>${esc(options.message)}</span>${
-        options.undo ? `<button class="undo">Undo</button>` : ""}`;
+        options.undo ? `<button class="undo">${trUI("Undo")}</button>` : ""}`;
     region.appendChild(element);
 
     const timer = setTimeout(_ => element.remove(), options.ms || TOAST_MS);
@@ -193,7 +194,7 @@ function bind(root, handlers={}) {
 
 /** The destructive case: collateral itemised, irreversible stated, danger tone. */
 const confirmDestructive = (options={}) => confirmAction({...options, danger: true,
-    irreversible: options.irreversible !== false, confirmLabel: options.confirmLabel||"Delete"});
+    irreversible: options.irreversible !== false, confirmLabel: options.confirmLabel||trUI("Delete")});
 
 export const states = {loading, empty, filteredEmpty, error, offline, denied, degraded, conflict,
     confirmAction, confirmDestructive, toast, bind, esc};

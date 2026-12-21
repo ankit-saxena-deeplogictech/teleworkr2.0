@@ -6,8 +6,8 @@
 
 const debug_mode = true;
 
-// Retain links to editors through the framework's initial redirect.
-if (["#wiki", "#surveybuild"].includes(location.hash)) window.teleworkrInitialSurface = location.hash.slice(1);
+// Retain the current surface through the framework's initial redirect.
+if (/^#[a-z]+$/.test(location.hash)) window.teleworkrInitialSurface = location.hash.slice(1);
 _init();
 async function _init() {
     const {webbundlesupport} = await import("/framework/js/webbundlesupport.mjs");    // use monkshu web bundles

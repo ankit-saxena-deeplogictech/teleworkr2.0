@@ -8,6 +8,7 @@ const setup = require(`${TELEWORKR_CONSTANTS.LIBDIR}/setup.js`);
 const invitations = require(`${TELEWORKR_CONSTANTS.LIBDIR}/invitations.js`);
 const sessions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/sessions.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 
 exports.runTestsAsync = async function(argv) {
     if (argv[0]?.toLowerCase() != "invitations") return true;
@@ -48,6 +49,8 @@ exports.runTestsAsync = async function(argv) {
         Object.assign(config, {login_url, from: "test@example.invalid", smtp: {host: "example.invalid"}});
         await refused("email requires a timezone", invite([people.manual]));
         await invite([people.mail, people.retry, people.signed]);
+        await languages.setOwnAsync(org.org_id, person.person_id, "ja");
+        await languages.setOwnAsync(org.org_id, people.mail, "hi");
         await refused("already queued recipients cannot be duplicated", invite([people.mail]));
         await sessions.recordSignInAsync({org_id: org.org_id, person_id: people.signed, user_agent: "Test"});
         await windows.setWindowAsync({org_id: org.org_id, person_id: people.signed, timezone: "Asia/Kolkata",
@@ -55,8 +58,9 @@ exports.runTestsAsync = async function(argv) {
         const progress = (await board()).find(p => p.person_id == people.signed);
         check("progress is derived from sign-in and declared hours", progress.signed_in && progress.window_declared);
 
-        const sent = [];
+        const sent = [], attempted = [];
         const sender = {sendMail: async message => {
+            attempted.push(message);
             if (message.to.address == row("retry").email) throw new Error("Mailbox unavailable.");
             sent.push(message);
             return {accepted: [message.to.address]};
@@ -68,6 +72,10 @@ exports.runTestsAsync = async function(argv) {
         await Promise.all([dispatch("2026-08-04T04:30Z"), dispatch("2026-08-04T04:30Z")]);
         check("competing workers deliver once with the configured login URL",
             sent.length == 1 && sent[0].text.includes(login_url) && await statusOf(people.mail) == "sent");
+        check("the recipient's language at delivery overrides the sender's language",
+            sent[0].subject.includes("आमंत्रण") && sent[0].text.includes("साइन इन"));
+        check("an unset recipient choice stays English",
+            attempted.find(mail => mail.to.address == row("retry").email)?.subject == "Your Teleworkr invitation");
         check("failed deliveries are visible", await statusOf(people.retry) == "failed");
         await invite([people.retry], "link");
         check("a failed delivery can be handled manually", await statusOf(people.retry) == "link_ready");
@@ -79,7 +87,7 @@ exports.runTestsAsync = async function(argv) {
         LOG.console(`  FAIL  invitation tests: ${err.stack}\n`);
         return false;
     } finally {
-        for (const table of ["people_invite", "audit_event", "session", "working_window", "capability_grant",
+        for (const table of ["language_preference", "people_invite", "audit_event", "session", "working_window", "capability_grant",
             "role_capability", "role", "employment", "import_batch", "org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org.org_id]);
         for (const name of ["admin","mail","manual","retry","signed"])

@@ -19,6 +19,7 @@
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 
 const _now = () => Math.floor(Date.now()/1000);
 
@@ -60,6 +61,64 @@ const CATALOGUE = Object.freeze({
     comment_mention: {label: "Comment, mention, wiki change", reaches: "watchers",
         channels: ["brief"], timing: "batched", breaks_window: false, mutable: true}
 });
+
+const LABELS = {
+    hi: {
+        security_incident: "आपको प्रभावित करने वाली सुरक्षा घटना",
+        account_deprovisioned: "आपका खाता निष्क्रिय कर दिया गया है",
+        approval_sla: "अनुमोदन की समय सीमा बीत गई है",
+        became_blocker: "आपके काम पर एक और काम निर्भर है",
+        leave_decision: "आपके अवकाश आवेदन पर निर्णय",
+        interview_cancelled: "साक्षात्कार रद्द हो गया है",
+        meeting_scheduled: "बैठक तय हो गई है",
+        meeting_starting: "बैठक जल्द शुरू होगी",
+        meeting_started: "बैठक शुरू हो गई है",
+        page_past_review: "आपके पृष्ठ की समीक्षा की तारीख बीत गई है",
+        wellbeing_signal: "आपकी सेहत से जुड़ा संकेत",
+        task_assigned: "आपको एक काम सौंपा गया है",
+        timesheet_reminder: "अपनी टाइमशीट जमा करें",
+        comment_mention: "टिप्पणी, उल्लेख या विकी में बदलाव"
+    },
+    ja: {
+        security_incident: "あなたに影響するセキュリティインシデント",
+        account_deprovisioned: "アカウントが無効になりました",
+        approval_sla: "承認期限を過ぎています",
+        became_blocker: "あなたの作業の完了を待っているタスクがあります",
+        leave_decision: "休暇申請の結果",
+        interview_cancelled: "面接がキャンセルされました",
+        meeting_scheduled: "会議が予定されました",
+        meeting_starting: "まもなく会議が始まります",
+        meeting_started: "会議が始まりました",
+        page_past_review: "担当ページのレビュー期限を過ぎています",
+        wellbeing_signal: "健康状態に関するお知らせ",
+        task_assigned: "タスクが割り当てられました",
+        timesheet_reminder: "タイムシートを提出してください",
+        comment_mention: "コメント、メンション、Wiki の変更"
+    }
+};
+
+// Resolve copy at display time. The event and any user-written title keep
+// their original values when the recipient switches languages.
+exports.presentation = function(row, language) {
+    language = language || "en";
+    const label = LABELS[language]?.[row.category] || CATALOGUE[row.category]?.label || row.category;
+    let payload = row.payload, body = null;
+    if (typeof payload == "string") try {payload = JSON.parse(payload);} catch {payload = null;}
+    if (CATALOGUE[row.category]?.meeting || row.category == "interview_cancelled")
+        body = typeof payload?.title == "string" ? payload.title : null;
+    if (row.category == "interview_cancelled") body = label;
+    if (row.category == "meeting_scheduled" && payload?.interview_event == "booked")
+        body = {hi: "साक्षात्कार", ja: "面接", en: "Interview"}[language];
+    if (row.category == "meeting_scheduled" && payload?.interview_event == "moved")
+        body = {hi: "साक्षात्कार का समय बदल गया है", ja: "面接の日時が変更されました", en: "Interview rescheduled"}[language];
+    if (row.category == "task_assigned" && typeof payload?.task_ref == "string")
+        body = ({hi: "काम ", ja: "タスク ", en: "Task "})[language] + payload.task_ref;
+    if (row.category == "leave_decision" && payload?.decision == "approved")
+        body = {hi: "आपका अवकाश स्वीकृत हो गया है।", ja: "休暇申請が承認されました。", en: "Your leave was approved."}[language];
+    if (row.category == "leave_decision" && payload?.decision == "declined")
+        body = {hi: "आपका अवकाश आवेदन अस्वीकार कर दिया गया है।", ja: "休暇申請が却下されました。", en: "Your leave was declined."}[language];
+    return {language, label, body};
+}
 
 /**
  * Raises a notification for the recipient. The catalogue gates it and the
@@ -166,10 +225,12 @@ async function _insertAsync(request, status) {
 
 /** The rows waiting in the person's brief bucket (B4 merges these). */
 exports.briefQueueAsync = async function(org_id, person_id) {
-    return await dblayer.getQueryOrThrow(
+    const rows = await dblayer.getQueryOrThrow(
         `SELECT * FROM notification WHERE org_id=? AND recipient_person_id=? AND status='brief'
             ORDER BY raised_at ASC`,
         [org_id, person_id]);
+    const language = await languages.preferenceAsync(org_id, person_id);
+    return rows.map(row => ({...row, ...exports.presentation(row, language)}));
 }
 
 /** Marks the person's brief rows as delivered — the brief was shown. */
@@ -209,7 +270,9 @@ async function _summaryAsync(org_id, person_id, query, limit) {
         const rows = await query(
             `SELECT n.* FROM notification n WHERE n.org_id=? AND n.recipient_person_id=? AND ${VISIBLE}
                 ORDER BY n.delivery_seq DESC LIMIT ?`, [org_id, person_id, limit]);
-        summary.notifications = rows.map(row => ({...row, unread: row.delivery_seq > read_seq}));
+        const language = await languages.preferenceAsync(org_id, person_id, query);
+        summary.notifications = rows.map(row => ({...row, unread: row.delivery_seq > read_seq,
+            ...exports.presentation(row, language)}));
     }
     return summary;
 }

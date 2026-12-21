@@ -8,6 +8,7 @@ const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 
 const _now = () => Math.floor(Date.now()/1000);
 const ACTIVE = ["active", "probation", "notice"];
@@ -108,11 +109,21 @@ async function _claimAsync(org_id, person_id, now) {
             WHERE org_id=? AND person_id=? AND status='queued'`, [now, org_id, person_id]);
         if (!(await exec.getQuery("SELECT changes() AS claimed", []))[0].claimed) return null;
         const [person] = await exec.getQuery(PEOPLE + " AND p.person_id=?", [org_id, person_id]);
-        if (_eligible(person) && _validZone(person.home_timezone)) return person;
+        if (_eligible(person) && _validZone(person.home_timezone))
+            return {...person, language: await languages.preferenceAsync(org_id, person_id, exec.getQuery)};
         await exec.runCmd("UPDATE people_invite SET status='cancelled' WHERE org_id=? AND person_id=?", [org_id, person_id]);
         return null;
     });
 }
+
+const INVITATION = {
+    en: {subject: "Your Teleworkr invitation", intro: "Sign in to Teleworkr using your work account.",
+        setup: "Confirm your timezone and working hours on your first visit."},
+    hi: {subject: "Teleworkr में आपका आमंत्रण", intro: "अपने कार्यस्थल के खाते से Teleworkr में साइन इन करें।",
+        setup: "पहली बार साइन इन करते समय अपना समय क्षेत्र और काम के घंटे जाँच लें।"},
+    ja: {subject: "Teleworkr へのご招待", intro: "職場のアカウントで Teleworkr にサインインしてください。",
+        setup: "初回のサインイン時にタイムゾーンと勤務時間をご確認ください。"}
+};
 
 exports.dispatchAsync = async function(transport, org_id, clock=_now, config=_config()) {
     const {login_url, smtp_configured} = _settings(config);
@@ -132,9 +143,9 @@ exports.dispatchAsync = async function(transport, org_id, clock=_now, config=_co
         if (!target) continue;
         let sent = false;
         try {
+            const message = INVITATION[target.language] || INVITATION.en;
             const result = await transport.sendMail({from: config.from, to: {address: target.email},
-                subject: "Your Teleworkr invitation",
-                text: `Sign in to Teleworkr using your work account.\n\n${login_url}\n\nConfirm your timezone and working hours on your first visit.`});
+                subject: message.subject, text: `${message.intro}\n\n${login_url}\n\n${message.setup}`});
             sent = !!result.accepted?.length;
         } catch (_) {LOG.error("Teleworkr invitation delivery failed. Review the configured SMTP service.");}
         await db.runCmdOrThrow(`UPDATE people_invite SET status=?, sent_at=?

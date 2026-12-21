@@ -3,6 +3,7 @@
  * Suggested slots always keep their original epoch, including through a DST fold.
  * (C) 2026 TekMonks. All rights reserved.
  */
+import {trUI} from "./messages.mjs";
 import {states} from "./states.mjs";
 
 const formats = new Map();
@@ -55,5 +56,5 @@ export function meetingUrl(value) {
 export function joinLink(url) {
     const href = meetingUrl(url);
     return href ? `<a class="btn sm" href="${states.esc(href)}" target="_blank" rel="noopener noreferrer"
-        referrerpolicy="no-referrer">Join interview</a>` : "";
+        referrerpolicy="no-referrer">${trUI("Join interview")}</a>` : "";
 }
