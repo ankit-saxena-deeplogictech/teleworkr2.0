@@ -303,6 +303,7 @@ function _renderMessages(stickToBottom) {
     if (!host) return;
     const nearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 80;
     const draft = host.querySelector("#ch-edit-input");
+    const canModerate = state.conversations.find(c => c.conversation_id == state.activeId)?.can_moderate;
     let lastDay = null;
     host.innerHTML = state.messages.length ? state.messages.map(message => {
         const day = _dayLabel(message.created_at);
@@ -313,7 +314,8 @@ function _renderMessages(stickToBottom) {
             <span class="av">${states.esc(_initial(message.sender_name))}</span>
             <div class="ch-body-col" style="flex:1">
                 <div class="ch-who">${states.esc(message.sender_name)}<span class="ch-when">${_time(message.created_at)}${message.edited ? " · edited" : ""}</span>
-                    ${message.is_mine ? `<span class="ch-msg-actions"><button data-edit="${states.esc(message.message_id)}">Edit</button><button data-del="${states.esc(message.message_id)}">Delete</button></span>` : ""}</div>
+                    ${message.is_mine ? `<span class="ch-msg-actions"><button data-edit="${states.esc(message.message_id)}">Edit</button><button data-del="${states.esc(message.message_id)}">Delete</button></span>` :
+                    canModerate ? `<span class="ch-msg-actions"><button data-del="${states.esc(message.message_id)}" data-moderate>Delete for everyone</button></span>` : ""}</div>
                 ${editing ? `<textarea class="inp" id="ch-edit-input" data-id="${states.esc(message.message_id)}" rows="2" style="width:100%">${states.esc(message.body)}</textarea>
                     <div class="row" style="gap:6px;margin-top:4px"><button class="btn pri" data-save="${states.esc(message.message_id)}">Save</button><button class="btn" data-cancel="1">Cancel</button></div>` :
                 `<div class="ch-text">${_bodyHtml(message)}</div>`}
@@ -337,6 +339,8 @@ function _renderMessages(stickToBottom) {
             state.editingId = null; _renderMessages();}
     });
     for (const button of host.querySelectorAll("[data-del]")) button.addEventListener("click", async _ => {
+        if (button.hasAttribute("data-moderate") &&
+            !window.confirm("Delete this message for everyone in the group? This cannot be undone.")) return;
         const message_id = button.dataset.del;
         button.disabled = true;
         if (!await _call(API, "delete", {message_id})) {button.disabled = false; return;}

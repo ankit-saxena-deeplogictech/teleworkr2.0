@@ -45,6 +45,7 @@
     color: var(--t3); padding: 10px 0 4px; }
 .ch-msg-actions { display: none; gap: 6px; margin-left: 8px; }
 .ch-msg:hover .ch-msg-actions { display: inline-flex; }
+@media (hover: none) { .ch-msg-actions { display: inline-flex; } }
 .ch-msg-actions button { font-size: 10.5px; color: var(--t3); cursor: pointer; }
 .ch-msg-actions button:hover { color: var(--t1); }
 

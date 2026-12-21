@@ -1,7 +1,7 @@
 /**
  * Tests team chat (chat.js): DM idempotency, groups and channels, membership
  * gating on every read and write, the no-admin-read rule, mentions and the
- * notification they raise, mute, edit/delete, unread watermarks.
+ * notification they raise, mute, edit/delete, unread watermarks and group moderation.
  *
  * Run: <monkshu>/backend/server/testing/runTests.sh.bat <app>/tests chat
  *
@@ -43,6 +43,7 @@ exports.runTestsAsync = async function(argv) {
         await _testEditDeleteAndUnread(w);
         await _testLiveDeletion(w);
         await _testNoOutsideReads(w);
+        await _testGroupModeration(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  chat tests threw: ${err}\n`); LOG.error(`Chat tests threw: ${err.stack}`);
     } finally {
@@ -252,6 +253,62 @@ async function _testNoOutsideReads(w) {
     const decision = await permissions.checkAsync({org_id: w.org_id, actor_person_id: w.admin,
         capability: "message.read_content", subject_person_id: w.alice});
     _check("message.read_content is still ceiling-refused for the admin", !decision.allowed && decision.outcome == permissions.OUTCOMES.CEILING, decision.outcome);
+}
+
+async function _testGroupModeration(w) {
+    LOG.console("\n group moderation\n");
+    const org_id = w.org_id, group = {org_id, conversation_id: w.group};
+    const admin = {org_id, actor_person_id: w.admin};
+    const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/chat.js`);
+    const summary = async (person, id) => (await chat.conversationsAsync(org_id, person)).conversations.find(c => c.conversation_id == id);
+    const body = "private message for moderation";
+    const {message} = await chat.sendAsync({...group, actor_person_id: w.bob, body});
+    const target = {...admin, message_id: message.message_id};
+    const remove = () => api.doService({op: "delete", org: org_id, id: `admin.${w.stamp}@example.invalid`, message_id: message.message_id});
+    const events = () => dblayer.getQueryOrThrow(
+        "SELECT * FROM audit_event WHERE org_id=? AND object_type='chat_message' AND object_ref=? AND action='chat_message.deleted'",
+        [org_id, message.message_id]);
+
+    _check("an admin outside the group cannot moderate a guessed message id", !(await summary(w.admin, w.group)) &&
+        (await remove()).result === false);
+    await chat.addMembersAsync({...group, actor_person_id: w.alice, person_ids: [w.admin]});
+    _check("only the admin member sees the group moderation action", (await summary(w.admin, w.group)).can_moderate === true &&
+        !(await summary(w.alice, w.group)).can_moderate && !(await summary(w.carol, w.group)).can_moderate);
+    await _checkThrows("the group owner cannot moderate another member's message", _ =>
+        chat.deleteAsync({...target, actor_person_id: w.alice}));
+    await _checkThrows("an admin cannot edit someone else's message", _ => chat.editAsync({...target, body: "replacement"}));
+    const grant = {org_id, capability: "capability.grant", scope_type: "org", granted_by: w.admin};
+    await permissions.grantAsync({...grant, person_id: w.carol, reason: "Expired coverage", valid_from: "2025-01-01", valid_to: "2025-02-01"});
+    await _checkThrows("an expired grant cannot moderate the group", _ => chat.deleteAsync({...target, actor_person_id: w.carol}));
+    const deny = await permissions.grantAsync({...grant, person_id: w.admin, effect: "deny"});
+    _check("an explicit deny overrides the admin role on list and delete", !(await summary(w.admin, w.group)).can_moderate &&
+        (await remove()).result === false);
+    await permissions.revokeAsync(deny.grant_id);
+    _check("refusals leave the content intact and produce no deletion audit", !(await events()).length &&
+        (await summary(w.bob, w.group)).last_message.preview == body);
+
+    const dm = (await chat.openDmAsync({...admin, other_person_id: w.bob})).conversation.conversation_id;
+    await chat.joinChannelAsync({...admin, conversation_id: w.channel});
+    for (const [kind, conversation_id] of [["direct message", dm], ["channel", w.channel]]) {
+        const sent = await chat.sendAsync({org_id, actor_person_id: w.bob, conversation_id, body: "ordinary message"});
+        _check(`no moderation control in a ${kind}`, !(await summary(w.admin, conversation_id)).can_moderate);
+        await _checkThrows(`an admin member cannot moderate a ${kind}`, _ => chat.deleteAsync({...admin, message_id: sent.message.message_id}));
+    }
+
+    _check("an admin member can delete another member's group message", Boolean((await remove()).result));
+    for (const actor_person_id of [w.bob, w.alice, w.admin]) {
+        const poll = await chat.messagesAsync({...group, actor_person_id, visible_from_seq: message.seq, after_seq: message.seq});
+        _check("a group participant receives the removal on their next poll", poll.deleted_seqs.includes(message.seq));
+    }
+    await remove();
+    const log = await events();
+    _check("moderation is audited once with actor and sender but no message text", log.length == 1 &&
+        log[0].actor_person_id == w.admin && log[0].subject_person_id == w.bob && !JSON.stringify(log[0]).includes(body));
+    const own = (await chat.sendAsync({...group, actor_person_id: w.bob, body: "after departure"})).message;
+    await chat.leaveAsync({...admin, conversation_id: w.group});
+    await _checkThrows("leaving the group removes moderation access", _ => chat.deleteAsync({...admin, message_id: own.message_id}));
+    _check("a member can still delete their own group message",
+        await chat.deleteAsync({org_id, actor_person_id: w.bob, message_id: own.message_id}) == "deleted");
 }
 
 async function _buildWorld() {

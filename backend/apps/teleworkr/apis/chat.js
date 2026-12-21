@@ -13,7 +13,7 @@
  *  op - messages        - history (before_seq, live_only) or updates (after_seq, visible_from_seq) for a conversation_id, limit
  *  op - send            - send a message (conversation_id, body)
  *  op - edit            - edit the actor's own message (message_id, body)
- *  op - delete          - delete the actor's own message (message_id)
+ *  op - delete          - delete own message or moderate a group as an admin member (message_id)
  *  op - mark_read       - move the read watermark (conversation_id, seq)
  *  op - mute            - mute or unmute a conversation (conversation_id, until)
  *  op - unread          - total unread, the badge number

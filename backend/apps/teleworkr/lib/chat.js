@@ -35,6 +35,7 @@ const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
+const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 
 const KINDS = Object.freeze({DM: "dm", GROUP: "group", CHANNEL: "channel"});
@@ -50,6 +51,13 @@ const _dmKey = (a, b) => [a, b].sort().join(":");
 
 async function _requireUseAsync(org_id, actor_person_id) {
     await permissions.requireAsync({org_id, actor_person_id, capability: "chat.use"});
+}
+
+// Org admin is defined by the org-scoped capability.grant grant, as in H1.
+// Moderation never provides access to another conversation.
+function _isOrgAdmin(grants) {
+    const admin = grants.filter(g => g.capability == "capability.grant" && g.scope_type == "org");
+    return admin.some(g => g.effect == "allow") && !admin.some(g => g.effect == "deny");
 }
 
 async function _conversationAsync(org_id, conversation_id) {
@@ -262,6 +270,8 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
     const nameOf = id => roster.find(p => p.person_id == id)?.display_name || "Former colleague";
     const now = _now();
 
+    const admin = rows.some(row => row.kind == KINDS.GROUP) &&
+        _isOrgAdmin(await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "capability.grant"}));
     const out = [];
     for (const row of rows) {
         const unread = (await dblayer.getQueryOrThrow(
@@ -276,7 +286,7 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
             title = nameOf(other_person_id);
         }
         out.push({conversation_id: row.conversation_id, kind: row.kind, title, task_ref: row.task_ref, other_person_id,
-            unread, muted: Boolean(row.muted_until && row.muted_until > now), created_at: row.created_at,
+            can_moderate: admin && row.kind == KINDS.GROUP, unread, muted: Boolean(row.muted_until && row.muted_until > now), created_at: row.created_at,
             last_message: last ? {sender_person_id: last.sender_person_id, sender_name: nameOf(last.sender_person_id),
                 preview: last.body.substring(0, 90), created_at: last.created_at} : null});
     }
@@ -417,17 +427,31 @@ exports.editAsync = async function(request) {
     return "edited";
 }
 
-/** Deletes the actor's own message (the row stays as a tombstone so seq stays contiguous). */
+/** Authors may delete their own messages. A group member with org admin rights
+ * may remove another member's message, with a content-free audit entry. */
 exports.deleteAsync = async function(request) {
     const {org_id, actor_person_id, message_id} = request;
     await _requireUseAsync(org_id, actor_person_id);
-    const row = (await dblayer.getQueryOrThrow("SELECT * FROM chat_message WHERE org_id=? AND message_id=?", [org_id, message_id]))[0];
-    if (!row) throw new Error("No such message.");
-    await _requireMemberAsync(org_id, row.conversation_id, actor_person_id);
-    if (row.sender_person_id != actor_person_id) throw new Error("You can only delete your own messages.");
-    await dblayer.runCmdOrThrow("UPDATE chat_message SET deleted_at=?, body='', mentions='[]' WHERE message_id=? AND deleted_at IS NULL",
-        [_now(), message_id]);
-    return "deleted";
+    return await dblayer.runInTransactionAsync(async exec => {
+        const row = (await exec.getQuery(`SELECT m.sender_person_id, m.deleted_at, c.kind, c.archived_at
+            FROM chat_message m JOIN chat_conversation c ON c.conversation_id=m.conversation_id AND c.org_id=m.org_id
+            JOIN chat_member a ON a.conversation_id=c.conversation_id AND a.org_id=c.org_id
+            WHERE m.org_id=? AND m.message_id=? AND a.person_id=? AND a.left_at IS NULL`,
+            [org_id, message_id, actor_person_id]))[0];
+        if (!row) throw new Error("No such message in your conversations.");
+        const moderate = row.sender_person_id != actor_person_id;
+        if (moderate) {
+            const grants = await permissions.effectivePermissionsAsync(org_id, actor_person_id, undefined, exec);
+            if (row.kind != KINDS.GROUP || row.archived_at || !_isOrgAdmin(grants))
+                throw new Error("You can only delete your own messages.");
+            if (!row.deleted_at) await audit.insertEntryViaAsync(exec, {org_id, actor_person_id,
+                action: "chat_message.deleted", object_type: "chat_message", object_ref: message_id,
+                subject_person_id: row.sender_person_id}, grants);
+        }
+        if (!row.deleted_at) await exec.runCmd("UPDATE chat_message SET deleted_at=?, body='', mentions='[]' WHERE message_id=?",
+            [_now(), message_id]);
+        return "deleted";
+    });
 }
 
 /** Moves the read watermark forward to seq (never backward, never past the latest message). */
