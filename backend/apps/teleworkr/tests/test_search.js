@@ -42,6 +42,10 @@ exports.runTestsAsync = async function(argv) {
         const {page_id} = await wiki.createPageDraftAsync({...base, space_id, title: "Atlas playbook", slug: "atlas-playbook"});
         const draft = await wiki.saveDraftVersionAsync({...base, page_id, sections: [{heading: "Agenda", body: "Overview"}],
             embedded_file_refs: ["https://example.invalid/private/Project%20Poster.fig?secret=123", "diagram.pdf"]});
+        await wiki.addSpaceMemberAsync({...base, space_id, person_id: outsider.person_id});
+        const {review_id} = await wiki.requestReviewAsync({...base, page_id, wiki_page_version_id: draft.wiki_page_version_id,
+            reviewer_person_id: outsider.person_id});
+        await wiki.approveReviewAsync({org_id, actor_person_id: outsider.person_id, review_id});
         await wiki.publishPageAsync({...base, page_id, wiki_page_version_id: draft.wiki_page_version_id, review_cadence_months: 3});
         await wiki.saveDraftVersionAsync({...base, page_id, sections: [{heading: "Revision"}], embedded_file_refs: ["unpublished.doc"]});
         const {app_id} = await apps.saveAppAsync({...base, name: "Atlas editor", launch_url: "https://example.invalid/unlisted"});
@@ -103,7 +107,7 @@ exports.runTestsAsync = async function(argv) {
         failed++; LOG.console(`  FAIL  Search tests threw: ${err.stack}\n`);
     } finally {
         for (const table of ["room_invitee", "meeting_room", "chat_message", "chat_member", "chat_conversation", "app_catalogue",
-            "wiki_page_version", "wiki_page_pointer", "wiki_space_member", "wiki_page", "wiki_space", "task_event", "task",
+            "wiki_review", "wiki_page_version", "wiki_page_pointer", "wiki_space_member", "wiki_page", "wiki_space", "task_event", "task",
             "notification", "audit_event", "capability_grant", "role_capability", "role", "employment", "org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org_id]);
         for (const id of people) await db.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [id]);

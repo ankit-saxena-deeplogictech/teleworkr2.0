@@ -243,7 +243,7 @@ exports.saveDraftVersionAsync = async function(request) {
                 VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
             [row.wiki_page_version_id, org_id, page_id, row.version, row.sections, row.linked_page_ids,
                 row.embedded_file_refs, row.reason, actor_person_id, row.based_on_version, row.created_at]);
-        if (page.status == STATUS.PUBLISHED) await exec.runCmd(
+        if ([STATUS.PUBLISHED, STATUS.IN_REVIEW].includes(page.status)) await exec.runCmd(
             "UPDATE wiki_page SET status=? WHERE org_id=? AND page_id=?", [STATUS.DRAFT, org_id, page_id]);
         return row;
     });
@@ -257,78 +257,146 @@ function _validateSections(sections) {
     });
 }
 
+// Review requests, decisions and publication must all refer to the same saved
+// version. Recheck on the connection that will write the change.
+async function _reviewTargetAsync(exec, org_id, page_id, version_id, owner) {
+    const page = await _pageRowAsync(org_id, page_id, exec.getQuery);
+    if (!page) throw new Error(`No page ${page_id}.`);
+    if (!page.owner_person_id) throw new Error("Assign an owner before requesting a review or publishing.");
+    if (owner !== undefined) {
+        if (owner != page.owner_person_id) throw new Error("Only the page owner can request a review or publish.");
+        const grants = (await permissions.activeGrantsAsync(org_id, owner, {capability: "wiki.write"}, exec))
+            .filter(grant => grant.scope_type == "org");
+        if (!grants.length || grants.some(grant => grant.effect != "allow")) throw new Error("wiki.write is required.");
+    }
+    if (page.source_type || ![STATUS.DRAFT, STATUS.IN_REVIEW].includes(page.status))
+        throw new Error("Only a saved, unpublished draft can be reviewed or published.");
+    const version = await _latestVersionRowAsync(org_id, page_id, exec.getQuery);
+    if (!version || version.wiki_page_version_id !== version_id)
+        throw new Error("Review and publish only the latest saved version. Reload the page to continue.");
+    return {page, version};
+}
+
+// wiki.read is org-scoped. As in task assignment, evaluate grants in bulk
+// without stamping permission use for everyone in the dropdown. Explicit
+// denies win. Check the page's own visibility as well as the org grant.
+async function _eligibleReviewersAsync(page, version, getQuery = dblayer.getQueryOrThrow, target, spaceCandidates) {
+    const today = new Date().toISOString().slice(0, 10);
+    const space = await _spaceRowAsync(page.org_id, page.space_id, getQuery);
+    if (!space || (page.visibility || space.default_visibility) == "private") return [];
+    const people = await getQuery(
+        `SELECT p.person_id, p.display_name, m.person_id AS member
+            FROM employment e JOIN person p ON p.person_id=e.person_id
+            JOIN capability_grant g ON g.org_id=e.org_id AND g.person_id=e.person_id
+            LEFT JOIN wiki_space_member m ON m.org_id=e.org_id AND m.person_id=e.person_id AND m.space_id=?
+            WHERE e.org_id=? AND e.valid_from<=? AND (e.valid_to IS NULL OR e.valid_to>?)
+                AND e.status IN ('active','probation','notice') AND p.pseudonymised_at IS NULL
+                AND p.person_id NOT IN (?,?) ${target ? "AND p.person_id=?" : ""}
+                AND g.capability='wiki.read' AND g.scope_type='org' AND g.revoked_at IS NULL
+                AND g.valid_from<=? AND (g.valid_to IS NULL OR g.valid_to>?)
+            GROUP BY p.person_id,p.display_name,m.person_id
+            HAVING COUNT(*)=SUM(CASE WHEN g.effect='allow' THEN 1 ELSE 0 END)
+            ORDER BY p.display_name,p.person_id`,
+        [page.space_id, page.org_id, today, today, page.owner_person_id, version.author_person_id,
+            ...(target ? [target] : []), today, today]);
+    const eligible = [];
+    for (const {person_id, display_name, member} of people) {
+        if (await _canReadPageAsync(page.org_id, person_id, page, space, !!member)) eligible.push({person_id, display_name});
+        else if (spaceCandidates && space.owner_person_id == page.owner_person_id &&
+                (page.visibility || space.default_visibility) == "space") spaceCandidates.push({person_id, display_name});
+    }
+    return eligible;
+}
+
+async function _reviewsAsync(version, getQuery = dblayer.getQueryOrThrow) {
+    return await getQuery(
+        `SELECT r.review_id,r.reviewer_person_id,p.display_name,r.status
+            FROM wiki_review r LEFT JOIN person p ON p.person_id=r.reviewer_person_id
+            WHERE r.org_id=? AND r.page_id=? AND r.wiki_page_version_id=?
+            ORDER BY r.requested_at,r.review_id`,
+        [version.org_id, version.page_id, version.wiki_page_version_id]);
+}
+
 /** @param {object} request {org_id, actor_person_id, page_id, wiki_page_version_id, reviewer_person_id} */
 exports.requestReviewAsync = async function(request) {
-    const page = await _pageRowAsync(request.org_id, request.page_id);
-    if (!page) throw new Error(`No page ${request.page_id}.`);
-    await _requireAsync(request.org_id, request.actor_person_id, "wiki.write", "request a review");
-    const row = {review_id: _uuid(), org_id: request.org_id, page_id: request.page_id,
-        wiki_page_version_id: request.wiki_page_version_id, reviewer_person_id: request.reviewer_person_id,
-        status: "pending", requested_at: _now(), decided_at: null};
-    await dblayer.runCmdOrThrow(
-        `INSERT INTO wiki_review (review_id, org_id, page_id, wiki_page_version_id, reviewer_person_id, status, requested_at)
-            VALUES (?,?,?,?,?,?,?)`,
-        [row.review_id, row.org_id, row.page_id, row.wiki_page_version_id, row.reviewer_person_id, row.status, row.requested_at]);
-    await dblayer.runCmdOrThrow("UPDATE wiki_page SET status=? WHERE page_id=?", [STATUS.IN_REVIEW, request.page_id]);
-    return row;
+    const {org_id, actor_person_id, page_id, wiki_page_version_id, reviewer_person_id} = request;
+    await _requireAsync(org_id, actor_person_id, "wiki.write", "request a review");
+    return await dblayer.runInTransactionAsync(async exec => {
+        const {page, version} = await _reviewTargetAsync(exec, org_id, page_id, wiki_page_version_id, actor_person_id);
+        if (typeof reviewer_person_id != "string" || !reviewer_person_id ||
+                !(await _eligibleReviewersAsync(page, version, exec.getQuery, reviewer_person_id)).length)
+            throw new Error("Choose another active person who can read this page.");
+        const reviews = await _reviewsAsync(version, exec.getQuery);
+        if (reviews.some(review => review.reviewer_person_id == reviewer_person_id))
+            throw new Error("This reviewer is already assigned to this version.");
+        const row = {review_id: _uuid(), org_id, page_id, wiki_page_version_id, reviewer_person_id,
+            status: "pending", requested_at: _now(), decided_at: null};
+        await exec.runCmd(
+            `INSERT INTO wiki_review (review_id, org_id, page_id, wiki_page_version_id, reviewer_person_id, status, requested_at)
+                VALUES (?,?,?,?,?,?,?)`,
+            [row.review_id, org_id, page_id, wiki_page_version_id, reviewer_person_id, row.status, row.requested_at]);
+        await exec.runCmd("UPDATE wiki_page SET status=? WHERE org_id=? AND page_id=?", [STATUS.IN_REVIEW, org_id, page_id]);
+        return row;
+    });
 }
 
 exports.approveReviewAsync = async function(request) {
-    const rows = await dblayer.getQueryOrThrow("SELECT * FROM wiki_review WHERE org_id=? AND review_id=?",
-        [request.org_id, request.review_id]);
-    const review = rows[0];
-    if (!review) throw new Error(`No review ${request.review_id}.`);
-    if (review.reviewer_person_id != request.actor_person_id) throw new Error("You are not the assigned reviewer.");
-    if (review.status != "pending") throw new Error("This review already has a decision.");
-    await dblayer.runCmdOrThrow("UPDATE wiki_review SET status='approved', decided_at=? WHERE review_id=?",
-        [_now(), request.review_id]);
-    return "approved";
+    const {org_id, actor_person_id, review_id} = request;
+    await _requireAsync(org_id, actor_person_id, "wiki.read", "review a page");
+    return await dblayer.runInTransactionAsync(async exec => {
+        const [review] = await exec.getQuery("SELECT * FROM wiki_review WHERE org_id=? AND review_id=?", [org_id, review_id]);
+        if (!review || review.reviewer_person_id !== actor_person_id) throw new Error("You are not the assigned reviewer.");
+        if (review.status != "pending") throw new Error("This review already has a decision.");
+        const {page, version} = await _reviewTargetAsync(exec, org_id, review.page_id, review.wiki_page_version_id);
+        if (page.status != STATUS.IN_REVIEW || !(await _eligibleReviewersAsync(page, version, exec.getQuery, actor_person_id)).length)
+            throw new Error("You can no longer review this version.");
+        await exec.runCmd("UPDATE wiki_review SET status='approved', decided_at=? WHERE org_id=? AND review_id=?",
+            [_now(), org_id, review_id]);
+        return "approved";
+    });
 }
 
 /**
  * Publishes a draft version — mirrors `recruitment.publishWorkflowAsync`
  * exactly: immutable versions, a moved pointer, an audit entry every time
- * (N2 item 4: "writes to audit log: always"). Refuses without an owner or
- * a review cadence (N1 item 5) and while a requested review is still
- * outstanding.
+ * (N2 item 4: "writes to audit log: always"). The owner needs a cadence,
+ * an independent approval for this draft and no outstanding reviews.
  * @param {object} request {org_id, actor_person_id, page_id,
  *      wiki_page_version_id, review_cadence_months}
  */
 exports.publishPageAsync = async function(request) {
-    const page = await _pageRowAsync(request.org_id, request.page_id);
-    if (!page) throw new Error(`No page ${request.page_id}.`);
-    await _requireAsync(request.org_id, request.actor_person_id, "wiki.write", "publish a page");
-    if (!page.owner_person_id) throw new Error(
-        "A page with no owner cannot be published — it stays a draft no matter how finished it looks (N1 item 5).");
-    const cadence = request.review_cadence_months ?? page.review_cadence_months;
-    if (!REVIEW_CADENCES.includes(cadence)) throw new Error(
-        `A review cadence of ${REVIEW_CADENCES.join(", ")} months is required to publish.`);
-    const version = (await dblayer.getQueryOrThrow(
-        "SELECT * FROM wiki_page_version WHERE org_id=? AND wiki_page_version_id=?",
-        [request.org_id, request.wiki_page_version_id]))[0];
-    if (!version || version.page_id != request.page_id) throw new Error("That version does not belong to this page.");
-    const outstanding = await dblayer.getQueryOrThrow(
-        "SELECT * FROM wiki_review WHERE org_id=? AND wiki_page_version_id=? AND status='pending'",
-        [request.org_id, request.wiki_page_version_id]);
-    if (outstanding.length) throw new Error(
-        `${outstanding.length} review(s) are still outstanding — publish is gated on them.`);
-
+    const {org_id, actor_person_id, page_id, wiki_page_version_id} = request;
+    // Prepare the audit detail from the immutable version. Revalidate the ID
+    // and every mutable precondition in the transaction that moves the pointer.
+    const version = await _latestVersionRowAsync(org_id, page_id);
+    if (!version || version.wiki_page_version_id !== wiki_page_version_id)
+        throw new Error("Publish only the latest saved version. Reload the page to continue.");
+    let title;
     const result = await audit.performAsync({
-        org_id: request.org_id, actor_person_id: request.actor_person_id,
-        capability: "wiki.write",
-        audit: {action: "wiki.page_published", object_type: "wiki_page", object_ref: request.page_id,
+        org_id, actor_person_id, capability: "wiki.write",
+        audit: {action: "wiki.page_published", object_type: "wiki_page", object_ref: page_id,
             detail: {version: version.version, reason: version.reason}},
         action: async exec => {
+            const {page} = await _reviewTargetAsync(exec, org_id, page_id, wiki_page_version_id, actor_person_id);
+            const cadence = request.review_cadence_months ?? page.review_cadence_months;
+            if (!REVIEW_CADENCES.includes(cadence)) throw new Error(
+                `A review cadence of ${REVIEW_CADENCES.join(", ")} months is required to publish.`);
+            const reviews = await _reviewsAsync(version, exec.getQuery);
+            if (reviews.some(review => review.status != "approved")) throw new Error("Wait for all pending reviews before publishing.");
+            const eligible = await _eligibleReviewersAsync(page, version, exec.getQuery);
+            if (page.status != STATUS.IN_REVIEW || !reviews.some(review => eligible.some(p => p.person_id == review.reviewer_person_id)))
+                throw new Error("An independent reviewer must approve this saved version before publishing.");
+            title = page.title;
             await exec.runCmd(
                 `INSERT INTO wiki_page_pointer (org_id, page_id, wiki_page_version_id, updated_at) VALUES (?,?,?,?)
                     ON CONFLICT (org_id, page_id) DO UPDATE SET wiki_page_version_id=excluded.wiki_page_version_id,
                         updated_at=excluded.updated_at`,
-                [request.org_id, request.page_id, request.wiki_page_version_id, _now()]);
+                [org_id, page_id, wiki_page_version_id, _now()]);
             await exec.runCmd(
                 `UPDATE wiki_page SET status=?, review_cadence_months=?, last_reviewed_at=?, last_reviewed_by=?
-                    WHERE page_id=?`,
-                [STATUS.PUBLISHED, cadence, _now(), request.actor_person_id, request.page_id]);
-            return {page_id: request.page_id, version: version.version};
+                    WHERE org_id=? AND page_id=?`,
+                [STATUS.PUBLISHED, cadence, _now(), actor_person_id, org_id, page_id]);
+            return {page_id, version: version.version};
         }});
 
     try {await events.emitAsync({org_id: request.org_id, action: "page.published",
@@ -345,7 +413,7 @@ exports.publishPageAsync = async function(request) {
         try {
             await notifications.notifyAsync({org_id: request.org_id, category: "comment_mention",
                 recipient_person_id: watcher.person_id, actor_person_id: request.actor_person_id,
-                payload: {title: page.title}, object_ref: request.page_id});
+                payload: {title}, object_ref: request.page_id});
         } catch (err) {LOG.error(`Could not raise comment_mention for ${request.page_id}: ${err}`);}
     }
 
@@ -396,7 +464,10 @@ exports.pageAsync = async function(org_id, actor_person_id, page_id) {
             } catch (err) {LOG.error(`Could not raise page_past_review for ${page_id}: ${err}`);}
     }
 
-    if (page.source_type == "leave_policy") return {page, space, watching, sections: await _renderLeavePolicyAsync(org_id, page.source_ref),
+    const workflow = {reviews: [], reviewers: [], space_candidates: []};
+    const owner = page.owner_person_id == actor_person_id;
+    if (owner) workflow.version_history = [];
+    if (page.source_type == "leave_policy") return {page, space, watching, ...workflow, sections: await _renderLeavePolicyAsync(org_id, page.source_ref),
         linked_page_ids: [], latest_version_id: null, latest_version_number: null};
 
     // The published pointer is what's shown by default (that's what "published" means);
@@ -407,15 +478,40 @@ exports.pageAsync = async function(org_id, actor_person_id, page_id) {
     const published = await _currentVersionRowAsync(org_id, page_id);
     const latest = await _latestVersionRowAsync(org_id, page_id);
     const shown = published || latest;
-    if (!shown) return {page, space, watching, sections: [], linked_page_ids: [], latest_version_id: null, latest_version_number: null};
-    // Only the editor needs the unpublished changes alongside the published view.
-    const draft = page.owner_person_id == actor_person_id && published && latest.version > published.version;
-    return {page, space, watching, sections: JSON.parse(shown.sections), linked_page_ids: JSON.parse(shown.linked_page_ids),
+    if (!shown) return {page, space, watching, ...workflow, sections: [], linked_page_ids: [], latest_version_id: null, latest_version_number: null};
+    const reviews = await _reviewsAsync(latest);
+    const assigned = reviews.some(review => review.reviewer_person_id == actor_person_id) &&
+        (await _eligibleReviewersAsync(page, latest, dblayer.getQueryOrThrow, actor_person_id)).length > 0;
+    if (owner || assigned) workflow.reviews = reviews;
+    if (owner) {
+        workflow.version_history = await _versionHistoryAsync(page, published);
+        if ([STATUS.DRAFT, STATUS.IN_REVIEW].includes(page.status)) {
+            const eligible = await _eligibleReviewersAsync(page, latest, dblayer.getQueryOrThrow, null, workflow.space_candidates);
+            workflow.reviewers = eligible.filter(person => !reviews.some(review => review.reviewer_person_id == person.person_id));
+        }
+    }
+    const draft = (owner || assigned) && published && latest.version > published.version;
+    return {page, space, watching, ...workflow, sections: JSON.parse(shown.sections), linked_page_ids: JSON.parse(shown.linked_page_ids),
         ...(draft ? {draft_sections: JSON.parse(latest.sections)} : {}),
         embedded_file_names: _fileNames(shown.embedded_file_refs),
         version: shown.version, author_person_id: shown.author_person_id,
         latest_version_id: latest.wiki_page_version_id, latest_version_number: latest.version,
         published_version_id: published?.wiki_page_version_id || null};
+}
+
+// The pointer tells us which publication is live. Audit entries keep earlier
+// publications distinguishable from drafts even after the pointer moves.
+async function _versionHistoryAsync(page, published) {
+    const refs = [page.org_id, page.page_id];
+    const events = await dblayer.getQueryOrThrow(
+        `SELECT json_extract(detail, '$.version') AS version FROM audit_event WHERE org_id=? AND object_ref=?
+            AND action='wiki.page_published' AND object_type='wiki_page' AND json_valid(detail)`, refs);
+    const publishedVersions = new Set(events.map(event => event.version));
+    if (published) publishedVersions.add(published.version);
+    const versions = await dblayer.getQueryOrThrow(
+        `SELECT version,sections,reason,created_at FROM wiki_page_version
+            WHERE org_id=? AND page_id=? ORDER BY version DESC`, refs);
+    return versions.map(row => ({...row, sections: JSON.parse(row.sections), published: publishedVersions.has(row.version)}));
 }
 
 // References on a Wiki version are URL or text strings. The bar and page
@@ -874,8 +970,8 @@ exports.tasksForPageAsync = async function(org_id, page_id) {
 // internals
 // ---------------------------------------------------------------------------
 
-async function _spaceRowAsync(org_id, space_id) {
-    const rows = await dblayer.getQueryOrThrow("SELECT * FROM wiki_space WHERE org_id=? AND space_id=?", [org_id, space_id]);
+async function _spaceRowAsync(org_id, space_id, getQuery = dblayer.getQueryOrThrow) {
+    const rows = await getQuery("SELECT * FROM wiki_space WHERE org_id=? AND space_id=?", [org_id, space_id]);
     return rows[0] || null;
 }
 

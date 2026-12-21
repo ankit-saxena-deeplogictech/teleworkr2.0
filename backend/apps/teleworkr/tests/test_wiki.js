@@ -41,6 +41,7 @@ exports.runTestsAsync = async function(argv) {
     try {
         w = await _buildWorld();
         await _testPublishDiscipline(w);
+        await _testReviewWorkflow(w);
         await _testSaveAndReload(w);
         await _testIndependentDrafts(w);
         await _testFreshness(w);
@@ -74,10 +75,6 @@ async function _testPublishDiscipline(w) {
         name: "Engineering", slug: `eng-${w.stamp}`, default_visibility: "org"});
     const {page, draft} = await _draftPage(w, space.space_id, w.carol, "Deploying the gateway", "deploy-gateway");
 
-    await _checkThrows("publish refuses without a review cadence",
-        _ => wiki.publishPageAsync({org_id: w.org_id, actor_person_id: w.carol, page_id: page.page_id,
-            wiki_page_version_id: draft.wiki_page_version_id}));
-
     // an unowned page: created, then owner cleared directly (createPageDraftAsync always assigns one)
     await dblayer.runCmdOrThrow("UPDATE wiki_page SET owner_person_id=NULL WHERE page_id=?", [page.page_id]);
     await _checkThrows("publish refuses without an owner (N1 item 5)",
@@ -92,6 +89,9 @@ async function _testPublishDiscipline(w) {
             wiki_page_version_id: draft.wiki_page_version_id, review_cadence_months: 6}));
 
     await wiki.approveReviewAsync({org_id: w.org_id, actor_person_id: w.dave, review_id: review.review_id});
+    await _checkThrows("publish refuses without a review cadence",
+        _ => wiki.publishPageAsync({org_id: w.org_id, actor_person_id: w.carol, page_id: page.page_id,
+            wiki_page_version_id: draft.wiki_page_version_id}));
     const published = await wiki.publishPageAsync({org_id: w.org_id, actor_person_id: w.carol, page_id: page.page_id,
         wiki_page_version_id: draft.wiki_page_version_id, review_cadence_months: 6});
     _check("publish succeeds once owned, cadenced and reviewed", published.version == 1, JSON.stringify(published));
@@ -106,6 +106,57 @@ async function _testPublishDiscipline(w) {
         read2.version == 1 && draft2.version == 2, JSON.stringify({shown: read2.version, draft: draft2.version}));
 
     w.publishedPage = page; w.publishedSpace = space; w.draft2 = draft2;
+}
+
+async function _testReviewWorkflow(w) {
+    const {page, draft} = await _draftPage(w, w.publishedSpace.space_id, w.carol, "Change controls", "change-controls");
+    const owner = {org_id: w.org_id, actor_person_id: w.carol, page_id: page.page_id};
+    const request = (reviewer_person_id, extra = {}) => wiki.requestReviewAsync({...owner,
+        wiki_page_version_id: draft.wiki_page_version_id, reviewer_person_id, ...extra});
+    const approve = (actor_person_id, review) => wiki.approveReviewAsync({org_id: w.org_id, actor_person_id, review_id: review.review_id});
+    const publish = (extra = {}) => wiki.publishPageAsync({...owner, wiki_page_version_id: draft.wiki_page_version_id,
+        review_cadence_months: 6, ...extra});
+
+    await _checkThrows("publication requires an independent review", _ => publish());
+    await _checkThrows("non-owners cannot assign reviewers", _ => request(w.alice, {actor_person_id: w.dave}));
+    await _checkThrows("owners cannot review their own pages", _ => request(w.carol));
+    await _checkThrows("a guest cannot be assigned a review", _ => request(w.guest));
+    await _checkThrows("the requested version must belong to this page",
+        _ => request(w.alice, {wiki_page_version_id: w.draft2.wiki_page_version_id}));
+    const first = await request(w.alice), second = await request(w.erin);
+    await _checkThrows("a reviewer cannot be assigned twice", _ => request(w.alice));
+    await _checkThrows("only the assigned person can approve a review", _ => approve(w.dave, first));
+    await approve(w.alice, first);
+    const reviewing = await wiki.pageAsync(w.org_id, w.carol, page.page_id);
+    _check("each review has a separate status", reviewing.page.status == "in_review" && reviewing.reviews.length == 2 &&
+        reviewing.reviews.some(r => r.review_id == first.review_id && r.status == "approved") &&
+        reviewing.reviews.some(r => r.review_id == second.review_id && r.status == "pending"));
+    await _checkThrows("one outstanding review blocks publication even with another approval", _ => publish());
+    await approve(w.erin, second);
+    await _checkThrows("a reviewer cannot publish the owner's page", _ => publish({actor_person_id: w.alice}));
+    await publish();
+    await _checkThrows("an already published revision cannot be published again", _ => publish());
+
+    const revised = await wiki.saveDraftVersionAsync({...owner, sections: [{heading: "Changes", body: "For review"}]});
+    const pending = await request(w.alice, {wiki_page_version_id: revised.wiki_page_version_id});
+    const reviewer = await wiki.pageAsync(w.org_id, w.alice, page.page_id);
+    _check("a reviewer can compare the current draft with the publication", reviewer.sections[0].body == "Plain body text." &&
+        reviewer.draft_sections?.[0].body == "For review" && reviewer.reviews.some(r => r.review_id == pending.review_id));
+    const newer = await wiki.saveDraftVersionAsync({...owner, sections: [{heading: "Changes", body: "New text"}]});
+    const reset = await wiki.pageAsync(w.org_id, w.carol, page.page_id);
+    _check("an edit starts a new draft without carrying old decisions", reset.page.status == "draft" &&
+        !reset.reviews.length && reset.published_version_id == draft.wiki_page_version_id);
+    await _checkThrows("a superseded review cannot be approved", _ => approve(w.alice, pending));
+    await _checkThrows("an outdated revision cannot be submitted for review",
+        _ => request(w.dave, {wiki_page_version_id: revised.wiki_page_version_id}));
+    await _checkThrows("prior approvals cannot publish the new revision", _ => publish({wiki_page_version_id: newer.wiki_page_version_id}));
+    await _publishSimple(w, page.page_id, w.carol, w.dave);
+    await _checkThrows("an older approved revision cannot replace the latest publication", _ => publish());
+    const final = await wiki.pageAsync(w.org_id, w.carol, page.page_id);
+    _check("history distinguishes published revisions from interim drafts", final.version == 3 &&
+        final.version_history.length == 3 && final.version_history.some(v => v.version == 3 && v.published) &&
+        final.version_history.some(v => v.version == 2 && !v.published) &&
+        final.version_history.some(v => v.version == 1 && v.published && v.sections[0].body == "Plain body text."));
 }
 
 async function _testSaveAndReload(w) {
@@ -231,11 +282,7 @@ async function _testWatchers(w) {
     const asOwner = await wiki.pageAsync(w.org_id, w.carol, w.publishedPage.page_id);
     _check("someone who hasn't watched sees watching false", asOwner.watching === false);
 
-    // draft2 (v2) was saved in _testPublishDiscipline, never published, no
-    // review ever requested for it — a real "wiki change" going live
-    const published2 = await wiki.publishPageAsync({org_id: w.org_id, actor_person_id: w.carol,
-        page_id: w.publishedPage.page_id, wiki_page_version_id: w.draft2.wiki_page_version_id,
-        review_cadence_months: 6});
+    const published2 = await _publishSimple(w, w.publishedPage.page_id, w.carol, w.alice);
     _check("publishing the real new version succeeds", published2.version == 2, JSON.stringify(published2));
 
     const watcherNotif = await dblayer.getQueryOrThrow(
@@ -256,7 +303,9 @@ async function _testVisibilityCeiling(w) {
     LOG.console("\n visibility — a page cannot exceed its space's ceiling\n");
     const space = await wiki.createSpaceAsync({org_id: w.org_id, actor_person_id: w.carol,
         name: "Client — Northwind", slug: `northwind-${w.stamp}`, default_visibility: "space"});
-    const {page} = await _draftPage(w, space.space_id, w.carol, "Northwind guide", "northwind-guide");
+    const {page, draft} = await _draftPage(w, space.space_id, w.carol, "Northwind guide", "northwind-guide");
+    await _checkThrows("a non-member cannot review a space-only draft", _ => wiki.requestReviewAsync({org_id: w.org_id,
+        actor_person_id: w.carol, page_id: page.page_id, wiki_page_version_id: draft.wiki_page_version_id, reviewer_person_id: w.alice}));
     await _checkThrows("a page cannot be set more visible than its space's ceiling (space)",
         _ => wiki.changeVisibilityAsync({org_id: w.org_id, actor_person_id: w.carol, page_id: page.page_id, visibility: "org"}));
     const ok = await wiki.changeVisibilityAsync({org_id: w.org_id, actor_person_id: w.carol, page_id: page.page_id, visibility: "private"});

@@ -36,7 +36,7 @@ export async function render(root, item) {
     try { saved = JSON.parse(sessionStorage.getItem(key)); } catch { /* Start with the first available space. */ }
     const file = item?.type == "file" ? item : null;
     state = {root, key, personId: person.person_id, tab: "browse", canPublishPublic: caps.includes("wiki.publish_public"),
-        spaces: null, selectedSpaceId: file?.space_id || saved?.space, selectedPageId: file ? file.id : saved?.page, pageData: null, file,
+        spaces: null, selectedSpaceId: file?.space_id || saved?.space, selectedPageId: file ? file.id : saved?.page, file,
         editMode: false, editors: new Map(), searchQuery: "", newSpaceOpen: false, newPageOpen: false,
         shareOpen: false, publicRequestOpen: false};
     await _view();
@@ -114,7 +114,7 @@ function _renderBrowse(root, pages) {
                 <span class="grow"><b>${states.esc(page.title)}</b>
                     ${page.status == "deprecated" ? ` <span class="sm t3">— deprecated</span>` : ""}
                     <br><span class="sm t3">${states.esc(page.owner_person_id ? "" : "no owner · ")}${
-                        states.esc(page.visibility || "inherits space")} · ${states.esc(page.status)}</span></span>
+                        states.esc(page.visibility || "inherits space")} · ${states.esc(_status(page.status))}</span></span>
             </div>`).join("") : `<div class="tr-empty">No pages here yet.</div>`}
         </div>
         <div id="wk-drawer"></div>`;
@@ -208,8 +208,7 @@ async function _renderDrawer(root) {
     const data = await _rest("page", {page_id});
     if (!drawer.isConnected || page_id != state.selectedPageId) return;
     if (!data) return _loadFailed(drawer);
-    if (data.draft_sections && !file) data.sections = data.draft_sections;
-    state.pageData = data;
+    data.viewSections = file ? data.sections : data.draft_sections || data.sections;
     const [tasks, shares] = await Promise.all([
         _rest("tasks_for_page", {page_id}),
         data.page.owner_person_id == _myId() ? _rest("share_links", {page_id}) : null]);
@@ -229,7 +228,7 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
     drawer.innerHTML = `<div class="tr-card" style="margin-top:10px">
         <div class="row wrap">
             <div><div class="up t3">${states.esc(page.title)}</div>
-                <span class="sm t3">${states.esc(space.name)} · ${states.esc(page.status)} · ${
+                <span class="sm t3">${states.esc(space.name)} · ${states.esc(_status(page.status))} · ${
                     states.esc(page.visibility || `inherits ${space.default_visibility}`)}${
                     page.owner_person_id ? "" : " · no owner"}</span></div>
             <div class="push row wrap" style="gap:6px">
@@ -240,7 +239,8 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
             </div>
         </div>
 
-        ${state.editMode ? _editorHtml(data) : _viewerHtml(data)}
+        ${state.editMode ? _editorHtml(data) : _viewerHtml({...data, sections: data.viewSections})}
+        ${_reviewHtml(data, isOwner)}
 
         <div class="sm t3" style="margin-top:8px">Reviewed ${page.last_reviewed_at ?
             new Date(page.last_reviewed_at*1000).toLocaleDateString() : "never"} by ${states.esc(page.last_reviewed_by || "—")}
@@ -262,6 +262,7 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
         if (result) {states.toast({message: "Marked still correct."}); await _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);}
     });
     if (state.editMode) _wireEditor(drawer, data);
+    _wireReview(drawer, data);
     if (isOwner) _wireOwnerControls(drawer, page, shares);
 }
 
@@ -277,7 +278,7 @@ function _editorHtml(data) {
     // An editor retains its original revision even when the drawer reloads or switches pages.
     const id = data.page.page_id;
     if (!state.editors.has(id)) state.editors.set(id, {base: data.latest_version_id, reason: "",
-        sections: data.sections.length ? data.sections.map(s => ({...s})) : [{heading: "", body: ""}]});
+        sections: (data.draft_sections || data.sections).length ? (data.draft_sections || data.sections).map(s => ({...s})) : [{heading: "", body: ""}]});
     const editor = state.editors.get(id);
     return `<div style="margin-top:8px" id="wk-sections">
         ${editor.sections.map((s, i) => `<div class="row wrap" style="margin-top:6px;align-items:flex-start">
@@ -323,11 +324,84 @@ function _wireEditor(drawer, data) {
     });
 }
 
+const _status = value => ({draft: "Draft", in_review: "In review", published: "Published"}[value] || value);
+
+function _reviewHtml(data, isOwner) {
+    const {page, reviews = [], reviewers = [], version_history = []} = data;
+    if (page.source_type || state.editMode) return "";
+    const history = isOwner && version_history.length ? `
+        <details style="margin-top:10px" id="wk-history"><summary>Version history (${version_history.length})</summary>
+            ${version_history.map(v => `<details style="margin:6px 16px">
+                <summary>v${v.version} · ${v.published ? "Published" : "Draft"} · ${new Date(v.created_at*1000).toLocaleString()}
+                    ${states.esc(v.reason || "")}</summary>${_viewerHtml(v)}</details>`).join("")}
+        </details>` : "";
+    if (!["draft", "in_review"].includes(page.status)) return history;
+    const mine = reviews.find(r => r.reviewer_person_id == _myId());
+    if (!isOwner && !mine) return "";
+    if (!data.latest_version_id) return '<p class="sm">Save a draft before requesting review.</p>';
+    const pending = reviews.filter(r => r.status == "pending");
+    const eligible = reviewers.filter(p => !reviews.some(r => r.reviewer_person_id == p.person_id));
+    const ready = page.status == "in_review" && reviews.length && reviews.every(r => r.status == "approved");
+    return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--stroke)">
+        <div class="row wrap"><b>Review · v${data.latest_version_number}</b>
+            <span class="sm">${ready ? "All reviews approved" : reviews.length ?
+                pending.length + " outstanding" : "At least one reviewer must approve before publishing."}</span>
+            <button class="btn push" data-wk="refresh">Refresh reviews</button></div>
+        ${reviews.map(r => `<div class="row wrap sm" style="margin-top:5px">
+            <b>${states.esc(r.display_name)}</b> · ${r.status == "approved" ? "Approved" : "Pending"}
+            ${mine == r && r.status == "pending" ? '<button class="btn pri" data-wk="approve">Approve this version</button>' : ""}
+            </div>`).join("")}
+        ${isOwner ? `<div class="row wrap" style="margin-top:8px">
+            ${eligible.length ? `<select class="inp" id="wk-reviewer" aria-label="Reviewer">
+                ${eligible.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
+                <button class="btn" data-wk="request-review">Request review</button>` :
+                !reviews.length ? '<span class="sm">No other eligible readers have access to this page.</span>' : ""}
+            <select class="inp push" id="wk-cadence" aria-label="Review cadence">
+                ${[3,6,12].map(m => `<option value="${m}" ${page.review_cadence_months == m ? "selected" : ""}>Review every ${m} months</option>`).join("")}
+            </select><button class="btn pri" data-wk="publish" ${ready ? "" : "disabled"}>Publish</button>
+        </div>` : ""}
+        ${isOwner && data.space_candidates?.length ? `<details style="margin-top:10px">
+            <summary>Add a reviewer to the space</summary>
+            <p class="sm">Space members can read and contribute to this space. Add a member only if they should have that access.</p>
+            <select class="inp" id="wk-member" aria-label="New space member">
+                ${data.space_candidates.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
+            </select><button class="btn" data-wk="add-member">Add space member</button>
+        </details>` : ""}
+        ${data.published_version_id ? `<details style="margin-top:10px" id="wk-compare">
+            <summary>Compare with published version</summary>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px;overflow-wrap:anywhere">
+                <div class="tr-card"><b>Published · v${data.version}</b>${_viewerHtml({sections:data.sections})}</div>
+                <div class="tr-card"><b>Draft · v${data.latest_version_number}</b>${_viewerHtml({sections:data.draft_sections || []})}</div>
+            </div></details>` : '<p class="sm t3">No previous publication to compare.</p>'}
+        ${history}</div>`;
+}
+
+function _wireReview(drawer, data) {
+    const reload = () => _browse(drawer.closest(".tr-view"));
+    drawer.querySelector('[data-wk="refresh"]')?.addEventListener("click", reload);
+    const action = (button, op, payload, message) => {
+        drawer.querySelector(`[data-wk="${button}"]`)?.addEventListener("click", async event => {
+            const control = event.currentTarget;
+            control.disabled = true;
+            const result = await _rest(op, payload());
+            if (!control.isConnected) return;
+            control.disabled = false;
+            if (result) {states.toast({message}); await reload();}
+        });
+    };
+    const target = {page_id: data.page.page_id, wiki_page_version_id: data.latest_version_id};
+    action("add-member", "add_space_member", () => ({space_id: data.page.space_id,
+        person_id: drawer.querySelector("#wk-member").value}), "Space member added. You can request their review.");
+    action("request-review", "request_review", () => ({...target,
+        reviewer_person_id: drawer.querySelector("#wk-reviewer").value}), "Review requested.");
+    action("approve", "approve_review", () => ({
+        review_id: data.reviews.find(r => r.reviewer_person_id == _myId()).review_id}), "Review approved.");
+    action("publish", "publish_page", () => ({...target,
+        review_cadence_months: Number(drawer.querySelector("#wk-cadence").value)}), "Published.");
+}
+
 function _ownerControlsHtml(page, shares) {
     return `<div class="row wrap" style="margin-top:10px;gap:6px;border-top:1px solid var(--stroke);padding-top:8px">
-        ${page.status != "published" ? `<select class="inp" id="wk-cadence" style="width:150px">
-            <option value="3">review every 3mo</option><option value="6">review every 6mo</option><option value="12">review every 12mo</option>
-        </select><button class="btn pri" data-wk="publish">Publish</button>` : ""}
         ${page.status == "published" ? `<button class="btn" data-wk="change-vis">Change visibility</button>` : ""}
         ${page.status == "published" && page.visibility != "public" ? `<button class="btn" data-wk="request-public">Request public…</button>` : ""}
         ${page.visibility == "public" ? `<button class="btn danger" data-wk="unpublish-public">Unpublish (irreversible copies may remain)</button>` : ""}
@@ -368,13 +442,6 @@ function _publicRequestHtml() {
 
 function _wireOwnerControls(drawer, page, shares) {
     const rerender = _ => _renderDrawer(drawer.closest(".tr-view") || drawer.parentElement);
-    drawer.querySelector("[data-wk=\"publish\"]")?.addEventListener("click", async _ => {
-        const cadence = Number(drawer.querySelector("#wk-cadence")?.value || 3);
-        if (!state.pageData.latest_version_id) {states.toast({message: "Save a draft before publishing."}); return;}
-        const result = await _rest("publish_page", {page_id: page.page_id,
-            wiki_page_version_id: state.pageData.latest_version_id, review_cadence_months: cadence});
-        if (result) {states.toast({message: "Published."}); await rerender();}
-    });
     drawer.querySelector("[data-wk=\"change-vis\"]")?.addEventListener("click", async _ => {
         const level = prompt("Set visibility to private, space or org:");
         if (!level) return;
@@ -485,7 +552,7 @@ async function _call(api, op, extra = {}) {
     let response;
     try {
         const req = Object.fromEntries(Object.entries({op, ..._me(), ...extra}).filter(([, value]) => value !== undefined));
-        response = ["create_space", "create_page", "save_draft"].includes(op) ?
+        response = ["create_space", "create_page", "save_draft", "add_space_member", "request_review", "approve_review", "publish_page"].includes(op) ?
             await apiman.rest({url: APP_CONSTANTS.API_PATH + "/wikipost", type: "POST", req, sendToken: true, sendErrResp: true}) :
             await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
