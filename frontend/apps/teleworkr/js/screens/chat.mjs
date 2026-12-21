@@ -41,7 +41,7 @@ export async function render(root) {
     const caps = shell.projection?.capabilities || [];
     state = {root, shell, myId: shell.projection?.person?.person_id, canCreateChannel: caps.includes("chat.channel.create"),
         roster: [], conversations: [], activeId: null, messages: [], latestSeq: 0, newOpen: false, newKind: "dm",
-        channels: null, editingId: null, emojiOpen: false, suggest: [], listTick: 0, busy: false, timer: null};
+        channels: null, editingId: null, emojiOpen: false, suggest: [], listRequest: 0, listTick: 0, busy: false, timer: null};
 
     root.innerHTML = `<div class="page ch">
         <div class="ch-body" id="ch-body">
@@ -56,8 +56,12 @@ export async function render(root) {
     root.querySelector("[data-ch=\"new\"]").addEventListener("click", _ => {
         state.newOpen = !state.newOpen; _renderNew();});
 
-    state.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
+    const current = state;
+    current.view = root.querySelector("#ch-body");
+    current.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
+    if (!current.view.isConnected) return;
     await _loadConversations();
+    if (!current.view.isConnected) return;
     _renderThreadShell();
     state.timer = setInterval(_tick, THREAD_POLL_MS);
 }
@@ -65,14 +69,16 @@ export async function render(root) {
 function _stop() {if (state?.timer) clearInterval(state.timer); if (state) state.timer = null;}
 
 async function _tick() {
-    if (!state?.root?.isConnected) {_stop(); return;}
+    if (!state?.view?.isConnected) {_stop(); return;}
     if (document.hidden || state.busy) return;
-    state.busy = true;
+    const current = state;
+    current.busy = true;
     try {
         if (state.activeId) await _pollThread();
+        if (!current.view.isConnected) return;
         state.listTick += THREAD_POLL_MS;
         if (state.listTick >= LIST_POLL_MS) {state.listTick = 0; await _loadConversations(true);}
-    } finally {state.busy = false;}
+    } finally {current.busy = false;}
 }
 
 const _nameOf = id => state.roster.find(p => p.person_id == id)?.display_name || "Former colleague";
@@ -82,7 +88,9 @@ const _nameOf = id => state.roster.find(p => p.person_id == id)?.display_name ||
 // ---------------------------------------------------------------------------
 
 async function _loadConversations(silent) {
+    const current = state, request = ++current.listRequest;
     const response = await _call(API, "conversations", {}, silent);
+    if (!current.view.isConnected || request != current.listRequest) return;
     if (!response) {
         if (!silent) state.root.querySelector("#ch-list-scroll").innerHTML = states.error({title: "Couldn't load your conversations",
             what: "The chat service did not respond.", safe: "Nothing was changed.", reference: `F6-${Date.now().toString(36).toUpperCase().slice(-4)}`});
@@ -221,27 +229,60 @@ function _renderThreadShell() {
 async function _open(conversation_id) {
     state.activeId = conversation_id; state.messages = []; state.latestSeq = 0; state.editingId = null;
     _renderList(); _renderThreadShell();
-    const response = await _call(API, "messages", {conversation_id});
+    const thread = state.root.querySelector("#ch-msgs");
+    state.loading = true;
+    const response = await _call(API, "messages", {conversation_id, live_only: true});
+    if (!thread?.isConnected) return;
+    state.loading = false;
     if (!response) return;
-    state.messages = response.messages; state.latestSeq = response.latest_seq;
+    state.messages = response.messages.filter(m => !m.deleted);
+    state.latestSeq = Math.max(response.latest_seq, response.messages.at(-1)?.seq || 0);
     _renderMessages(true);
     await _markRead();
-    state.root.querySelector("#ch-input")?.focus();
+    if (thread.isConnected) state.root.querySelector("#ch-input")?.focus();
 }
 
+// The read cursor includes removed messages. Keep it independent of the last
+// visible row, even when a conversation becomes empty.
 async function _pollThread() {
-    const id = state.activeId;
-    const last = state.messages.length ? state.messages[state.messages.length - 1].seq : 0;
-    const response = await _call(API, "messages", {conversation_id: id, after_seq: last}, true);
-    if (!response || id != state.activeId || !response.messages.length) return;
-    state.messages.push(...response.messages); state.latestSeq = response.latest_seq;
-    _renderMessages(true);
-    await _markRead();
+    const thread = state.root.querySelector("#ch-msgs"), last = state.latestSeq;
+    if (!thread || state.loading) return;
+    const response = await _call(API, "messages", {conversation_id: state.activeId, after_seq: last,
+        visible_from_seq: state.messages[0]?.seq ?? last + 1}, true);
+    if (!response || !thread.isConnected) return;
+    const deleted = new Set(response.deleted_seqs);
+    const removed = _removeMessages(m => deleted.has(m.seq));
+    // A Send and a timer tick can have requested the same page.
+    const added = response.messages.filter(m => m.seq > state.latestSeq);
+    if (added.length) {
+        state.latestSeq = added.at(-1).seq;
+        state.messages.push(...added.filter(m => !m.deleted));
+        _renderMessages(true);
+        await _markRead();
+    }
+    if (removed && thread.isConnected) await _loadConversations(true);
+}
+
+function _removeMessages(matches) {
+    const visible = state.messages.filter(m => !matches(m));
+    if (visible.length == state.messages.length) return false;
+    state.messages = visible;
+    if (!visible.some(m => m.message_id == state.editingId)) state.editingId = null;
+    _renderMessages();
+    const conversation = state.conversations.find(c => c.conversation_id == state.activeId);
+    if (conversation) {
+        const last = visible.at(-1);
+        conversation.last_message = last ? {...last, preview: last.body.slice(0, 90)} : null;
+        _renderList();
+    }
+    return true;
 }
 
 async function _markRead() {
     if (!state.latestSeq || !state.activeId) return;
+    const thread = state.root.querySelector("#ch-msgs");
     await _call(API, "mark_read", {conversation_id: state.activeId, seq: state.latestSeq}, true);
+    if (!thread?.isConnected) return;
     const conversation = state.conversations.find(c => c.conversation_id == state.activeId);
     if (conversation?.unread) {conversation.unread = 0; _renderList();}
     state.shell.refreshChatBadge?.();
@@ -261,22 +302,28 @@ function _renderMessages(stickToBottom) {
     const host = state.root.querySelector("#ch-msgs");
     if (!host) return;
     const nearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 80;
+    const draft = host.querySelector("#ch-edit-input");
     let lastDay = null;
     host.innerHTML = state.messages.length ? state.messages.map(message => {
         const day = _dayLabel(message.created_at);
         const separator = day != lastDay ? `<div class="ch-day">${states.esc(day)}</div>` : "";
         lastDay = day;
         const editing = state.editingId == message.message_id;
-        return `${separator}<div class="ch-msg${message.is_mine ? " mine" : ""}${message.mentions_me ? " mention" : ""}${message.deleted ? " gone" : ""}">
+        return `${separator}<div class="ch-msg${message.is_mine ? " mine" : ""}${message.mentions_me ? " mention" : ""}">
             <span class="av">${states.esc(_initial(message.sender_name))}</span>
             <div class="ch-body-col" style="flex:1">
                 <div class="ch-who">${states.esc(message.sender_name)}<span class="ch-when">${_time(message.created_at)}${message.edited ? " · edited" : ""}</span>
-                    ${message.is_mine && !message.deleted ? `<span class="ch-msg-actions"><button data-edit="${states.esc(message.message_id)}">Edit</button><button data-del="${states.esc(message.message_id)}">Delete</button></span>` : ""}</div>
-                ${editing ? `<textarea class="inp" id="ch-edit-input" rows="2" style="width:100%">${states.esc(message.body)}</textarea>
+                    ${message.is_mine ? `<span class="ch-msg-actions"><button data-edit="${states.esc(message.message_id)}">Edit</button><button data-del="${states.esc(message.message_id)}">Delete</button></span>` : ""}</div>
+                ${editing ? `<textarea class="inp" id="ch-edit-input" data-id="${states.esc(message.message_id)}" rows="2" style="width:100%">${states.esc(message.body)}</textarea>
                     <div class="row" style="gap:6px;margin-top:4px"><button class="btn pri" data-save="${states.esc(message.message_id)}">Save</button><button class="btn" data-cancel="1">Cancel</button></div>` :
-                `<div class="ch-text">${message.deleted ? "Message deleted" : _bodyHtml(message)}</div>`}
+                `<div class="ch-text">${_bodyHtml(message)}</div>`}
             </div></div>`;
     }).join("") : `<div class="ch-empty-thread">No messages yet. Say hello.</div>`;
+    const editor = host.querySelector("#ch-edit-input");
+    if (draft && editor && draft.dataset.id == editor.dataset.id) {
+        editor.value = draft.value;
+        editor.setSelectionRange(draft.selectionStart, draft.selectionEnd);
+    }
     if (stickToBottom && (nearBottom || state.messages.length <= 50)) host.scrollTop = host.scrollHeight;
 
     for (const button of host.querySelectorAll("[data-edit]")) button.addEventListener("click", _ => {
@@ -284,16 +331,17 @@ function _renderMessages(stickToBottom) {
     for (const button of host.querySelectorAll("[data-cancel]")) button.addEventListener("click", _ => {state.editingId = null; _renderMessages();});
     for (const button of host.querySelectorAll("[data-save]")) button.addEventListener("click", async _ => {
         const body = host.querySelector("#ch-edit-input").value;
-        if (await _call(API, "edit", {message_id: button.getAttribute("data-save"), body: _text(body)})) {
+        if (await _call(API, "edit", {message_id: button.getAttribute("data-save"), body: _text(body)}) && host.isConnected) {
             const target = state.messages.find(m => m.message_id == button.getAttribute("data-save"));
             if (target) {target.body = body.trim(); target.edited = true;}
             state.editingId = null; _renderMessages();}
     });
     for (const button of host.querySelectorAll("[data-del]")) button.addEventListener("click", async _ => {
-        if (await _call(API, "delete", {message_id: button.getAttribute("data-del")})) {
-            const target = state.messages.find(m => m.message_id == button.getAttribute("data-del"));
-            if (target) {target.deleted = true; target.body = null;}
-            _renderMessages();}
+        const message_id = button.dataset.del;
+        button.disabled = true;
+        if (!await _call(API, "delete", {message_id})) {button.disabled = false; return;}
+        if (host.isConnected) _removeMessages(m => m.message_id == message_id);
+        if (state.view.isConnected) await _loadConversations(true);
     });
 }
 
@@ -304,6 +352,7 @@ async function _send() {
     input.disabled = true;
     const response = await _call(API, "send", {conversation_id: state.activeId, body: _text(body)});
     input.disabled = false;
+    if (!input.isConnected) return;
     if (!response) {input.focus(); return;}
     input.value = ""; state.suggest = []; state.emojiOpen = false; _renderPop(input);
     await _pollThread();

@@ -268,7 +268,7 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
             `SELECT COUNT(*) AS n FROM chat_message WHERE conversation_id=? AND seq > ? AND sender_person_id != ? AND deleted_at IS NULL`,
             [row.conversation_id, row.last_read_seq, actor_person_id]))[0].n;
         const last = (await dblayer.getQueryOrThrow(
-            `SELECT sender_person_id, body, created_at, deleted_at FROM chat_message WHERE conversation_id=? ORDER BY seq DESC LIMIT 1`,
+            `SELECT sender_person_id, body, created_at FROM chat_message WHERE conversation_id=? AND deleted_at IS NULL ORDER BY seq DESC LIMIT 1`,
             [row.conversation_id]))[0];
         let title = row.title, other_person_id = null;
         if (row.kind == KINDS.DM) {
@@ -278,7 +278,7 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
         out.push({conversation_id: row.conversation_id, kind: row.kind, title, task_ref: row.task_ref, other_person_id,
             unread, muted: Boolean(row.muted_until && row.muted_until > now), created_at: row.created_at,
             last_message: last ? {sender_person_id: last.sender_person_id, sender_name: nameOf(last.sender_person_id),
-                preview: last.deleted_at ? "Message deleted" : last.body.substring(0, 90), created_at: last.created_at} : null});
+                preview: last.body.substring(0, 90), created_at: last.created_at} : null});
     }
     out.sort((a, b) => (b.last_message?.created_at || b.created_at) - (a.last_message?.created_at || a.created_at));
     return {conversations: out};
@@ -286,31 +286,42 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
 
 /**
  * Messages in a conversation the actor belongs to.
- * @param {object} request {org_id, actor_person_id, conversation_id, after_seq, before_seq, limit}
- *      after_seq returns newer messages ascending (polling); otherwise the newest page, ascending
+ * @param {object} request {org_id, actor_person_id, conversation_id, after_seq, visible_from_seq, before_seq, live_only, limit}
+ *      History may skip tombstones before paging with live_only. Polls retain them so the
+ *      cursor advances, and report deletions in the already displayed sequence range.
  */
 exports.messagesAsync = async function(request) {
     const {org_id, actor_person_id, conversation_id} = request;
     await _requireUseAsync(org_id, actor_person_id);
     const {conversation, member} = await _requireMemberAsync(org_id, conversation_id, actor_person_id);
-    const limit = Math.min(Math.max(Number(request.limit) || PAGE_SIZE, 1), 200);
+    const limit = Math.trunc(Math.min(Math.max(Number(request.limit) || PAGE_SIZE, 1), 200));
+    const {after_seq, visible_from_seq} = request;
+    if (visible_from_seq !== undefined && (!Number.isSafeInteger(visible_from_seq) || visible_from_seq < 0 ||
+            !Number.isSafeInteger(after_seq) || after_seq < 0)) throw new Error("Invalid chat poll range.");
 
-    let rows;
-    if (Number.isFinite(request.after_seq)) rows = await dblayer.getQueryOrThrow(
-        `SELECT * FROM chat_message WHERE conversation_id=? AND seq > ? ORDER BY seq ASC LIMIT ${limit}`, [conversation_id, request.after_seq]);
-    else {
+    let rows, deleted_seqs = [];
+    if (Number.isFinite(after_seq)) {
+        rows = await dblayer.getQueryOrThrow(
+            `SELECT * FROM chat_message WHERE conversation_id=? AND seq > ? ORDER BY seq ASC LIMIT ${limit}`, [conversation_id, after_seq]);
+        if (visible_from_seq !== undefined && visible_from_seq <= after_seq) deleted_seqs = (await dblayer.getQueryOrThrow(
+            `SELECT seq FROM chat_message WHERE conversation_id=? AND seq BETWEEN ? AND ? AND deleted_at IS NOT NULL ORDER BY seq`,
+            [conversation_id, visible_from_seq, after_seq])).map(row => row.seq);
+    } else {
         const before = Number.isFinite(request.before_seq) ? request.before_seq : Number.MAX_SAFE_INTEGER;
+        const live = request.live_only === true ? "AND deleted_at IS NULL" : "";
         rows = (await dblayer.getQueryOrThrow(
-            `SELECT * FROM chat_message WHERE conversation_id=? AND seq < ? ORDER BY seq DESC LIMIT ${limit}`, [conversation_id, before])).reverse();
+            `SELECT * FROM chat_message WHERE conversation_id=? AND seq < ? ${live} ORDER BY seq DESC LIMIT ${limit}`, [conversation_id, before])).reverse();
     }
-    const roster = await _rosterAsync(org_id);
+    const roster = rows.length ? await _rosterAsync(org_id) : [];
     const nameOf = id => roster.find(p => p.person_id == id)?.display_name || "Former colleague";
-    return {conversation_id, last_read_seq: member.last_read_seq, latest_seq: conversation.next_seq,
-        messages: rows.map(row => ({message_id: row.message_id, seq: row.seq, sender_person_id: row.sender_person_id,
-            sender_name: nameOf(row.sender_person_id), is_mine: row.sender_person_id == actor_person_id,
-            body: row.deleted_at ? null : row.body, deleted: Boolean(row.deleted_at), edited: Boolean(row.edited_at),
-            mentions: JSON.parse(row.mentions), mentions_me: JSON.parse(row.mentions).includes(actor_person_id),
-            created_at: row.created_at}))};
+    return {conversation_id, last_read_seq: member.last_read_seq, latest_seq: conversation.next_seq, deleted_seqs,
+        messages: rows.map(row => {
+            const mentions = row.deleted_at ? [] : JSON.parse(row.mentions);
+            return {message_id: row.message_id, seq: row.seq, sender_person_id: row.sender_person_id,
+                sender_name: nameOf(row.sender_person_id), is_mine: row.sender_person_id == actor_person_id,
+                body: row.deleted_at ? null : row.body, deleted: Boolean(row.deleted_at), edited: Boolean(row.edited_at),
+                mentions, mentions_me: mentions.includes(actor_person_id), created_at: row.created_at};
+        })};
 }
 
 // ---------------------------------------------------------------------------
@@ -397,8 +408,12 @@ exports.editAsync = async function(request) {
     const members = (await dblayer.getQueryOrThrow("SELECT person_id FROM chat_member WHERE conversation_id=? AND left_at IS NULL",
         [row.conversation_id])).map(m => m.person_id);
     const mentions = _mentionsIn(body, roster.filter(p => members.includes(p.person_id)));
-    await dblayer.runCmdOrThrow("UPDATE chat_message SET body=?, mentions=?, edited_at=? WHERE message_id=?",
-        [body, JSON.stringify(mentions), _now(), message_id]);
+    // A delete can win while the roster is being resolved. Never write a body back to a tombstone.
+    await dblayer.runInTransactionAsync(async exec => {
+        await exec.runCmd("UPDATE chat_message SET body=?, mentions=?, edited_at=? WHERE message_id=? AND deleted_at IS NULL",
+            [body, JSON.stringify(mentions), _now(), message_id]);
+        if (!(await exec.getQuery("SELECT changes() AS edited"))[0].edited) throw new Error("That message was deleted.");
+    });
     return "edited";
 }
 
@@ -410,7 +425,8 @@ exports.deleteAsync = async function(request) {
     if (!row) throw new Error("No such message.");
     await _requireMemberAsync(org_id, row.conversation_id, actor_person_id);
     if (row.sender_person_id != actor_person_id) throw new Error("You can only delete your own messages.");
-    await dblayer.runCmdOrThrow("UPDATE chat_message SET deleted_at=?, body='' WHERE message_id=?", [_now(), message_id]);
+    await dblayer.runCmdOrThrow("UPDATE chat_message SET deleted_at=?, body='', mentions='[]' WHERE message_id=? AND deleted_at IS NULL",
+        [_now(), message_id]);
     return "deleted";
 }
 

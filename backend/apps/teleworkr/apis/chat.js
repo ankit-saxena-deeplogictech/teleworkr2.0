@@ -10,7 +10,7 @@
  *  op - join            - join a channel (conversation_id)
  *  op - leave           - leave a group or channel (conversation_id)
  *  op - add_members     - add people to a group (conversation_id, person_ids)
- *  op - messages        - a conversation's messages (conversation_id, after_seq | before_seq, limit)
+ *  op - messages        - history (before_seq, live_only) or updates (after_seq, visible_from_seq) for a conversation_id, limit
  *  op - send            - send a message (conversation_id, body)
  *  op - edit            - edit the actor's own message (message_id, body)
  *  op - delete          - delete the actor's own message (message_id)
@@ -46,6 +46,7 @@ exports.doService = async jsonReq => {
                 conversation_id: jsonReq.conversation_id, person_ids: _list(jsonReq.person_ids)}))};
             case "messages": return {...CONSTANTS.TRUE_RESULT, ...(await chat.messagesAsync({...base,
                 conversation_id: jsonReq.conversation_id, after_seq: _num(jsonReq.after_seq),
+                visible_from_seq: _num(jsonReq.visible_from_seq), live_only: jsonReq.live_only === true || jsonReq.live_only === "true",
                 before_seq: _num(jsonReq.before_seq), limit: _num(jsonReq.limit)}))};
             case "send": return {...CONSTANTS.TRUE_RESULT, ...(await chat.sendAsync({...base,
                 conversation_id: jsonReq.conversation_id, body: jsonReq.body}))};

@@ -40,7 +40,6 @@
 .ch-msg .ch-text { font-size: 13px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--t1); }
 .ch-msg.mine .ch-who { color: var(--brand); }
 .ch-msg.mention { background: var(--dawn-w); border-radius: 8px; padding: 5px 8px; margin: 0 -8px; }
-.ch-msg.gone .ch-text { color: var(--t3); font-style: italic; }
 .ch-at { color: var(--iris); font-weight: 600; }
 .ch-day { text-align: center; font-family: var(--f-data); font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase;
     color: var(--t3); padding: 10px 0 4px; }

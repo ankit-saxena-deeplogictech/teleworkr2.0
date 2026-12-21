@@ -41,6 +41,7 @@ exports.runTestsAsync = async function(argv) {
         await _testChannels(w);
         await _testMentionsAndMute(w);
         await _testEditDeleteAndUnread(w);
+        await _testLiveDeletion(w);
         await _testNoOutsideReads(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  chat tests threw: ${err}\n`); LOG.error(`Chat tests threw: ${err.stack}`);
@@ -196,6 +197,46 @@ async function _testEditDeleteAndUnread(w) {
     const after = await chat.messagesAsync({org_id: w.org_id, actor_person_id: w.bob, conversation_id: w.dm, after_seq: 1});
     _check("polling after a seq returns only newer messages, in order", after.messages.length >= 1 &&
         after.messages.every((m, i) => m.seq > 1 && (i == 0 || m.seq > after.messages[i-1].seq)));
+}
+
+async function _testLiveDeletion(w) {
+    LOG.console("\n deletions during a live conversation\n");
+    const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/chat.js`);
+    const poll = options => api.doService({op: "messages", org: w.org_id, id: `bob.${w.stamp}@example.invalid`,
+        conversation_id: w.group, ...options});
+    const owner = {org_id: w.org_id, actor_person_id: w.alice, conversation_id: w.group};
+    const list = async () => (await chat.conversationsAsync(w.org_id, w.bob)).conversations.find(c => c.conversation_id == w.group);
+    const previous = await list();
+    const {message} = await chat.sendAsync({...owner, body: "hello @bob"});
+    const from = {after_seq: String(message.seq), visible_from_seq: String(message.seq)};
+    _check("a live message is counted before deletion", (await list()).unread == previous.unread + 1);
+    await chat.deleteAsync({...owner, message_id: message.message_id});
+    const updated = await list();
+    _check("delete restores the previous preview and unread count",
+        updated.last_message.preview == previous.last_message.preview && updated.unread == previous.unread);
+    const delta = await poll(from);
+    _check("an idle poll learns of an already displayed deletion without a new send",
+        delta.result && !delta.messages.length && delta.deleted_seqs.length == 1 && delta.deleted_seqs[0] == message.seq);
+    const page = await poll({live_only: "true", limit: "1"});
+    _check("history filters before paging and still reports the highest sequence",
+        page.latest_seq == message.seq && page.messages.length == 1 && page.messages[0].body == previous.last_message.preview);
+    const gap = await poll({after_seq: String(message.seq - 1), live_only: "true"});
+    _check("a poll can advance over deleted rows without retaining mentions", gap.messages.length == 1 &&
+        gap.messages[0].deleted && gap.messages[0].body === null && !gap.messages[0].mentions.length && !gap.messages[0].mentions_me);
+    _check("malformed poll ranges are rejected", (await poll({...from, visible_from_seq: "-1"})).result === false);
+    _check("a former member cannot poll for deleted messages", (await poll({...from, id: `dana.${w.stamp}@example.invalid`})).result === false);
+
+    const next = (await chat.sendAsync({...owner, body: "follow-up"})).message;
+    const combined = await poll(from);
+    _check("one poll reports both a new message and an older deletion", combined.messages[0].seq == next.seq &&
+        combined.deleted_seqs.length == 1 && combined.deleted_seqs[0] == message.seq);
+    const outside = await poll({after_seq: next.seq, visible_from_seq: next.seq});
+    _check("deletions outside the visible range are excluded", !outside.deleted_seqs.length);
+    const target = {...owner, message_id: next.message_id};
+    const [, deletion] = await Promise.allSettled([chat.editAsync({...target, body: "edit @bob"}), chat.deleteAsync(target)]);
+    const row = (await dblayer.getQueryOrThrow("SELECT * FROM chat_message WHERE message_id=?", [next.message_id]))[0];
+    _check("a racing edit cannot repopulate the deleted row",
+        deletion.status == "fulfilled" && row.deleted_at && row.body === "" && row.mentions == "[]");
 }
 
 async function _testNoOutsideReads(w) {
