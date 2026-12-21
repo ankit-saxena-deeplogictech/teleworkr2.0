@@ -422,17 +422,19 @@ async function _testAPI(w) {
         current.versions[0].policy.leave_types[0].code == "EL");
 
     const publish = {...editor, ...draft, op: "publish", step_up_verified: true, resolutions: RESOLUTIONS()};
-    const published = await leaveapi.doService(publish);
-    _check("op publish answers true with the version", published.result === true && published.version.version >= 3);
-    const stale = await leaveapi.doService(publish);
-    _check("a stale draft cannot replace a newer version", stale.result === false && /latest version/.test(stale.reason));
+    _check("a caller-provided step-up cannot publish without J2", !(await leaveapi.doService(publish)).result);
+    const args = {...publish, org_id: w.org_id, actor_person_id: w.carol};
+    const published = await leave.publishPolicyAsync(args);
+    _check("publication advances the version", published.version.version >= 3);
+    const stale = await _checkThrows("a stale draft cannot replace a newer version", () => leave.publishPolicyAsync(args));
+    _check("stale drafts ask the editor to refresh", /latest version/.test(stale.message));
 
     const contractor = POLICY();
     contractor.scope.contract_type = "contractor";
-    const other = await leaveapi.doService({...publish, policy: contractor, base_version_id: null});
+    const other = await leave.publishPolicyAsync({...args, policy: contractor, base_version_id: null});
     const after = await leaveapi.doService({...employee, op: "policy"});
     _check("publishing a contractor policy keeps the employee policy visible in My leave",
-        other.result && after.result && after.policy?.scope.contract_type == "employee");
+        other.version && after.result && after.policy?.scope.contract_type == "employee");
 
     const evaluation = await leaveapi.doService({op: "evaluate", id: w.aliceEmail, org: w.org_id,
         leave_type: "EL", from_date: "2026-10-02", to_date: "2026-10-02", notice_days: 20});

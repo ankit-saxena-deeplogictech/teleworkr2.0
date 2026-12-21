@@ -1,225 +1,318 @@
 /**
- * Leave policy editor. Review validates a draft without moving the published
- * pointer. Only the confirmed publish creates a version.
+ * J2 — HR leave policy editor. The saved draft revision identifies the rules
+ * checked by the server. Local edits invalidate the review and publication UI.
  * (C) 2026 TekMonks. All rights reserved.
  */
-
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {typeRow, readType, statuses, statusFields, compare, readable, countLabel} from "./policytypes.mjs";
 
-const ROUTES = new Map([
-    ["manager", "Manager"],
-    ["hr", "HR"],
-    ["manager_or_hr", "Manager or HR"],
-    ["manager,hr_informed", "Manager, notify HR"],
-    ["manager,hr", "Manager then HR"],
-    ["manager,management_review", "Manager then management"]
-]);
-const scopeLabel = scope => [scope.jurisdiction, scope.contract_type, scope.status?.join(", ")].filter(Boolean).join(" · ");
+const {esc} = states;
+const scopeStatuses = scope => Array.isArray(scope.status) ? scope.status.slice() : [];
+const scopeLabel = scope => [scope.jurisdiction, scope.contract_type, scopeStatuses(scope).join(", ")].filter(Boolean).join(" · ");
+const scopeKey = scope => [scope.jurisdiction, scope.contract_type || "", scopeStatuses(scope).sort().join(",")].join("|");
+const ref = draft => draft ? {draft_id: draft.draft_id, revision: draft.revision} : {};
+const _today = () => new Date().toISOString().slice(0, 10);
 
-async function _leave(op, extra = {}) {
-    const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/leave`, "GET",
-        {op, id: session.get(APP_CONSTANTS.USERID)?.toString(), org: session.get(APP_CONSTANTS.USERORG)?.toString(), ...extra}, true);
-    if (!response?.result) throw new Error(response?.reason || "The leave service did not respond.");
+async function _call(op, extra={}) {
+    const response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/leavepolicy", type: "POST",
+        sendToken: true, sendErrResp: true, req: {op, id: session.get(APP_CONSTANTS.USERID)?.toString(),
+            org: session.get(APP_CONSTANTS.USERORG)?.toString(), ...extra}});
+    if (!response?.result) throw new Error(response?.reason || ([401,403].includes(response?.respErr?.status) ?
+        "Sign in with an authorised account to access leave policies." : "Couldn’t reach the leave policy service. Try again."));
     return response;
 }
 
 export async function render(root, selectedId) {
-    root.innerHTML = `<div class="page lv"><h2>Leave policy</h2><div class="lv-view">${states.loading({rows: 4})}</div></div>`;
+    root.innerHTML = `<div class="page lv lp"><h2>Leave policy</h2><div class="lv-view">${states.loading({rows: 4})}</div></div>`;
     const view = root.querySelector(".lv-view");
     try {
-        const {versions} = await _leave("policies");
-        const {shell} = await import("../shell.mjs");
-        const jurisdiction = shell.projection?.employment?.jurisdiction || "";
-        const current = versions.find(v => v.policy_version_id == selectedId) ||
-            versions.find(v => v.scope.jurisdiction == jurisdiction) || versions[0];
-        _edit(view, versions, current, jurisdiction, id => render(root, id));
+        const [data, {shell}] = await Promise.all([_call("list"), import("../shell.mjs")]);
+        if (!view.isConnected) return;
+        const location = shell.projection?.employment?.jurisdiction || "";
+        const reload = id => {if (view.isConnected) return render(root, id);};
+        _edit(view, data, location, selectedId, reload);
     } catch (err) {
-        view.innerHTML = states.error({title: "Couldn’t load leave policies", what: err.message});
-        states.bind(view, {retry: () => render(root, selectedId)});
+        view.innerHTML = states.error({title: "Couldn’t load policies", what: err.message});
+        states.bind(view, {retry: () => {if (view.isConnected) render(root, selectedId);}});
     }
 }
 
-function _edit(view, versions, current, jurisdiction, reload) {
-    const scope = current?.scope || {jurisdiction};
-    const policy = current?.policy || {scope, leave_types: []};
-    view.innerHTML = `
-        ${versions.length ? `<div class="row wrap">
-            <select class="inp" aria-label="Policy" name="version">
-                ${versions.map(v => `<option value="${states.esc(v.policy_version_id)}"${v === current ? " selected" : ""}>
-                    ${states.esc(scopeLabel(v.scope))} · v${states.esc(v.version)} · ${states.esc(v.effective_from)}</option>`).join("")}
-                <option value=""${current ? "" : " selected"}>New policy</option>
-            </select></div>` : ""}
-        <form class="lv-form">
-            <fieldset class="lv-editor lv-form">
-                <div class="lv-card">
-                    <h3>${current ? `Draft based on version ${states.esc(current.version)}` : "New policy"}</h3>
-                    <div class="lv-fields">
-                        <label class="col sm t2">Jurisdiction
-                            <input class="inp" name="jurisdiction" required pattern=".*\\S.*" value="${states.esc(scope.jurisdiction)}" ${current ? "readonly" : ""}></label>
-                        <label class="col sm t2">Contract type
-                            <input class="inp" name="contract" placeholder="All contracts" value="${states.esc(scope.contract_type)}" ${current ? "readonly" : ""}></label>
-                        <label class="col sm t2">Effective date
-                            <input class="inp" type="date" name="effective" required value="${new Date().toISOString().slice(0, 10)}"></label>
-                        <label class="col sm t2">Escalate after (days)
-                            <input class="inp" type="number" name="escalation" min="1" placeholder="3" value="${states.esc(policy.escalation_after_days)}"></label>
-                    </div>
+function _edit(view, data, location, selectedId, reload, base, validation) {
+    const {versions, drafts, can_edit} = data;
+    const selected = selectedId === "" ? null : drafts.find(d => d.draft_id == selectedId) ||
+        versions.find(v => v.policy_version_id == selectedId) || drafts[0] ||
+        versions.find(v => v.is_latest && v.scope.jurisdiction == location) || versions[0];
+    if (!can_edit && !selected) {
+        view.innerHTML = '<div class="tr-empty">No published policies to view. HR can create a leave policy.</div>';
+        return;
+    }
+    const key = selected?.draft_id || selected?.policy_version_id || "";
+    const record = selected?.policy_version_id && !base ? selected : null;
+    const draft = selected?.draft_id ? selected : null;
+    const editing = can_edit && !record && (!draft || draft.is_owner);
+    const basedOn = base?.policy_version_id || draft?.base_version_id || null;
+    const policy = selected?.policy || {scope: {jurisdiction: location}, leave_types: []};
+    const scope = policy.scope;
+    const locked = !editing || basedOn;
+    const effective = base ? (base.effective_from > _today() ? base.effective_from : _today()) : selected?.effective_from ?? _today();
+    const prior = versions.filter(v => v.policy_version_id != record?.policy_version_id &&
+        scopeKey(scope) == scopeKey(v.scope)).sort((a,b) => b.version - a.version);
+    const title = record ? `Version ${record.version} · ${record.status}` :
+        draft ? `Draft · revision ${draft.revision}` : base ? `Draft based on v${base.version}` : "New policy";
+    const options = (rows, label, id, text) => rows.length ? `<optgroup label="${label}">
+        ${rows.map(row => `<option value="${esc(row[id])}">${esc(text(row))}</option>`).join("")}</optgroup>` : "";
+    view.innerHTML = `<fieldset class="lv-editor lv-form" data-panel>
+        <div class="row wrap lp-tools">
+            <label class="sm grow">Drafts and version history
+                <select class="inp" name="version">
+                    ${options(drafts, "Drafts", "draft_id", d =>
+                        `${scopeLabel(d.policy.scope)} · Draft r${d.revision} · ${d.author_name}${!d.is_owner ? " · For approval" : ""}`)}
+                    ${options(versions, "Version history", "policy_version_id", v =>
+                        `${scopeLabel(v.scope)} · v${v.version} · ${v.status} · ${v.effective_from}`)}
+                    ${can_edit ? '<option value="">New policy</option>' : ""}
+                </select>
+            </label>
+            ${can_edit && key ? '<button class="btn" data-new>New policy</button>' : ""}
+            ${base ? '<button class="btn" data-cancel>Cancel editing</button>' : ""}
+            ${can_edit && record?.is_latest ? '<button class="btn pri" data-edit>Edit as draft</button>' : ""}
+        </div>
+        <section class="lv-card">
+            <div class="row wrap lp-tools">
+                <div class="grow"><h3 data-title>${esc(title)}</h3>
+                    <div class="sm t2">${esc(selected?.author_name)}${!editing ? " · Read only" : ""}</div></div>
+                ${prior.length ? `<label class="sm">Compare with<select class="inp" name="compare">
+                    ${prior.map(v => `<option value="${esc(v.policy_version_id)}" ${v.policy_version_id == basedOn ? "selected" : ""}>
+                        v${esc(v.version)} · ${esc(v.effective_from)}</option>`).join("")}
+                </select></label><button class="btn sm" data-compare>Compare</button>` : ""}
+            </div>
+            <div data-diff hidden></div>
+            <fieldset class="lv-editor" data-scope ${editing ? "" : "disabled"}>
+                <div class="lv-fields">
+                    <label>Jurisdiction<input class="inp" name="jurisdiction" required value="${esc(scope.jurisdiction)}" ${locked ? "readonly" : ""}></label>
+                    <label>Contract type<input class="inp" name="contract" placeholder="All contracts" value="${esc(scope.contract_type)}" ${locked ? "readonly" : ""}></label>
+                    <label>Effective date<input class="inp" type="date" name="effective" required value="${esc(effective)}"></label>
+                    <label>Escalate after (days)<input class="inp" type="number" name="escalation" min="1" step="1"
+                        value="${esc(policy.escalation_after_days)}"></label>
                 </div>
-                <div class="row"><h3 class="grow">Leave types</h3>
-                    <button type="button" class="btn" data-add>Add leave type</button></div>
-                <div class="lv-cards"></div>
-                <div class="row"><button class="btn pri" type="submit">Review policy</button></div>
+                <fieldset class="lv-editor row wrap lp-checks" ${locked ? "disabled" : ""}>
+                    <span class="sm">Employment status · blank includes all</span>${statusFields("status", scope.status)}
+                </fieldset>
             </fieldset>
-        </form>
-        <div data-review></div>`;
+        </section>
+        <div class="row wrap"><h3 class="grow">Leave types</h3>
+            ${editing ? '<button class="btn sm" data-add>Add leave type</button>' : ""}</div>
+        <fieldset class="lv-editor lv-cards" data-types ${editing ? "" : "disabled"}></fieldset>
+        ${editing ? `<div class="row wrap lp-tools">
+            <button class="btn" data-save>Save draft</button>
+            <button class="btn pri" data-validate>Validate policy</button>
+            ${draft ? '<button class="btn sm push" data-discard>Discard draft</button>' : ""}</div>` : ""}
+        <div data-review></div>
+        <div data-status class="sm" role="status"></div>
+    </fieldset>`;
 
-    const form = view.querySelector("form"), editor = form.querySelector("fieldset");
-    const selector = view.querySelector("[name=version]"), review = view.querySelector("[data-review]");
-    const rows = form.querySelector(".lv-cards"), types = new Map();
+    const $ = selector => view.querySelector(selector);
+    const panel = $("[data-panel]"), selector = $("[name=version]"), rows = $("[data-types]");
+    const review = $("[data-review]"), status = $("[data-status]"), diff = $("[data-diff]");
+    selector.value = key;
     let dirty = false;
-    form.addEventListener("input", () => {dirty = true;});
-    selector?.addEventListener("change", async () => {
-        if (dirty && !await states.confirmAction({title: "Discard your draft?", confirmLabel: "Discard draft"})) {
-            selector.value = current?.policy_version_id || "";
-            return;
-        }
-        _edit(view, versions, versions.find(v => v.policy_version_id == selector.value), jurisdiction, reload);
-    });
+    let choices = {...draft?.resolutions};
+    const types = new Map();
+    const announce = (message, error=false) => {
+        status.className = error ? "lv-preview no sm" : "sm t2";
+        status.textContent = message;
+        if (error) status.scrollIntoView({block: "nearest"});
+    };
+    const run = async action => {
+        if (panel.disabled || !panel.isConnected) return;
+        panel.disabled = true;
+        announce("Working…");
+        try {await action();}
+        catch (err) {announce(err.message, true);}
+        finally {panel.disabled = false;}
+    };
+    function switchPolicy(id) {
+        run(async () => {
+            selector.value = key;
+            if (!dirty || await states.confirmAction({title: "Discard unsaved changes?", confirmLabel: "Discard changes"}))
+                _edit(view, data, location, id, reload);
+            else announce("Unsaved changes");
+        });
+    }
+    selector.onchange = () => switchPolicy(selector.value);
+    if ($("[data-new]")) $("[data-new]").onclick = () => switchPolicy("");
+    if ($("[data-cancel]")) $("[data-cancel]").onclick = () => switchPolicy(key);
+    if ($("[data-edit]")) $("[data-edit]").onclick = () => _edit(view, data, location, key, reload, record);
+    function changed() {
+        dirty = true;
+        review.replaceChildren();
+        diff.hidden = true;
+        announce("Unsaved changes. Validate and run a new dry run before publishing.");
+    }
+    $("[data-scope]").oninput = rows.oninput = changed;
 
-    const addRow = (type = {}) => {
-        const row = _typeRow(type);
+    function addRow(type, open) {
+        const row = typeRow(type, Boolean(basedOn && versions.find(v => v.policy_version_id == basedOn)
+            ?.policy.leave_types.some(t => t.code === type.code)));
         types.set(row, type);
         rows.appendChild(row);
-        row.querySelector("[data-remove]").onclick = () => {
+        row.open = open;
+        if (!editing) row.querySelector("[data-remove]").remove();
+        else row.querySelector("[data-remove]").onclick = () => {
             types.delete(row);
             row.remove();
-            dirty = true;
-            if (!rows.children.length) addRow().querySelector("[name=code]").focus();
+            changed();
         };
         return row;
-    };
-    policy.leave_types.forEach(addRow);
-    if (!rows.children.length) addRow();
-    form.querySelector("[data-add]").onclick = () => {
-        dirty = true;
-        addRow().querySelector("[name=code]").focus();
-    };
-
-    form.onsubmit = async event => {
-        event.preventDefault();
-        if (editor.disabled) return;
-        const draft = {...policy, scope, leave_types: Array.from(types, ([row, type]) => _readType(row, type))};
-        if (!current) {
-            draft.scope = {jurisdiction: form.elements.jurisdiction.value.trim()};
-            const contract = form.elements.contract.value.trim();
-            if (contract) draft.scope.contract_type = contract;
-        }
-        if (form.elements.escalation.value) draft.escalation_after_days = form.elements.escalation.valueAsNumber;
-        else delete draft.escalation_after_days;
-        const request = {policy: draft, effective_from: form.elements.effective.value,
-            base_version_id: current?.policy_version_id ?? null};
-        editor.disabled = true;
-        if (selector) selector.disabled = true;
-        const resume = () => {
-            editor.disabled = false;
-            if (selector) selector.disabled = false;
-            review.replaceChildren();
-            form.querySelector("[type=submit]").focus();
-        };
-        review.innerHTML = states.loading({rows: 2});
-        try {
-            const {conflicts} = await _leave("validate", request);
-            _review(review, request, conflicts, current?.resolutions, resume, reload);
-        } catch (err) {
-            resume();
-            review.innerHTML = `<div class="lv-preview no" role="alert">${states.esc(err.message)}</div>`;
-        }
-    };
-}
-
-function _typeRow(type) {
-    const row = document.createElement("div");
-    row.className = "lv-card";
-    const route = type.approval_route?.join(",") || "manager";
-    const routes = new Map(ROUTES);
-    if (!routes.has(route)) routes.set(route, route.replaceAll("_", " "));
-    row.innerHTML = `
-        <div class="lv-fields">
-            <label class="col sm t2">Code<input class="inp" name="code" required pattern=".*\\S.*" value="${states.esc(type.code)}" ${type.code ? "readonly" : ""}></label>
-            <label class="col sm t2">Name<input class="inp" name="label" required pattern=".*\\S.*" value="${states.esc(type.label || type.code)}"></label>
-            <label class="col sm t2">Days per year<input class="inp" name="annual" type="number" min="0" step="any" value="${states.esc(type.quantum?.annual_days)}"></label>
-            <label class="col sm t2">Accrual per month<input class="inp" name="monthly" type="number" min="0" step="any" value="${states.esc(type.accrual?.per_month)}"></label>
-            <label class="col sm t2">Approval route<select class="inp" name="route">
-                ${[...routes].map(([value, label]) => `<option value="${states.esc(value)}"${route == value ? " selected" : ""}>${states.esc(label)}</option>`).join("")}
-            </select></label>
-        </div>
-        <div class="row wrap">
-            <label class="sm"><input type="checkbox" name="half" ${type.allow_half_days ? "checked" : ""}> Allow half days</label>
-            ${type.eligibility?.states?.length ? `<span class="sm t2">Eligible · ${states.esc(type.eligibility.states.join(", "))}</span>` : ""}
-            <button class="btn sm push" type="button" data-remove>Remove</button>
-        </div>`;
-
-    return row;
-}
-
-// Retain rules outside the editable fields, including eligibility and notice.
-function _readType(row, type) {
-    const input = name => row.querySelector(`[name="${name}"]`);
-    const edited = {...type, code: input("code").value.trim(), label: input("label").value.trim(),
-        approval_route: input("route").value.split(","), allow_half_days: input("half").checked};
-    if (input("annual").value) edited.quantum = {annual_days: input("annual").valueAsNumber};
-    else delete edited.quantum;
-    if (input("monthly").value) edited.accrual = {...type.accrual, per_month: input("monthly").valueAsNumber};
-    else if (type.accrual?.per_month !== undefined) {
-        edited.accrual = {...type.accrual};
-        delete edited.accrual.per_month;
-        if (!Object.keys(edited.accrual).length) delete edited.accrual;
     }
-    return edited;
+    policy.leave_types.forEach((type, i) => addRow(type, editing && i == 0));
+    if (!types.size && editing) addRow({}, true);
+    if (editing) $("[data-add]").onclick = () => {
+        changed();
+        addRow({}, true).querySelector("[name=code]").focus();
+    };
+    function read() {
+        const updated = {...policy, scope: {...scope}, leave_types: Array.from(types, ([row, original]) => readType(row, original))};
+        if (!locked) {
+            updated.scope.jurisdiction = $("[name=jurisdiction]").value.trim();
+            updated.scope.contract_type = $("[name=contract]").value.trim() || undefined;
+            const filters = statuses(panel, "status");
+            updated.scope.status = filters.length ? filters : undefined;
+        }
+        updated.escalation_after_days = $("[name=escalation]").value ? $("[name=escalation]").valueAsNumber : undefined;
+        return {...ref(draft), policy: updated, effective_from: $("[name=effective]").value,
+            base_version_id: basedOn, resolutions: choices};
+    }
+    if (prior.length) {
+        $("[name=compare]").onchange = () => {diff.hidden = true;};
+        $("[data-compare]").onclick = () => {
+            const version = prior.find(v => v.policy_version_id == $("[name=compare]").value);
+            diff.innerHTML = compare(version, editing ? read() : selected);
+            diff.hidden = !diff.hidden;
+        };
+    }
+
+    function reopen(saved, conflicts) {
+        if (!panel.isConnected) return;
+        data.drafts = [saved, ...drafts.filter(d => d.draft_id != saved.draft_id)];
+        _edit(view, data, location, saved.draft_id, reload, null, conflicts);
+        if (conflicts || saved.simulation) $("[data-review]").scrollIntoView({block: "nearest"});
+    }
+    if (editing) {
+        $("[data-save]").onclick = () => run(async () => {
+            const result = await _call("save", read());
+            reopen(result.draft);
+            states.toast({message: "Leave policy draft saved."});
+        });
+        $("[data-validate]").onclick = () => {
+            const invalid = panel.querySelector("input:invalid, select:invalid");
+            if (invalid) {
+                const type = invalid.closest("details");
+                if (type) type.open = true;
+                invalid.reportValidity();
+                return;
+            }
+            run(async () => {
+                const request = read();
+                const {conflicts} = await _call("validate", request);
+                // A changed scope or leave type may no longer raise an earlier conflict.
+                request.resolutions = Object.fromEntries(conflicts.filter(c => c.choices.includes(choices[c.id]))
+                    .map(c => [c.id, choices[c.id]]));
+                const saved = dirty || !draft ? (await _call("save", request)).draft : draft;
+                reopen(saved, conflicts);
+            });
+        };
+        if (draft) $("[data-discard]").onclick = () => run(async () => {
+            if (!await states.confirmDestructive({title: "Discard this draft?",
+                body: "Published versions and existing leave requests are unchanged.", confirmLabel: "Discard draft"})) {
+                announce("");
+                return;
+            }
+            await _call("discard", ref(draft));
+            await reload();
+        });
+    }
+    if (validation && editing) {
+        review.innerHTML = `<section class="lv-card"><h3>Structure validated</h3>
+            <p class="sm t2">Draft saved. ${validation.length ? "Choose each rule before the dry run." :
+                "Run the draft against employees and existing requests before publishing."}</p>
+            ${validation.map(c => `<label class="col sm"><strong>${esc(c.title)}</strong>
+                <span class="t2">${esc(c.why)}</span>
+                <select class="inp" name="${esc(c.id)}" required>
+                    <option value="">Choose a rule</option>
+                    ${c.choices.map(choice => `<option value="${esc(choice)}" ${choices[c.id] == choice ? "selected" : ""}>
+                        ${esc(readable(choice))}</option>`).join("")}
+                </select></label>`).join("")}
+            <div class="row"><button class="btn pri" data-run>Run dry run</button></div>
+        </section>`;
+        const selectedChoices = () => {
+            choices = Object.fromEntries([...review.querySelectorAll("select")].filter(s => s.value)
+                .map(s => [s.name, s.value]));
+        };
+        selectedChoices();
+        review.onchange = () => {selectedChoices(); dirty = true; diff.hidden = true;};
+        $("[data-run]").onclick = () => {
+            const missing = review.querySelector(":invalid");
+            if (missing) {missing.reportValidity(); return;}
+            selectedChoices();
+            run(async () => {
+                const result = await _call("dry_run", {...ref(draft), resolutions: choices});
+                reopen(result.draft);
+            });
+        };
+        return;
+    }
+    const resolved = Object.entries(selected?.resolutions || {});
+    if (resolved.length && !base) review.innerHTML = `<div class="lv-card">
+        <h3>Conflict resolutions</h3>${resolved.map(([id, value]) => `<p class="sm">
+            ${esc(readable(id))} · ${esc(readable(value.choice || value))}</p>`).join("")}</div>`;
+    if (draft?.simulation) _simulation(review, draft, run, reload);
+    else if (editing) announce("Validate the draft and complete a dry run to enable publishing.");
 }
 
-function _review(review, request, conflicts, previous, resume, reload) {
-    review.innerHTML = `<form class="lv-card">
-        <h3>Review policy</h3>
-        <p class="sm t2">Publishing makes this the current policy for ${states.esc(scopeLabel(request.policy.scope))} immediately.
-            Existing requests keep their original rules.</p>
-        ${conflicts.map(conflict => {
-            const selected = previous?.[conflict.id];
-            return `<label class="col sm">
-                <strong>${states.esc(conflict.title)}</strong>
-                <span class="t2">${states.esc(conflict.why)}</span>
-                <select class="inp" name="${states.esc(conflict.id)}" ${conflict.default_reading ? "" : "required"}>
-                    <option value="">${conflict.default_reading ? "Use default · " + states.esc(conflict.default_reading.replaceAll("_", " ")) : "Choose a rule"}</option>
-                    ${conflict.choices.map(choice => `<option value="${states.esc(choice)}" ${selected?.source == "explicit" && selected.choice == choice ? "selected" : ""}>
-                        ${states.esc(choice.replaceAll("_", " "))}</option>`).join("")}
-                </select>
-            </label>`;
-        }).join("")}
-        <label class="sm"><input type="checkbox" required name="reauth"> I have re-authenticated for this action</label>
-        <div class="row wrap">
-            <button class="btn" type="button">Back to editing</button>
-            <button class="btn pri" type="submit">Publish policy</button>
-        </div>
-        <div role="alert"></div>
-    </form>`;
-    const form = review.querySelector("form");
-    const back = form.querySelector("[type=button]"), publish = form.querySelector("[type=submit]");
-    back.onclick = resume;
-    form.querySelector("select, input").focus();
-    form.onsubmit = async event => {
-        event.preventDefault();
-        if (publish.disabled) return;
-        publish.disabled = back.disabled = true;
-        const resolutions = {};
-        for (const {id} of conflicts) if (form.elements[id].value) resolutions[id] = form.elements[id].value;
-        try {
-            const {version} = await _leave("publish", {...request, resolutions, step_up_verified: form.elements.reauth.checked});
-            states.toast({message: `Published leave policy v${version.version}.`});
-            if (review.isConnected) reload(version.policy_version_id);
-        } catch (err) {
-            publish.disabled = back.disabled = false;
-            form.querySelector("[role=alert]").textContent = err.message;
-        }
+function _simulation(view, draft, run, reload) {
+    const {people_count, pending_count, approved_count, increases, reductions, lost_eligibility,
+        conflicts, includes_author} = draft.simulation;
+    const second = includes_author && !draft.is_owner;
+    const canPublish = second || (!includes_author && draft.is_owner);
+    const impact = (label, rows) => `<details><summary>${esc(label)} · ${rows.length}</summary>
+        ${rows.map(r => `<p class="sm">${esc(r.display_name)} · ${esc(r.leave_type)}
+            ${r.before != null ? ` · ${r.basis == "annual_entitlement" ? "Annual entitlement" : "Balance"}
+                ${esc(r.before)} → ${countLabel(r.after, "day")}` : ""}</p>`).join("")}
+    </details>`;
+    view.insertAdjacentHTML("beforeend", `<section class="lv-card lp-impact">
+        <h3>Dry run · revision ${esc(draft.revision)}</h3>
+        <p class="sm">Effective ${esc(draft.effective_from)} · ${countLabel(people_count, "employee")} ·
+            ${countLabel(pending_count, "pending request")} · ${countLabel(approved_count, "approved request")}</p>
+        ${impact("Increases", increases)}${impact("Reductions", reductions)}
+        ${impact("Lost eligibility", lost_eligibility)}
+        ${conflicts.length ? `<h4>Requests affected · ${conflicts.length}</h4>
+            <p class="sm t2">These requests keep their original policy. Acknowledge each one before publishing.</p>
+            ${conflicts.map(r => `<label class="lp-check sm">
+                ${canPublish ? `<input type="checkbox" name="honour" value="${esc(r.leave_request_id)}">Honour` : ""}
+                ${esc(r.display_name)} · ${esc(r.leave_type)} · ${esc(r.from_date)} – ${esc(r.to_date)} · ${esc(r.status)}
+                · ${esc(r.reason)}</label>`).join("")}` : ""}
+        ${includes_author ? `<p class="lv-expiring">${second ?
+            "The author is covered by this draft. Publishing records your independent HR approval." :
+            "This policy covers you. A second authorised HR colleague must open this draft and approve publication."}</p>` : ""}
+        ${canPublish ? `${reductions.length ? `<label class="sm">Type ${reductions.length} to confirm the number of reductions
+            <input class="inp" name="reductions" inputmode="numeric" autocomplete="off" required></label>` : ""}
+            <p class="sm t2">Publishing requires a sign-in within the last 10 minutes. If needed, sign out, sign in again and reopen this draft.</p>
+            <div><button class="btn pri" data-publish disabled>${second ? "Approve and publish" : "Publish policy"}</button></div>` : ""}
+    </section>`);
+    if (!canPublish) return;
+    const publish = view.querySelector("[data-publish]"), count = view.querySelector("[name=reductions]");
+    const honoured = () => [...view.querySelectorAll("[name=honour]:checked")].map(input => input.value);
+    view.oninput = () => {
+        publish.disabled = (count && count.value.trim() !== String(reductions.length)) || honoured().length != conflicts.length;
     };
+    view.oninput();
+    publish.onclick = () => run(async () => {
+        const session_id = session.get(APP_CONSTANTS.LOGIN_RESPONSE)?.session_id;
+        const {version} = await _call("publish", {...ref(draft), session_id, honour_request_ids: honoured(),
+            ...(count ? {confirm_reductions: Number(count.value)} : {})});
+        states.toast({message: `Published leave policy v${version.version}.`});
+        await reload(version.policy_version_id);
+    });
 }

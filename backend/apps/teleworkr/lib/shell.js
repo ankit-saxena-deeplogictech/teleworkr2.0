@@ -73,7 +73,7 @@ const SURFACES = Object.freeze({
     leave:     {console: "Leave", label: "My leave",    screen: "J3", order: 80, classification: CLASS.GATED,
         capability: "leave.request"},
     policy:    {console: "Leave", label: "Leave policy", screen: "J2", order: 90, classification: CLASS.EXCLUSIVE,
-        capability: "leave_policy.publish"},
+        any_of: ["leave_policy.publish", "capability.grant"]},
     runs:      {console: "Leave", label: "Scheduled runs", screen: "J7", order: 100, classification: CLASS.EXCLUSIVE,
         capability: "leave_run.operate"},
     people:    {console: "Admin", label: "People & import", screen: "B5", order: 110, classification: CLASS.EXCLUSIVE,

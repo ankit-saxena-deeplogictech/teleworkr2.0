@@ -451,12 +451,12 @@ exports.searchDocumentsAsync = async function(org_id, actor_person_id) {
 }
 
 async function _renderLeavePolicyAsync(org_id, jurisdiction) {
-    const rows = await dblayer.getQueryOrThrow(
-        `SELECT * FROM leave_policy_pointer WHERE org_id=? AND scope_key LIKE ? ORDER BY updated_at DESC LIMIT 1`,
-        [org_id, `${jurisdiction}|%`]);
-    if (!rows.length) return [{heading: "No published policy", body: `No leave policy is published for ${jurisdiction}.`}];
-    const version = (await dblayer.getQueryOrThrow("SELECT * FROM leave_policy_version WHERE policy_version_id=?",
-        [rows[0].policy_version_id]))[0];
+    const [version] = await dblayer.getQueryOrThrow(
+        `SELECT * FROM leave_policy_version WHERE org_id=? AND json_extract(scope,'$.jurisdiction')=?
+            AND status IN ('published','superseded') AND effective_from<=?
+            ORDER BY effective_from DESC, version DESC LIMIT 1`,
+        [org_id, jurisdiction, new Date().toISOString().slice(0, 10)]);
+    if (!version) return [{heading: "No published policy", body: `No leave policy is published for ${jurisdiction}.`}];
     const policy = JSON.parse(version.policy);
     return [{heading: `Leave policy — ${jurisdiction} (v${version.version})`,
         body: `Effective from ${version.effective_from}.`},

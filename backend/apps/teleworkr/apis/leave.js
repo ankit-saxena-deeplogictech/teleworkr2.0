@@ -7,7 +7,7 @@
  *  op - policy   - The published policy covering the caller
  *  op - policies - Published versions the caller can edit
  *  op - validate - Checks a draft and returns conflicts for review
- *  op - publish  - Publishes a policy version (HR; validated, step-up, audited)
+ *  op - publish  - Replaced by the authenticated leavepolicy approval workflow
  *  op - evaluate - The engine's working for a prospective request
  *  op - request  - Creates a request, pinning its evaluation
  *  op - balance  - The projected balance for a leave type
@@ -43,16 +43,12 @@ exports.doService = async jsonReq => {
                     actor_person_id: actor.person_id, policy: jsonReq.policy, effective_from: jsonReq.effective_from});
                 return {...CONSTANTS.TRUE_RESULT, conflicts};
             }
-            case "publish": {
-                const published = await leave.publishPolicyAsync({org_id: jsonReq.org,
-                    actor_person_id: actor.person_id, step_up_verified: jsonReq.step_up_verified === true,
-                    scope: jsonReq.scope, effective_from: jsonReq.effective_from, base_version_id: jsonReq.base_version_id,
-                    policy: jsonReq.policy, resolutions: jsonReq.resolutions, dry_run: jsonReq.dry_run});
-                return {...CONSTANTS.TRUE_RESULT, version: published.version,
-                    superseded: published.superseded, conflicts: published.conflicts,
-                    resolutions: published.resolutions};
-            }
+            case "publish":
+                return {...CONSTANTS.FALSE_RESULT, reason: "Open Leave policy to validate, dry run and publish a saved draft."};
             case "conflicts": {
+                const versions = await leave.editablePoliciesAsync(jsonReq.org, actor.person_id);
+                if (!versions.some(v => v.policy_version_id == jsonReq.policy_version_id))
+                    throw new Error("This policy is not available for review.");
                 const conflicts = await leave.policyConflictsAsync(jsonReq.org, jsonReq.policy_version_id);
                 return {...CONSTANTS.TRUE_RESULT, conflicts};
             }

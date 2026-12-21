@@ -56,3 +56,35 @@
 .lv-day[aria-current] { box-shadow: inset 0 0 0 2px var(--brand); }
 .lv-away { padding: 3px 5px; border-radius: 4px; color: var(--brand); background: var(--brand-w); }
 .lv-away.mine { background: var(--mint-w); color: var(--mint); }
+
+/* J2 — leave type summaries and HR review */
+.lp .lv-card, .lp .lv-view, .lp .lv-form { min-width: 0; overflow-wrap: anywhere; }
+.lp .lv-fields > label, .lp-tools > label { display: grid; gap: 4px; font-size: 12px; color: var(--t2); min-width: 0; }
+.lp .lv-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 167px), 1fr)); }
+.lp .lp-tools { gap: 8px; align-items: flex-end; }
+.lp .inp { min-width: 0; max-width: 100%; }
+.lp .lv-editor:disabled, .lp .lv-editor:disabled :disabled { opacity: 1; }
+.lp .lv-editor:disabled .inp { color: var(--t2); background: var(--canvas); }
+.lp .lp-checks { margin-top: 10px; gap: 12px; }
+.lp .lp-check { display: inline-flex; align-items: center; gap: 6px; }
+.lp .lp-type { display: block; }
+.lp .lp-type[open] { border-color: var(--brand); }
+.lp .lp-type > .lv-fields { margin-top: 14px; }
+.lp summary { cursor: pointer; }
+.lp-type > summary { display: grid; grid-template-columns: 14px 1.5fr repeat(5, 1fr); gap: 10px; align-items: center;
+    font-size: 12px; color: var(--t2); }
+.lp-type > summary::before { content: "▸"; color: var(--brand); }
+.lp-type[open] > summary::before { content: "▾"; }
+.lp-type > summary b { color: var(--t1); font-size: 13px; }
+.lp-type > summary b .lv-code { display: inline-block; }
+.lp-diff { border-collapse: collapse; width: 100%; font-size: 12px; table-layout: fixed; }
+.lp-diff th, .lp-diff td { padding: 6px 8px; text-align: left; border-top: 1px solid var(--stroke); }
+.lp-diff td:last-child { background: var(--brand-w); }
+.lp [data-review]:empty, .lp [data-status]:empty { display: none; }
+.lp .lp-impact { gap: 10px; margin-top: 12px; }
+.lp .lp-impact details { padding: 8px 10px; background: var(--canvas); border-radius: var(--r-sm); font-size: 13px; }
+.lp .lp-impact details p { margin-top: 4px; }
+@media (max-width: 900px) {
+    .lp-type > summary { grid-template-columns: 14px 1fr 1fr; }
+    .lp-type > summary span:nth-child(2n+4) { grid-column: 2; }
+}

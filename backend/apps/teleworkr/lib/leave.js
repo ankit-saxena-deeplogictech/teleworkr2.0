@@ -28,6 +28,7 @@ const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 const policyconflicts = require(`${TELEWORKR_CONSTANTS.LIBDIR}/policy_conflicts.js`);
+const simulation = require(`${TELEWORKR_CONSTANTS.LIBDIR}/policysimulation.js`);
 const events = require(`${TELEWORKR_CONSTANTS.LIBDIR}/events.js`);
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -120,7 +121,7 @@ exports.publishPolicyAsync = async function(request) {
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "leave_policy.publish", context: {target: scope}, step_up_verified: request.step_up_verified,
         audit: {action: "leave_policy.published", object_type: "leave_policy",
-            object_ref: scopeKey, detail: {scope, effective_from: request.effective_from,
+            object_ref: scopeKey, detail: {...request.audit_detail, scope, effective_from: request.effective_from,
                 leave_types: policy.leave_types.map(type => type.code), dry_run: request.dry_run === true}},
         action: async exec => {
             const current = await exec.getQuery(
@@ -137,6 +138,9 @@ exports.publishPolicyAsync = async function(request) {
                 published_at: _now(),
                 published_by: request.actor_person_id, created_at: _now(), created_by: request.actor_person_id};
 
+            // Trusted draft workflow only. Recheck the simulation against the
+            // same snapshot that will publish this version and its audit row.
+            await request.beforePublish?.(exec, version);
             await exec.runCmd(`INSERT INTO leave_policy_version (policy_version_id, org_id, version,
                 scope, status, effective_from, policy, resolutions, published_at, published_by, created_at, created_by)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -224,35 +228,72 @@ function _scopeKey(scope) {
 }
 
 /**
- * The policy version in force for a person on a date — matched through the
- * published pointer for their jurisdiction, then by the version's scope tags.
+ * The publication pointer is the most recent edit and may be scheduled.
+ * An earlier version still governs dates before the replacement takes effect.
  * @returns The version row, or null
  */
 async function _policyForPersonAsync(org_id, person_id, asOf=_today()) {
     const employment = await spine.employmentAsOfAsync(org_id, person_id, asOf);
-    return _policyForEmploymentAsync(org_id, employment, dblayer.getQueryOrThrow);
+    return _policyForEmploymentAsync(org_id, employment, asOf, dblayer.getQueryOrThrow);
 }
 
-async function _policyForEmploymentAsync(org_id, employment, query) {
+async function _policyForEmploymentAsync(org_id, employment, asOf, query) {
     if (!employment) return {employment: null, version: null};
 
-    // Publishing for a different contract or status must not hide a matching policy.
-    const rows = await query(
-        `SELECT v.* FROM leave_policy_pointer p JOIN leave_policy_version v
-           ON v.org_id=p.org_id AND v.policy_version_id=p.policy_version_id
-         WHERE p.org_id=? AND p.scope_key LIKE ? ORDER BY v.version DESC`,
-        [org_id, `${employment.jurisdiction}|%`]);
-    const version = rows.find(row => {
+    const rows = await _versionsAsync(org_id, employment.jurisdiction, asOf, query);
+    return {employment, ..._selectVersion(rows, employment)};
+}
+
+function _versionsAsync(org_id, jurisdiction, asOf, query) {
+    return query(
+        `SELECT * FROM leave_policy_version WHERE org_id=? AND status IN ('published','superseded')
+            AND effective_from<=? AND json_extract(scope,'$.jurisdiction')=?
+            ORDER BY effective_from DESC, version DESC`, [org_id, asOf, jurisdiction]);
+}
+
+function _selectVersion(rows, employment) {
+    // A narrower contract/status override wins. Within one scope take the
+    // newest applicable date, then the last revision on that date.
+    let version = null, best;
+    for (const row of rows) {
         const scope = JSON.parse(row.scope);
-        return scope.jurisdiction == employment.jurisdiction &&
-            (!scope.contract_type || scope.contract_type == employment.contract_type) &&
-            (!scope.status?.length || scope.status.includes(employment.status));
-    });
-    return {employment, version: version || null, scope_mismatch: rows.length > 0 && !version};
+        if (!_covers(scope, employment)) continue;
+        if (!best || _narrower(scope, best)) {
+            version = row;
+            best = scope;
+        }
+    }
+    return {version, scope_mismatch: rows.length > 0 && !version};
+}
+
+function _narrower(scope, other) {
+    if (other.contract_type && other.contract_type != scope.contract_type) return false;
+    const statuses = s => s.status?.length ? s.status : ["active","probation","notice"];
+    const here = statuses(scope), there = statuses(other);
+    return here.every(state => there.includes(state)) &&
+        (here.length < there.length || Boolean(scope.contract_type && !other.contract_type));
+}
+
+function _covers(scope, employment) {
+    return scope.jurisdiction == employment.jurisdiction &&
+        (!scope.contract_type || scope.contract_type == employment.contract_type) &&
+        (!scope.status?.length || scope.status.includes(employment.status));
 }
 
 /** @see _policyForPersonAsync — the policy version in force for a person on a date. */
 exports.policyForPersonAsync = _policyForPersonAsync;
+
+/** The draft workflow has already checked the author's access to this scope.
+ * Use only its existing transaction for the review and the final recheck. */
+exports.simulatePolicyAsync = async function(request, exec) {
+    _reviewPolicy(request.policy, request.effective_from);
+    const choices = policyconflicts.resolveForPolicy(request.policy, request.resolutions, request.actor_person_id);
+    return simulation.simulateAsync(request, exec, {
+        covers: _covers, versions: _versionsAsync, selectVersion: _selectVersion,
+        evaluate: _evaluateAsync, balance: _balanceAsync,
+        choices: Object.fromEntries(Object.entries(choices).map(([key, entry]) => [key, entry.choice]))
+    });
+}
 
 // ---------------------------------------------------------------------------
 // the evaluator — screens ask, they never decide
@@ -292,14 +333,15 @@ async function _requestContextAsync(request) {
 
 // Request creation shares this transaction with the policy, overlap, cap and
 // balance checks. Simultaneous submissions cannot both spend the same days.
-async function _evaluateAsync(context, exec) {
+async function _evaluateAsync(context, exec, review) {
     const {org_id, person_id, leave_type, from_date, to_date, duration, asOf, notice_days, shifts} = context;
     const evaluation = {allowed: false, leave_type, from_date, to_date, duration, notice_days, asOf,
         policy_version_id: null, rule_fired: null, reason: null, route: null,
         steps: [], warnings: [], days_deducted: 0, clubbed_days: 0,
         working_days: 0, proof_required: null, approval_route: null, balance_available: null};
 
-    const {employment, version, scope_mismatch} = await _policyForEmploymentAsync(org_id, context.employment, exec.getQuery);
+    const {employment, version, scope_mismatch} = review ||
+        await _policyForEmploymentAsync(org_id, context.employment, from_date, exec.getQuery);
     if (!employment) return {...evaluation, rule_fired: "no_employment",
         reason: "No employment is in force on the requested date."};
     if (!version) return {...evaluation, rule_fired: scope_mismatch ? "policy_scope" : "no_policy",
@@ -312,9 +354,9 @@ async function _evaluateAsync(context, exec) {
     const type = policy.leave_types.find(entry => entry.code == leave_type);
     if (!type) return {...evaluation, rule_fired: "no_type",
         reason: `${leave_type} is not a leave type in policy v${version.version}.`};
-    const currentVersion = context.current?.employment_id == employment.employment_id ? version :
-        (await _policyForEmploymentAsync(org_id, context.current, exec.getQuery)).version;
-    const balanceFor = code => _balanceAsync({org_id, person_id, leave_type: code, asOf}, currentVersion, exec);
+    const currentVersion = review || asOf == from_date ? version :
+        (await _policyForEmploymentAsync(org_id, context.current, asOf, exec.getQuery)).version;
+    const balanceFor = review?.balanceFor || (code => _balanceAsync({org_id, person_id, leave_type: code, asOf}, currentVersion, exec));
 
     const step = (rule, ok, reason, route) => {
         evaluation.steps.push({rule, ok, reason});
@@ -330,7 +372,7 @@ async function _evaluateAsync(context, exec) {
         return evaluation;
 
     // 2. backdating
-    const today = _today();
+    const today = review?.submitted_date || _today();
     const allowedBackdating = type.backdating?.allowed_days ?? 0;
     if (from_date < today && !step("backdating", _daysBetween(from_date, today) <= allowedBackdating,
         `Policy v${version.version} permits backdating ${allowedBackdating} day(s) for ${type.backdating?.for_types?.join(", ") || "no types"} only.`,
@@ -360,7 +402,7 @@ async function _evaluateAsync(context, exec) {
 
     // A combinable type can share a date, never the same half of that date.
     const combinable = new Set([leave_type, ...(type.combinable_with||[])]);
-    for (const overlap of await _overlappingRequestsAsync(org_id, person_id, from_date, to_date, exec)) {
+    for (const overlap of await _overlappingRequestsAsync(org_id, person_id, from_date, to_date, exec, review?.exclude)) {
         if (!combinable.has(overlap.leave_type)) {
             step("exclusivity", false,
                 `Policy v${version.version}: ${leave_type} cannot be combined with ${overlap.leave_type} (${overlap.from_date}–${overlap.to_date}).`,
@@ -375,7 +417,7 @@ async function _evaluateAsync(context, exec) {
 
     // 4. lifetime counters
     if (type.lifetime_max) {
-        const used = await _lifetimeUsesAsync(org_id, person_id, leave_type, exec);
+        const used = await _lifetimeUsesAsync(org_id, person_id, leave_type, exec, review?.exclude);
         if (!step("lifetime_max", used < type.lifetime_max,
             `Policy v${version.version}: ${leave_type} is allowed ${type.lifetime_max} time(s) per lifetime; ${used} already used.`))
             return evaluation;
@@ -399,7 +441,7 @@ async function _evaluateAsync(context, exec) {
         return evaluation;
     if (type.max_per_period) {
         const period = type.max_per_period.period || "quarter";
-        const consumed = await _consumedInPeriodAsync(org_id, person_id, leave_type, from_date, period, exec);
+        const consumed = await _consumedInPeriodAsync(org_id, person_id, leave_type, from_date, period, exec, review?.exclude);
         if (!step("max_per_period", consumed + deduction <= type.max_per_period.days,
             `Policy v${version.version}: ${type.max_per_period.days} day(s) per ${period}, ${consumed} already used this ${period}.`,
             "Split the request across periods."))
@@ -425,10 +467,14 @@ async function _evaluateAsync(context, exec) {
         }
     }
 
-    // 8. notice — a warning with a named exception path, not a hard block (J4)
+    // 8. notice — warn when the policy allows an explicit exception.
     if (type.notice) {
         const required = Math.max(type.notice.floor_days || 0,
             (type.notice.multiplier || 0) * deduction);
+        if (notice_days < required && type.notice.short_notice_approvable === false) {
+            step("notice", false, `${leave_type} requires ${required} days' notice. You are giving ${notice_days}.`);
+            return evaluation;
+        }
         if (notice_days < required && type.notice.short_notice_approvable)
             evaluation.warnings.push({rule: "notice",
                 reason: `Notice is short: ${deduction} day(s) needs ${required} days' notice, you are giving ${notice_days}. Your manager can approve it as a short-notice exception, explicitly, with HR copied.`});
@@ -464,25 +510,27 @@ exports.balanceAsync = async function(request) {
     return dblayer.runInTransactionAsync(exec => _balanceAsync({...request, asOf}, version, exec));
 }
 
-async function _balanceAsync(request, version, exec) {
+async function _balanceAsync(request, version, exec, exclude=null) {
     const {asOf} = request;
     const policy = version ? JSON.parse(version.policy) : null;
     const type = policy?.leave_types.find(entry => entry.code == request.leave_type) || null;
 
     // A run preview must include earned credits without posting them to the ledger.
-    const projected = [];
-    if (type?.accrual) await _accrueAsync(request.org_id, request.person_id,
-        request.leave_type, version, type, asOf, request.preview ? projected : null, exec);
+    const missing = type && (type.quantum || type.accrual) ? await _missingCreditsAsync(
+        request.org_id, request.person_id, asOf, exec.getQuery, request.leave_type,
+        request.preview && !version.policy_version_id ? version : null) : [];
+    if (!request.preview) for (const row of missing) await exports.insertLedgerEntryAsync(exec, row);
 
     const opening = await exec.getQuery(
         "SELECT COALESCE(SUM(days),0) AS days FROM opening_balance_entry WHERE org_id=? AND person_id=? AND leave_type=? AND cutover_date <= ?",
         [request.org_id, request.person_id, request.leave_type, asOf]);
     const entries = await exec.getQuery(
-        "SELECT * FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND leave_type=? AND entry_date <= ? ORDER BY entry_date ASC",
-        [request.org_id, request.person_id, request.leave_type, asOf]);
+        `SELECT * FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND leave_type=? AND entry_date<=?
+            AND (source_request_id IS NULL OR source_request_id IS NOT ?) ORDER BY entry_date ASC`,
+        [request.org_id, request.person_id, request.leave_type, asOf, exclude]);
 
     let accrued = 0, deducted = 0; const expiring = [];
-    for (const entry of entries.concat(projected)) {
+    for (const entry of request.preview ? entries.concat(missing) : entries) {
         const expiresOn = _expiresOn(entry, type);
         if (expiresOn && expiresOn <= asOf) continue;        // past its own expiry clock
         if (entry.days > 0) accrued += entry.days; else deducted += -entry.days;
@@ -496,43 +544,62 @@ async function _balanceAsync(request, version, exec) {
     const [{reserved}] = await exec.getQuery(
         `SELECT COALESCE(SUM(days_deducted),0) AS reserved FROM leave_request
             WHERE org_id=? AND person_id=? AND leave_type=?
-            AND (status='pending' OR (status='approved' AND from_date>?))`,
-        [request.org_id, request.person_id, request.leave_type, asOf]);
+            AND (status='pending' OR (status='approved' AND from_date>?)) AND leave_request_id IS NOT ?`,
+        [request.org_id, request.person_id, request.leave_type, asOf, exclude]);
     return {available, reserved, requestable: Math.max(0, available - reserved),
         opening: opening[0].days, accrued, deducted, expiring,
         policy_version_id: version?.policy_version_id || null};
 }
 
-/** Collect missing credits for a preview, or post them for a regular balance query. */
-async function _accrueAsync(org_id, person_id, leave_type, version, type, asOf, projected, exec) {
-    const perMonth = type.accrual.per_month || 0;
-    if (perMonth <= 0) return;
-    const employment = await spine.getOpenEmploymentAsync(org_id, person_id, exec);
-    if (!employment) return;
-    const from = employment.valid_from;
+/** J7 runs and J2 projections must apply the same rate as a balance query.
+ * Collect credits without posting them. Already-posted credits remain pinned. */
+exports.missingAccrualEntriesAsync = (org_id, person_id, asOf) =>
+    _missingCreditsAsync(org_id, person_id, asOf, dblayer.getQueryOrThrow);
 
-    let month = new Date(`${from}T00:00:00Z`);
-    const upTo = new Date(`${asOf}T00:00:00Z`);
-    while (month <= upTo) {
-        const entryDate = month.toISOString().substring(0, 7) + "-01";
-        const existing = await exec.getQuery(
-            `SELECT * FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND leave_type=? AND kind='accrual' AND entry_date=?`,
-            [org_id, person_id, leave_type, entryDate]);
-        if (!existing.length) {
-            // no accrual during approved unpaid leave (LWP freezes, J1)
-            const frozen = await exec.getQuery(
-                `SELECT * FROM leave_request WHERE org_id=? AND person_id=? AND status='approved'
-                    AND leave_type IN (${(type.accrual.freezes_on||[]).map(_ => "?").join(",") || "''"})
-                    AND from_date <= ? AND to_date >= ? LIMIT 1`,
-                [org_id, person_id, ...(type.accrual.freezes_on||[]), entryDate, entryDate]);
-            if (!frozen.length) {
-                if (projected) projected.push({entry_date: entryDate, days: perMonth});
-                else await exports.insertLedgerEntryAsync(exec, {org_id, person_id, leave_type, days: perMonth,
-                    kind: "accrual", entry_date: entryDate, policy_version_id: version.policy_version_id, recorded_by: "system"});
+async function _missingCreditsAsync(org_id, person_id, asOf, query, leave_type, proposed) {
+    const [employment] = await query(
+        `SELECT * FROM employment WHERE org_id=? AND person_id=? AND valid_from<=?
+            AND (valid_to IS NULL OR valid_to>?) ORDER BY valid_from DESC LIMIT 1`, [org_id, person_id, asOf, asOf]);
+    if (!employment || ["terminated","exited","ended"].includes(employment.status)) return [];
+    const published = await _versionsAsync(org_id, employment.jurisdiction, asOf, query);
+    if (proposed) published.unshift(proposed);
+    const versions = published.filter(row => _covers(JSON.parse(row.scope), employment));
+    if (!versions.length) return [];
+    const types = new Map(versions.map(row => [row, JSON.parse(row.policy).leave_types.filter(type =>
+        (!leave_type || type.code == leave_type) && type.accrual?.per_month > 0)]));
+    if (![...types.values()].some(list => list.length)) return [];
+
+    const existing = await query(
+        "SELECT leave_type, entry_date FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND kind='accrual'",
+        [org_id, person_id]);
+    const posted = new Set(existing.map(row => `${row.leave_type}|${row.entry_date}`));
+    const absences = await query(
+        "SELECT leave_type, from_date, to_date FROM leave_request WHERE org_id=? AND person_id=? AND status='approved'",
+        [org_id, person_id]);
+    const credits = [];
+    // Legacy policies accrue from employment. Only the first applicable rate
+    // can fill a gap before the first policy. Revisions start on their own date.
+    const earliest = versions[versions.length-1].effective_from;
+    const month = new Date(employment.valid_from);
+    while (month <= Date.parse(asOf)) {
+        const date = month.toISOString().slice(0, 10), entry_date = date.slice(0, 7) + "-01";
+        const {version} = _selectVersion(versions.filter(row => row.effective_from <= date ||
+            row.effective_from == earliest), employment);
+        for (const type of types.get(version)) {
+            if (posted.has(`${type.code}|${entry_date}`) || absences.some(a =>
+                type.accrual.freezes_on?.includes(a.leave_type) && a.from_date <= date && a.to_date >= date)) continue;
+            let days = type.accrual.per_month;
+            if (type.accrual.pro_rata && month.getUTCDate() != 1) {
+                const last = new Date(month);
+                last.setUTCMonth(last.getUTCMonth()+1, 0);
+                days = Math.round(days * (last.getUTCDate()-month.getUTCDate()+1) / last.getUTCDate() * 100) / 100;
             }
+            if (days) credits.push({org_id, person_id, leave_type: type.code, days, kind: "accrual",
+                entry_date, policy_version_id: version.policy_version_id, recorded_by: "system"});
         }
-        month.setUTCMonth(month.getUTCMonth() + 1, 1);
+        month.setUTCMonth(month.getUTCMonth()+1, 1);
     }
+    return credits;
 }
 
 function _ledgerRow(entry) {
@@ -693,10 +760,13 @@ async function _clubbedDaysAsync(org_id, person_id, leave_type, type, fromISO, c
     if (type.clubbing.mode == "always") return candidates;
 
     const windowId = _clubbingWindowId(fromISO, type.clubbing.window);
+    const rolling = type.clubbing.window == "rolling_12m";
     const prior = await exec.getQuery(
-        `SELECT * FROM leave_request WHERE org_id=? AND person_id=? AND leave_type=?
-            AND status IN ('approved','pending') AND evaluation LIKE ? AND from_date < ? LIMIT 1`,
-        [org_id, person_id, leave_type, `%"clubbing_window":"${windowId}"%`, fromISO]);
+        `SELECT 1 FROM leave_request WHERE org_id=? AND person_id=? AND leave_type=?
+            AND status IN ('approved','pending') AND from_date < ?
+            AND ${rolling ? "from_date > date(?, '-12 months') AND evaluation LIKE '%\"clubbing_window\":%'" :
+                "evaluation LIKE ?"} LIMIT 1`,
+        [org_id, person_id, leave_type, fromISO, rolling ? fromISO : `%"clubbing_window":"${windowId}"%`]);
     if (prior.length) {
         evaluation.steps.push({rule: "clubbing", ok: true,
             reason: `This is a later clubbing in ${windowId}: ${candidates} non-working day(s) in or adjacent to the range are charged (policy: exempt first, then counted).`});
@@ -711,6 +781,8 @@ async function _clubbedDaysAsync(org_id, person_id, leave_type, type, fromISO, c
 }
 
 function _clubbingWindowId(isoDate, window) {
+    if (window == "per_quarter") return `${isoDate.slice(0, 4)} Q${Math.ceil(Number(isoDate.slice(5, 7))/3)}`;
+    if (window == "rolling_12m") return "the previous 12 months";
     if (window == "per_financial_year") {
         const month = isoDate.substring(5, 7);
         const year = parseInt(isoDate.substring(0, 4), 10);
@@ -721,23 +793,24 @@ function _clubbingWindowId(isoDate, window) {
 }
 
 // Approved requests already account for their own ledger deductions.
-async function _lifetimeUsesAsync(org_id, person_id, leave_type, exec) {
+async function _lifetimeUsesAsync(org_id, person_id, leave_type, exec, exclude=null) {
     const deductions = (await exec.getQuery(
         `SELECT COALESCE(COUNT(*),0) AS c FROM leave_ledger_entry WHERE org_id=? AND person_id=?
             AND leave_type=? AND kind='deduction' AND source_request_id IS NULL`, [org_id, person_id, leave_type]))[0].c;
     const requests = (await exec.getQuery(
         `SELECT COALESCE(COUNT(*),0) AS c FROM leave_request WHERE org_id=? AND person_id=?
-            AND leave_type=? AND status IN ('approved','pending')`, [org_id, person_id, leave_type]))[0].c;
+            AND leave_type=? AND status IN ('approved','pending') AND leave_request_id IS NOT ?`,
+        [org_id, person_id, leave_type, exclude]))[0].c;
     return deductions + requests;
 }
 
-async function _consumedInPeriodAsync(org_id, person_id, leave_type, fromISO, period, exec) {
+async function _consumedInPeriodAsync(org_id, person_id, leave_type, fromISO, period, exec, exclude=null) {
     const start = period == "quarter" ? _quarterStart(fromISO) : `${fromISO.substring(0, 4)}-01-01`;
     const end = period == "quarter" ? _quarterEnd(fromISO) : `${fromISO.substring(0, 4)}-12-31`;
     const requests = (await exec.getQuery(
         `SELECT COALESCE(SUM(days_deducted),0) AS days FROM leave_request WHERE org_id=? AND person_id=?
-            AND leave_type=? AND status IN ('approved','pending') AND from_date >= ? AND from_date <= ?`,
-        [org_id, person_id, leave_type, start, end]))[0].days;
+            AND leave_type=? AND status IN ('approved','pending') AND from_date >= ? AND from_date <= ?
+            AND leave_request_id IS NOT ?`, [org_id, person_id, leave_type, start, end, exclude]))[0].days;
     const ledger = (await exec.getQuery(
         `SELECT COALESCE(SUM(-days),0) AS days FROM leave_ledger_entry WHERE org_id=? AND person_id=?
             AND leave_type=? AND kind='deduction' AND source_request_id IS NULL AND entry_date >= ? AND entry_date <= ?`,
@@ -765,12 +838,12 @@ function _quarterEnd(isoDate) {
 const DURATION = `CASE json_extract(CASE WHEN json_valid(evaluation) THEN evaluation END, '$.duration')
     WHEN 'am' THEN 'am' WHEN 'pm' THEN 'pm' ELSE 'full' END AS duration`;
 
-async function _overlappingRequestsAsync(org_id, person_id, fromISO, toISO, exec) {
+async function _overlappingRequestsAsync(org_id, person_id, fromISO, toISO, exec, exclude=null) {
     return await exec.getQuery(
         `SELECT leave_type, from_date, to_date, status, ${DURATION} FROM leave_request
             WHERE org_id=? AND person_id=? AND status IN ('pending','approved')
-            AND from_date <= ? AND to_date >= ?`,
-        [org_id, person_id, toISO, fromISO]);
+            AND from_date <= ? AND to_date >= ? AND leave_request_id IS NOT ?`,
+        [org_id, person_id, toISO, fromISO, exclude]);
 }
 
 // ---------------------------------------------------------------------------

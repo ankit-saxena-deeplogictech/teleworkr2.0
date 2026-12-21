@@ -165,11 +165,14 @@ async function _testReader(w) {
 /** The API surface. */
 async function _testAPI(w) {
     LOG.console("\n the conflicts API\n");
-    const published = await leaveapi.doService({op: "publish", id: w.carolEmail, org: w.org_id,
+    const attempt = await leaveapi.doService({op: "publish", id: w.carolEmail, org: w.org_id,
         step_up_verified: true, effective_from: "2026-04-01", policy: POLICY(),
         resolutions: RESOLUTIONS()});
-    _check("op publish answers with the conflicts and resolutions",
-        published.result === true && Array.isArray(published.conflicts) &&
+    _check("legacy publication cannot bypass draft review", attempt.result === false);
+    const published = await leave.publishPolicyAsync({org_id: w.org_id, actor_person_id: w.carol,
+        step_up_verified: true, effective_from: "2026-04-01", policy: POLICY(), resolutions: RESOLUTIONS()});
+    _check("publication reports the conflicts and resolutions",
+        Array.isArray(published.conflicts) &&
         published.resolutions.clubbing_window?.choice == "per_financial_year");
 
     const rows = await leaveapi.doService({op: "conflicts", id: w.carolEmail, org: w.org_id,

@@ -61,38 +61,8 @@ async function _scopePersonIdsAsync(org_id, asOf) {
 
 /** Accrual rows owed up to asOf that have no row yet. Read-only. */
 async function _missingAccrualRowsAsync(org_id, person_id, asOf, batchId) {
-    const rows = [];
-    const {employment, version} = await leave.policyForPersonAsync(org_id, person_id, asOf);
-    if (!employment || !version || ["terminated","exited"].includes(employment.status)) return rows;
-
-    const policy = JSON.parse(version.policy);
-    const existing = await dblayer.getQueryOrThrow(
-        "SELECT * FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND kind='accrual'",
-        [org_id, person_id]);
-    const existingKeys = new Set(existing.map(entry => `${entry.leave_type}|${entry.entry_date}`));
-
-    let month = new Date(`${employment.valid_from}T00:00:00Z`);
-    const upTo = new Date(`${asOf}T00:00:00Z`);
-    while (month <= upTo) {
-        const entryDate = `${month.toISOString().substring(0, 7)}-01`;
-        for (const type of policy.leave_types.filter(t => t?.accrual?.per_month > 0)) {
-            if (existingKeys.has(`${type.code}|${entryDate}`)) continue;
-            // no accrual during approved unpaid leave (LWP freezes, J1)
-            const freezes = type.accrual.freezes_on || [];
-            const frozen = await dblayer.getQueryOrThrow(
-                `SELECT * FROM leave_request WHERE org_id=? AND person_id=? AND status='approved'
-                    AND leave_type IN (${freezes.map(_ => "?").join(",") || "''"})
-                    AND from_date <= ? AND to_date >= ? LIMIT 1`,
-                [org_id, person_id, ...freezes, entryDate, entryDate]);
-            if (frozen.length) continue;
-            rows.push({org_id, person_id, leave_type: type.code, days: type.accrual.per_month,
-                kind: "accrual", entry_date: entryDate, policy_version_id: version.policy_version_id,
-                reason: "scheduled accrual run", source_request_id: null, recorded_by: null,
-                batch_id: batchId});
-        }
-        month.setUTCMonth(month.getUTCMonth() + 1); month.setUTCDate(1);
-    }
-    return rows;
+    const entries = await leave.missingAccrualEntriesAsync(org_id, person_id, asOf);
+    return entries.map(row => ({...row, reason: "scheduled accrual run", recorded_by: null, batch_id: batchId}));
 }
 
 /** Year-end lapse rows: above the carry cap for capped types, everything for the rest. Read-only. */
