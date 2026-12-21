@@ -37,8 +37,10 @@ let state = null;
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
     const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
-    state = {root, tab: "surveys", view: "list", code: null, token: null,
-        canManage: caps.includes("survey.publish"), composerOpen: false, previewOpen: false, draft: null};
+    const canManage = caps.includes("survey.publish");
+    const tab = canManage && window.location.hash == "#surveybuild" ? "manage" : "surveys";
+    state = {root, tab, view: "list", code: null, token: null,
+        canManage, composerOpen: false, previewOpen: false, draft: null};
     await _view();
 }
 
