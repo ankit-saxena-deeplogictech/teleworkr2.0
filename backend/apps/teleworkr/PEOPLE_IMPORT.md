@@ -25,6 +25,8 @@ To automate review, use the same endpoint and credentials with `op` set to `prev
 
 Use **Invite & onboard** to select the imported recipients and confirm an invitation. Preparing the sign-in link leaves delivery to the operator. Email is optional. Either action locks import rollback. Unused batches can be rolled back for 24 hours.
 
-To enable the email queue, supply an `invitations` object in the deployment’s `conf/teleworkr.json`. Set `login_url` to the public HTTPS sign-in page, `from` to the approved sender, and `smtp` to the Nodemailer transport settings including host, port and secure. Provide SMTP credentials through `TELEWORKR_SMTP_USER` and `TELEWORKR_SMTP_PASS` when required. Restart the backend to activate the worker and apply migrations.
+Prepared links default to `/apps/teleworkr/index.html` on the current site. This entry point loads Teleworkr and renders the `login.html` template. To override the link, set `invitations.login_url` in the deployment’s `conf/teleworkr.json` to a public HTTPS entry point such as `https://example.org/apps/teleworkr/index.html`.
+
+To enable the email queue, configure `login_url`, `from` (the approved sender) and `smtp` (the Nodemailer transport settings including host, port and secure) in the same `invitations` object. Provide SMTP credentials through `TELEWORKR_SMTP_USER` and `TELEWORKR_SMTP_PASS` when required. Restart the backend to activate the worker and apply migrations.
 
 Delivery requires a recipient time zone and waits until the employment start date and a local working window. Before a window is declared, delivery runs from 09:00 to 17:00 local time. Review failed deliveries before retrying. Users sign in through the existing identity provider and confirm their time zone and working hours. Refresh onboarding to track both steps.

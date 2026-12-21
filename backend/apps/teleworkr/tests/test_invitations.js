@@ -44,7 +44,7 @@ exports.runTestsAsync = async function(argv) {
         check("a shareable link is not email delivery", await statusOf(people.manual) == "link_ready");
         await refused("invited imports cannot roll back", setup.rollbackImportAsync(request));
 
-        const login_url = "https://example.invalid/apps/teleworkr/login.html";
+        const login_url = "https://example.invalid/apps/teleworkr/index.html";
         Object.assign(config, {login_url, from: "test@example.invalid", smtp: {host: "example.invalid"}});
         await refused("email requires a timezone", invite([people.manual]));
         await invite([people.mail, people.retry, people.signed]);

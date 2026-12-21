@@ -130,7 +130,8 @@ function _batch(card, call, id, people, data, refresh) {
     link.onclick = () => invite("link");
     if (ready) {
         const input = find("url");
-        input.value = new URL(data.login_url || APP_CONSTANTS.LOGIN_HTML || "./login.html", location.href).href;
+        // A fresh browser needs the app entry point to render the login template.
+        input.value = new URL(data.login_url || APP_CONSTANTS.INDEX_HTML || "./index.html", location.href).href;
         find("copy").onclick = async () => {
             try {await navigator.clipboard.writeText(input.value); states.toast({message: "Sign-in link copied."});}
             catch {input.select(); status.textContent = "Copy the selected sign-in link manually.";}
