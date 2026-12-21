@@ -25,6 +25,7 @@ import {render as renderTimesheet} from "./screens/timesheet.mjs";
 import {render as renderTeam} from "./screens/team.mjs";
 import {render as renderCalendar} from "./screens/calendar.mjs";
 import {render as renderLeave} from "./screens/leave.mjs";
+import {render as renderRuns} from "./screens/runs.mjs";
 import {render as renderPeople} from "./screens/people.mjs";
 import {render as renderDisclosure} from "./screens/disclosure.mjs";
 import {render as renderRecruitment} from "./screens/recruitment.mjs";
@@ -58,7 +59,7 @@ const API_SHELL = "shell", API_CLOCK = "clock", API_NOTIF = "notifications", API
  */
 const SCREENS = {day: renderDayBoard, training: renderTraining, trainingtrack: renderTraining,
     surveys: renderSurveys, surveybuild: renderSurveys, tasks: renderTasks, timesheet: renderTimesheet,
-    team: renderTeam, calendar: renderCalendar, leave: renderLeave, people: renderPeople,
+    team: renderTeam, calendar: renderCalendar, leave: renderLeave, runs: renderRuns, people: renderPeople,
     me: renderDisclosure, recruitment: renderRecruitment, wellbeing: renderWellbeing, wiki: renderWiki,
     permissions: renderAccess, data: renderData, identity: renderIdentity, security: renderSecurity, activity: renderActivity, chat: renderChat, telemeet: renderTelemeet,
     audit: renderAudit, windows: renderWindows, officedays: renderOfficedays, approvals: renderApprovals,

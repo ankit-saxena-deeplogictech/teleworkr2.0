@@ -385,8 +385,10 @@ exports.balanceAsync = async function(request) {
     const policy = version ? JSON.parse(version.policy) : null;
     const type = policy?.leave_types.find(entry => entry.code == request.leave_type) || null;
 
-    if (type?.accrual) await _materialiseAccrualsAsync(request.org_id, request.person_id,
-        request.leave_type, version, type, asOf);
+    // A run preview must include earned credits without posting them to the ledger.
+    const projected = [];
+    if (type?.accrual) await _accrueAsync(request.org_id, request.person_id,
+        request.leave_type, version, type, asOf, request.preview ? projected : null);
 
     const opening = await dblayer.getQueryOrThrow(
         "SELECT COALESCE(SUM(days),0) AS days FROM opening_balance_entry WHERE org_id=? AND person_id=? AND leave_type=? AND cutover_date <= ?",
@@ -396,7 +398,7 @@ exports.balanceAsync = async function(request) {
         [request.org_id, request.person_id, request.leave_type, asOf]);
 
     let accrued = 0, deducted = 0; const expiring = [];
-    for (const entry of entries) {
+    for (const entry of entries.concat(projected)) {
         const expiresOn = _expiresOn(entry, type);
         if (expiresOn && expiresOn <= asOf) continue;        // past its own expiry clock
         if (entry.days > 0) accrued += entry.days; else deducted += -entry.days;
@@ -409,8 +411,8 @@ exports.balanceAsync = async function(request) {
         policy_version_id: version?.policy_version_id || null};
 }
 
-/** Writes the accrual rows owed up to asOf. Idempotent — a month already accrued stays put. */
-async function _materialiseAccrualsAsync(org_id, person_id, leave_type, version, type, asOf) {
+/** Collect missing credits for a preview, or post them for a regular balance query. */
+async function _accrueAsync(org_id, person_id, leave_type, version, type, asOf, projected) {
     const perMonth = type.accrual.per_month || 0;
     if (perMonth <= 0) return;
     const employment = await spine.getOpenEmploymentAsync(org_id, person_id);
@@ -431,8 +433,11 @@ async function _materialiseAccrualsAsync(org_id, person_id, leave_type, version,
                     AND leave_type IN (${(type.accrual.freezes_on||[]).map(_ => "?").join(",") || "''"})
                     AND from_date <= ? AND to_date >= ? LIMIT 1`,
                 [org_id, person_id, ...(type.accrual.freezes_on||[]), entryDate, entryDate]);
-            if (!frozen.length) await _appendEntryAsync(org_id, person_id, leave_type, perMonth,
-                "accrual", entryDate, version.policy_version_id, null, null, "system");
+            if (!frozen.length) {
+                if (projected) projected.push({entry_date: entryDate, days: perMonth});
+                else await _appendEntryAsync(org_id, person_id, leave_type, perMonth,
+                    "accrual", entryDate, version.policy_version_id, null, null, "system");
+            }
         }
         month = new Date(month.getTime() + 32*DAY_MS); month.setUTCDate(1);   // first of next month
     }

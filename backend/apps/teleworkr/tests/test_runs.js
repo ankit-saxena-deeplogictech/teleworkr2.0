@@ -144,8 +144,12 @@ async function _testAccrualRun(w) {
 /** Year-end: EL lapses above the carry cap; uncapped types lapse entirely. */
 async function _testLapseRun(w) {
     LOG.console("\n the year-end carry and lapse run\n");
+    const ledgerCount = async () => (await dblayer.getQueryOrThrow(
+        "SELECT COUNT(*) AS c FROM leave_ledger_entry WHERE org_id=?", [w.org_id]))[0].c;
+    const before = await ledgerCount();
     const preview = await runs.previewRunAsync({org_id: w.org_id, actor_person_id: w.carol,
         kind: "lapse", period: "2027-03-31"});
+    _check("preview includes pending credits without posting them", await ledgerCount() == before);
     _check("the preview computes each person's lapse",
         preview.scope_count == 5 && preview.affected_count == 5,
         `${preview.scope_count} / ${preview.affected_count}`);
@@ -236,6 +240,8 @@ async function _testAPI(w) {
     const list = await runsapi.doService({op: "list", id: w.carolEmail, org: w.org_id});
     _check("op list shows the run history", list.result === true && list.runs.length == 5,
         `${list.runs?.length}`);
+    const hidden = await runsapi.doService({op: "list", id: w.erinEmail, org: w.org_id});
+    _check("run history requires leave_run.operate", hidden.result === false && !hidden.runs);
 
     const refused = await runsapi.doService({op: "execute", id: w.erinEmail, org: w.org_id,
         kind: "lapse", period: "2027-03-31"});

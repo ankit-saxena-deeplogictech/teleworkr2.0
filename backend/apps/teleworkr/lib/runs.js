@@ -103,7 +103,8 @@ async function _lapseRowsAsync(org_id, person_id, asOf, batchId) {
 
     const policy = JSON.parse(version.policy);
     for (const type of policy.leave_types.filter(t => t.quantum || t.accrual)) {
-        const balance = await leave.balanceAsync({org_id, person_id, leave_type: type.code, asOf});
+        const balance = await leave.balanceAsync({org_id, person_id, leave_type: type.code, asOf,
+            preview: batchId === null});
         const cap = type.carry_forward?.cap_days;
         const lapseDays = cap != null ? Math.max(0, balance.available - cap) : balance.available;
         if (lapseDays <= 0) continue;
@@ -286,7 +287,8 @@ exports.reverseRunAsync = async function(request) {
 }
 
 /** The run history, newest first. */
-exports.runsAsync = async function(org_id) {
+exports.runsAsync = async function(org_id, actor_person_id) {
+    await permissions.requireAsync({org_id, actor_person_id, capability: "leave_run.operate"});
     return await dblayer.getQueryOrThrow(
         "SELECT * FROM leave_run WHERE org_id=? ORDER BY created_at DESC", [org_id]);
 }

@@ -36,7 +36,7 @@ exports.doService = async jsonReq => {
                 return {...CONSTANTS.TRUE_RESULT, ...reversed};
             }
             case "list": {
-                return {...CONSTANTS.TRUE_RESULT, runs: await runs.runsAsync(jsonReq.org)};
+                return {...CONSTANTS.TRUE_RESULT, runs: await runs.runsAsync(jsonReq.org, actor.person_id)};
             }
             default: return CONSTANTS.FALSE_RESULT;
         }
