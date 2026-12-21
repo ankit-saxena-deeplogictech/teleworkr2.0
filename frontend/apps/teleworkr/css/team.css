@@ -11,11 +11,12 @@
     padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
 .tm-headline .tm-big { font-size: 16px; margin: 2px 0; }
 .tm-big .mono { font-size: 18px; color: var(--t1); }
-.tm-row { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--stroke);
+.tm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border-top: 1px solid var(--stroke);
     padding: 8px 2px; }
 .tm-row:first-of-type { border-top: none; }
 .tm-chip { font-family: var(--f-data); font-size: 9px; letter-spacing: .06em; text-transform: uppercase;
     padding: 3px 8px; border-radius: 6px; flex: none; }
+.tm-row [data-clock-state] { min-width: 108px; text-align: center; }
 .tm-chip.on { color: var(--mint); background: var(--mint-w); }
 .tm-chip.leave { color: var(--iris); background: var(--iris-w); }
 .tm-chip.off { color: var(--t2); background: var(--raise); }

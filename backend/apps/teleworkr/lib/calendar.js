@@ -15,6 +15,7 @@ const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
+const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 
 const MINUTES_IN_DAY = 1440;
 const MAX_CALENDAR_DAYS = 42; // a month grid can span six weeks
@@ -100,6 +101,42 @@ exports.teamBoardAsync = async function(org_id, person_ids, date) {
     }
     const board = await windows.teamOverlapAsync(org_id, person_ids, date, {unavailable});
     return {...board, on_leave: fullDays};
+}
+
+/**
+ * E3 only needs a clock state, never a colleague's time entries, notes or
+ * reasons for taking a break. Match the dashboard's UTC day. Both ledgers
+ * are append-only, so a closed interval supersedes its open predecessor.
+ * Keep this separate from the shared scheduling projection used by interviews.
+ */
+exports.teamPresenceAsync = async function(org_id, actor_person_id, person_ids, date) {
+    const today = new Date().toISOString().slice(0, 10);
+    const actor = await spine.employmentAsOfAsync(org_id, actor_person_id, today);
+    if (!["active","probation","notice"].includes(actor?.status)) throw new Error("Active employment is required to view this team.");
+    if (date != today) return null;
+    if (!person_ids.length) return {};
+    const now = Math.floor(Date.now()/1000);
+    const rows = await dblayer.getQueryOrThrow(
+        `SELECT e.person_id, CASE
+            WHEN EXISTS (SELECT 1 FROM clock_break b
+                WHERE b.org_id=e.org_id AND b.person_id=e.person_id AND b.entry_date=?
+                    AND b.started_at<=? AND b.ended_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM clock_break newer WHERE newer.org_id=b.org_id
+                        AND newer.person_id=b.person_id AND newer.entry_date=b.entry_date
+                        AND newer.supersedes_break_id=b.break_id)) THEN 'break'
+            WHEN EXISTS (SELECT 1 FROM time_entry_event t
+                WHERE t.org_id=e.org_id AND t.person_id=e.person_id AND t.entry_date=?
+                    AND t.started_at<=? AND t.ended_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM time_entry_event newer WHERE newer.org_id=t.org_id
+                        AND newer.person_id=t.person_id AND newer.entry_date=t.entry_date
+                        AND newer.supersedes_entry_event_id=t.entry_event_id)) THEN 'working'
+            ELSE 'not_clocked_in' END AS state
+        FROM employment e JOIN person p ON p.person_id=e.person_id
+        WHERE e.org_id=? AND e.valid_from<=? AND (e.valid_to IS NULL OR e.valid_to>?)
+            AND e.status IN ('active','probation','notice') AND p.pseudonymised_at IS NULL
+            AND e.person_id IN (${person_ids.map(() => "?").join(",")})`,
+        [today, now, today, now, org_id, today, today, ...person_ids]);
+    return Object.fromEntries(rows.map(row => [row.person_id, row.state]));
 }
 
 /**

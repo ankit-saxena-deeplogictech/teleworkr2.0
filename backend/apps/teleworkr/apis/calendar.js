@@ -3,6 +3,7 @@
  *
  * Operations:
  *  op - board       - The E3 team board for a set of people on a date, leave wired in
+ *  op - presence    - Refresh only the board's live clock states
  *  op - day_facts   - One person's labelled day (leave / holiday)
  *  op - tasks_due   - The caller's task deadlines for a visible date range
  *  op - week_target - The C5 weekly target with approved leave excluded and labelled
@@ -23,10 +24,14 @@ exports.doService = async jsonReq => {
                     jsonReq.from_date, jsonReq.to_date);
                 return {...CONSTANTS.TRUE_RESULT, tasks};
             }
-            case "board": {
-                if (!Array.isArray(jsonReq.person_ids)) return CONSTANTS.FALSE_RESULT;
+            case "board":
+            case "presence": {
+                if (!Array.isArray(jsonReq.person_ids) || jsonReq.person_ids.some(id => typeof id != "string"))
+                    return CONSTANTS.FALSE_RESULT;
+                const presence = await calendar.teamPresenceAsync(jsonReq.org, actor.person_id, jsonReq.person_ids, jsonReq.date);
+                if (jsonReq.op == "presence") return {...CONSTANTS.TRUE_RESULT, presence};
                 const board = await calendar.teamBoardAsync(jsonReq.org, jsonReq.person_ids, jsonReq.date);
-                return {...CONSTANTS.TRUE_RESULT, ...board};
+                return {...CONSTANTS.TRUE_RESULT, ...board, presence};
             }
             case "day_facts": {
                 const facts = await calendar.dayFactsAsync(jsonReq.org,
@@ -58,4 +63,4 @@ const _actorAsync = async jsonReq => {
 }
 
 const validateRequest = jsonReq => jsonReq &&
-    ["board", "day_facts", "tasks_due", "week_target", "roster"].includes(jsonReq.op) && jsonReq.id && jsonReq.org;
+    ["board", "presence", "day_facts", "tasks_due", "week_target", "roster"].includes(jsonReq.op) && jsonReq.id && jsonReq.org;

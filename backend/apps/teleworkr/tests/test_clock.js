@@ -15,6 +15,7 @@ const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const calendar = require(`${TELEWORKR_CONSTANTS.LIBDIR}/calendar.js`);
+const calendarapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/calendar.js`);
 const clockapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/clock.js`);
 const clock = require(`${TELEWORKR_CONSTANTS.LIBDIR}/clock.js`);
 
@@ -43,6 +44,7 @@ exports.runTestsAsync = async function(argv) {
     try {
         w = await _buildWorld();
         await _testStatus(w);
+        await _testTeamPresence(w);
         await _testSync(w);
         await _testClockControl(w);
         await _testBreaks(w);
@@ -96,6 +98,41 @@ async function _testStatus(w) {
     _check("no declared window is named, not guessed",
         undeclared.workday === false && undeclared.reason == "undeclared" &&
         undeclared.window === null && undeclared.window_ends_at_minute === null);
+}
+
+/** A schedule describes planned hours. Only the live clock can signal presence. */
+async function _testTeamPresence(w) {
+    const date = _today(), now = Math.floor(Date.now()/1000);
+    const request = {op: "board", date, id: w.bobEmail, org: w.org_id, person_ids: [w.bob, w.alice, w.erin]};
+    const refresh = () => calendarapi.doService({...request, op: "presence"});
+    const board = await calendarapi.doService(request);
+    _check("the scheduled teammate without a timer is not working",
+        board.result && board.per_person.find(p => p.person_id == w.bob)?.workday &&
+        board.presence[w.bob] == "not_clocked_in" && board.presence[w.alice] == "working");
+
+    const worker = {org_id: w.org_id, person_id: w.erin, entry_date: date};
+    await clock.clockInAsync({...worker, task_ref: "TASK-99", at: now-300});
+    const running = await refresh();
+    _check("a running timer counts without a declared window",
+        board.undeclared.includes(w.erin) && running.presence[w.erin] == "working");
+    await clock.startBreakAsync({...worker, reason: "Personal", at: now-180});
+    const paused = await refresh();
+    _check("break supersedes the timer and the poll contains only the requested states",
+        paused.presence[w.erin] == "break" && Object.keys(paused.presence).length == 3 &&
+        !/TASK-99|Personal/.test(JSON.stringify(paused)));
+    await clock.endBreakAsync({...worker, resume_task_ref: "TASK-99", at: now-120});
+    _check("the superseded break no longer counts", (await refresh()).presence[w.erin] == "working");
+    await clock.clockOutAsync({...worker, at: now-60});
+    _check("closed entries cannot keep a teammate active", (await refresh()).presence[w.erin] == "not_clocked_in");
+
+    const tomorrow = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+    _check("a different date has only scheduled hours",
+        (await calendarapi.doService({...request, date: tomorrow})).presence === null);
+    const subset = await calendarapi.doService({...request, op: "presence", person_ids: [w.alice, "unknown"]});
+    _check("unknown and unrequested people are omitted",
+        Object.keys(subset.presence).length == 1 && subset.presence[w.alice] == "working");
+    const denied = await calendarapi.doService({...request, op: "presence", org: "outside-" + w.org_id});
+    _check("a caller outside the organisation cannot read clock states", !denied.result && !denied.presence);
 }
 
 /** The reconnect replay: stored once, replayed idempotently, conflicts named. */
