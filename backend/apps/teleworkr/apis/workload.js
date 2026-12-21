@@ -2,7 +2,7 @@
  * The workload API — H1/H2. The actor is the token's id (their email).
  *
  * Operations:
- *  op - board    - H1: the caller's direct reports' capacity board
+ *  op - board    - H1: organization capacity for admins, direct reports for leads
  *  op - reports  - H2: the caller's team aggregate reports
  *
  * (C) 2026 TekMonks. All rights reserved.

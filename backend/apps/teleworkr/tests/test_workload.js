@@ -48,6 +48,7 @@ exports.runTestsAsync = async function(argv) {
         await _testRamping(w);
         await _testReports(w);
         await _testAPI(w);
+        await _testBoardVisibility(w);
         await _testSprint(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  workload tests threw: ${err}\n`); LOG.error(`Workload tests threw: ${err.stack}`);
@@ -166,6 +167,25 @@ async function _testAPI(w) {
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
+
+async function _testBoardVisibility(w) {
+    const board = id => workloadapi.doService({op: "board", org: w.org_id, id, from_date: FROM, to_date: TO,
+        scope: "org", role: "admin", actor_person_id: w.erin});
+    await permissions.assignRoleAsync(w.org_id, w.erin, "admin", {granted_by: "system"});
+    const admin = await board(w.erinEmail);
+    _check("H1 includes all current employees for an admin without reports", admin.scope == "org" &&
+        admin.people.length == 5 && [w.bob, w.alice, w.carol, w.dave, w.erin].every(id =>
+            admin.people.some(p => p.person_id == id && p.display_name)));
+    const lead = await board(w.bobEmail);
+    _check("client scope and role hints cannot widen the lead's team", lead.scope == "direct_reports" &&
+        lead.people.length == 3 && !lead.people.some(p => p.person_id == w.erin));
+    const reports = await workload.teamReportsAsync(w.org_id, w.erin, FROM, TO);
+    _check("H2 keeps its direct-report scope", reports.utilisation.capacity_seconds === 0);
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.erin, capability: "capability.grant",
+        scope_type: "org", effect: "deny", granted_by: "system"});
+    const restricted = await board(w.erinEmail);
+    _check("an admin deny restores direct-report scope", restricted.scope == "direct_reports" && !restricted.people.length);
+}
 
 async function _testSprint(w) {
     const board = (from=FROM, to=TO) => workload.teamCapacityAsync(w.org_id, w.bob, from, to);

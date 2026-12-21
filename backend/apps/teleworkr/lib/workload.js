@@ -19,12 +19,22 @@ const ROOM_FOR_MORE_RATIO = 0.7;  // designed thresholds, stated plainly rather 
 const _today = _ => new Date().toISOString().substring(0, 10);
 const _nextDay = iso => {const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate()+1); return d.toISOString().substring(0,10);};
 
-async function _cohortAsync(org_id, actor_person_id) {
+async function _cohortAsync(org_id, actor_person_id, board=false) {
     const grants = await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "workload.read"});
     if (grants.some(g => g.effect == "deny") || !grants.some(g => g.effect == "allow" && g.scope_type == "direct_reports"))
         throw new Error("workload.read is required to read the team board.");
-    return (await spine.directReportsAsOfAsync(org_id, actor_person_id))
-        .filter(p => ["active","probation","notice"].includes(p.status));
+    // Use the same definition of org admin as permissions.countAdminsExcludingAsync.
+    // Reading the board must not count as exercising the grant-management action.
+    const admin = board ? (await permissions.activeGrantsAsync(org_id, actor_person_id,
+        {capability: "capability.grant"})).filter(g => g.scope_type == "org") : [];
+    const orgWide = admin.some(g => g.effect == "allow") && !admin.some(g => g.effect == "deny");
+    const today = _today();
+    const reports = orgWide ? await dblayer.getQueryOrThrow(
+        `SELECT person_id, valid_from, status FROM employment WHERE org_id=? AND valid_from<=?
+            AND (valid_to IS NULL OR valid_to>?)`, [org_id, today, today]) :
+        await spine.directReportsAsOfAsync(org_id, actor_person_id, today);
+    return {scope: orgWide ? "org" : "direct_reports",
+        reports: reports.filter(p => ["active","probation","notice"].includes(p.status))};
 }
 
 // Use a single range query, including meetings crossing midnight. Return
@@ -98,7 +108,7 @@ function _flagFor(committed, capacity, ramping, missing) {
 }
 
 exports.teamCapacityAsync = async function(org_id, actor_person_id, from_date, to_date) {
-    const reports = await _cohortAsync(org_id, actor_person_id);
+    const {reports, scope} = await _cohortAsync(org_id, actor_person_id, true);
     for (const d of [from_date, to_date]) {
         if (typeof d != "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(Date.parse(d)) ||
             new Date(d).toISOString().slice(0, 10) != d) throw new Error("Choose valid sprint dates.");
@@ -126,7 +136,7 @@ exports.teamCapacityAsync = async function(org_id, actor_person_id, from_date, t
             remaining_seconds: available == null || committed.unestimated_count ? null : available - total,
             flag: _flagFor(total, available, ramping, committed.unestimated_count)});
     }
-    return {people, scope: "direct_reports",
+    return {people, scope,
         over_capacity_count: people.filter(p => p.flag == "over_capacity").length,
         nothing_scheduled_count: people.filter(p => p.flag == "nothing_scheduled").length,
         blocked_percent: openSeconds ? Math.round((blockedSeconds/openSeconds)*100) : null};
@@ -142,7 +152,7 @@ exports.teamCapacityAsync = async function(org_id, actor_person_id, from_date, t
  * @returns {object} {blocked, estimate_accuracy, utilisation}
  */
 exports.teamReportsAsync = async function(org_id, actor_person_id, from_date, to_date) {
-    const reports = await _cohortAsync(org_id, actor_person_id);
+    const {reports} = await _cohortAsync(org_id, actor_person_id);
     const personIds = reports.map(r => r.person_id);
     if (!personIds.length) return {blocked: {blocked_seconds: 0, open_seconds: 0, percent: null},
         estimate_accuracy: {ratio: null, tasks_counted: 0},
