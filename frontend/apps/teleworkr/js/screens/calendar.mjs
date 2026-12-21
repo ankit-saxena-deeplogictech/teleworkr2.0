@@ -4,21 +4,8 @@
  * projection E3 and C5 use, so the three screens can never disagree about
  * what a day was worth.
  *
- * E2 (event composer & meeting cost) is now built on top of the minimal
- * meeting entity — reusing E3's own overlap machinery (`windows.js`'s
- * `team_overlap` op) entirely, no new backend. The composer shows team-hour
- * cost (with a recurring-weekly *projection*, not an actual recurring
- * series — this entity has no recurrence concept), each checked attendee's
- * local time and whether the proposed start falls outside their declared
- * hours, and up to 3 suggested times ranked by how many of them are free.
- * Deliberately not built: the async-alternative/"decision thread" offer
- * (D6 doesn't exist — wiki.js's own header names it as deferred, so a
- * button with nothing behind it would be dishonest), and the post-meeting
- * writeback to tasks/notes/recording (needs a task link this entity
- * deliberately doesn't have, plus recording/notes that don't exist either
- * — F1/F5's job, not this screen's). Day facts stay as they were: leave is
- * labelled, and the public holiday field stays null until an org holiday
- * calendar exists.
+ * Calendar and Telemeet share the availability and team-cost preview.
+ * Calendar still creates a single event, with a weekly cost projection.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
@@ -28,8 +15,9 @@ import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
+import {wireMeetingPlan} from "./meetingplan.mjs";
 
-const API = "calendar", API_MEETINGS = "meetings", API_WINDOWS = "windows";
+const API = "calendar", API_MEETINGS = "meetings";
 const MEETING_POLL_MS = 15000;
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
@@ -167,6 +155,7 @@ function _meetingRows(date) {
         const canJoin = state.canJoin && (m.room || (m.attendees.length >= 2 && m.attendees.length <= 6));
         return `<div class="cal-meet-row">
             <div class="sm grow"><b>${states.esc(m.title)}</b> · ${time}
+                ${m.agenda ? `<div class="sm t2 meet-agenda">Agenda · ${states.esc(m.agenda)}</div>` : ""}
                 ${m.room ? `<span class="cal-chip cal-live">Open · ${m.room.live_count} in the call now</span>` : ""}</div>
             ${canJoin ? `<button class="btn sm" data-meet="join" ${m.room ? `data-room="${states.esc(m.room.room_id)}"` :
                 `data-id="${states.esc(m.meeting_id)}"`}>Join call</button>` : ""}
@@ -231,7 +220,7 @@ async function _paintDay(root) {
                 <option value="90">90 min</option>
                 <option value="120">120 min</option>
             </select>
-            <label class="build-check"><input type="checkbox" id="meet-recurring"> Recurring weekly</label>
+            <label class="build-check"><input type="checkbox" id="meet-recurring"> Project weekly cost</label>
         </div>
         <div class="row wrap">${state.roster.map(p => `<label class="build-check">
             <input type="checkbox" data-meet-person="${states.esc(p.person_id)}"> ${states.esc(p.display_name || p.person_id)}</label>`).join("") ||
@@ -245,15 +234,7 @@ async function _paintDay(root) {
         <div id="meet-preview"></div>`;
 
     panel.querySelector("[data-meet=\"create\"]").addEventListener("click", _ => _createMeeting(root));
-    panel.querySelector("[data-meet=\"cut30\"]").addEventListener("click", _ => {
-        panel.querySelector("#meet-duration").value = "30"; _refreshPreview(root);});
-    panel.querySelector("[data-meet=\"suggest\"]").addEventListener("click", _ => _suggestTimes(root));
-    panel.querySelector("#meet-start").addEventListener("change", _ => _refreshPreview(root));
-    panel.querySelector("#meet-duration").addEventListener("change", _ => _refreshPreview(root));
-    panel.querySelector("#meet-recurring").addEventListener("change", _ => _refreshPreview(root));
-    for (const box of panel.querySelectorAll("[data-meet-person]"))
-        box.addEventListener("change", _ => _refreshPreview(root));
-    await _refreshPreview(root);
+    wireMeetingPlan(panel, date, (day, minutes) => _pickSuggestion(root, day, minutes));
 }
 
 async function _createMeeting(root) {
@@ -274,98 +255,19 @@ async function _createMeeting(root) {
     if (response && panel.isConnected) await _view();
 }
 
-/** The cost + per-attendee preview — its own container so it never clobbers the form's own inputs. */
-async function _refreshPreview(root) {
-    const panel = root.querySelector("#cal-day");
-    const preview = panel?.querySelector("#meet-preview");
-    if (!preview) return;
-    const startTime = panel.querySelector("#meet-start").value;
-    const duration = Number(panel.querySelector("#meet-duration").value);
-    const recurring = panel.querySelector("#meet-recurring").checked;
-    const attendeeIds = Array.from(panel.querySelectorAll("[data-meet-person]:checked"))
-        .map(box => box.getAttribute("data-meet-person"));
-
-    const costHtml = _costLines(attendeeIds.length, duration, recurring);
-    if (!attendeeIds.length || !startTime) {preview.innerHTML = costHtml; return;}
-
-    const starts_at = Math.floor(new Date(`${state.selected}T${startTime}:00`).getTime()/1000);
-    const overlap = await _restWindows("team_overlap", {person_ids: attendeeIds, date: state.selected});
-    if (!overlap) {preview.innerHTML = costHtml; return;}
-
-    const names = Object.fromEntries(state.roster.map(p => [p.person_id, p.display_name || p.person_id]));
-    const byPerson = new Map(overlap.per_person.map(p => [p.person_id, p]));
-    const rowsHtml = attendeeIds.map(id => {
-        const row = byPerson.get(id);
-        if (!row?.workday) return `<div class="sm">${states.esc(names[id] || id)} · <span class="t3">${
-            row?.reason == "off_day" ? "off that day" : "no declared hours"}</span></div>`;
-        const inWindow = starts_at >= row.span.from*60 && starts_at < row.span.to*60;
-        return `<div class="sm">${states.esc(names[id] || id)} · ${_attendeeLocalTime(starts_at, row.timezone)}${
-            inWindow ? "" : ` <span class="t3 xs">· outside their hours</span>`}</div>`;
-    }).join("");
-    preview.innerHTML = costHtml + rowsHtml;
-}
-
-const _costLines = (attendeeCount, durationMinutes, recurring) => {
-    if (!attendeeCount) return `<div class="sm t3">Check someone to see the cost.</div>`;
-    const hoursNow = attendeeCount * durationMinutes / 60;
-    const recurringLine = recurring ? `<div class="sm t3">Recurring weekly, projected — not an actual series ·
-        ${(hoursNow*4.345).toFixed(1)}h per month · ${Math.round(hoursNow*52)}h per year</div>` : "";
-    return `<div class="sm"><b>${hoursNow.toFixed(2)}h</b> of team time · ${attendeeCount}
-        ${attendeeCount == 1 ? "person" : "people"} × ${durationMinutes} min</div>${recurringLine}`;
-}
-
-/** Up to 3 slots this week ranked by how many of the currently-checked attendees are free. */
-async function _suggestTimes(root) {
-    const panel = root.querySelector("#cal-day");
-    const attendeeIds = Array.from(panel.querySelectorAll("[data-meet-person]:checked"))
-        .map(box => box.getAttribute("data-meet-person"));
-    const duration = Number(panel.querySelector("#meet-duration").value);
-    const suggestBox = panel.querySelector("#meet-suggest");
-    if (!attendeeIds.length) {states.toast({message: "Check at least one person first.", ms: 5000}); return;}
-
-    suggestBox.innerHTML = states.loading({rows: 1});
-    const candidates = [];
-    for (let i = 0; i < 7; i++) {
-        const date = _dateFor(state.weekStart, i);
-        const overlap = await _restWindows("team_overlap", {person_ids: attendeeIds, date});
-        const available = overlap?.per_person.filter(p => p.workday) || [];
-        if (!available.length) continue;
-
-        const from = Math.min(...available.map(p => p.span.from)), to = Math.max(...available.map(p => p.span.to));
-        let best = null;
-        for (let slot = from; slot + duration <= to; slot += 30) {
-            const count = available.filter(p => slot >= p.span.from && slot + duration <= p.span.to).length;
-            if (count > 0 && (!best || count > best.count)) best = {slot, count};
-        }
-        if (best) candidates.push({date, epochMinutes: best.slot, count: best.count});
-    }
-    candidates.sort((a, b) => b.count - a.count || a.epochMinutes - b.epochMinutes);
-    const top = candidates.slice(0, 3);
-
-    suggestBox.innerHTML = top.length ?
-        `<div class="row wrap">${top.map(c => `<button class="btn sm" data-meet="pick"
-            data-date="${states.esc(c.date)}" data-minutes="${c.epochMinutes}">${_weekdayShort(c.epochMinutes)}
-            ${locale.formatTime(c.epochMinutes*60)} · ${c.count} of ${attendeeIds.length}</button>`).join("")}</div>` :
-        `<div class="sm t3">No shared time found this week for who's checked.</div>`;
-
-    for (const button of suggestBox.querySelectorAll("[data-meet=\"pick\"]"))
-        button.addEventListener("click", _ => _pickSuggestion(root,
-            button.getAttribute("data-date"), Number(button.getAttribute("data-minutes"))));
-}
-
 /** Picking a suggestion can switch the selected day, so the in-progress composer fields are preserved across the repaint. */
 async function _pickSuggestion(root, date, epochMinutes) {
     const draft = _captureDraft(root.querySelector("#cal-day"));
     state.selected = date;
     state.weekStart = _mondayOf(date);
-    if (state.view == "day" || !root.querySelector(`[data-date="${date}"]`)) await _view();
+    if (state.view == "day" || !root.querySelector(`.cal-day[data-date="${date}"]`)) await _view();
     else await _paintDay(root);
     const panel = root.querySelector("#cal-day");
     if (!panel?.querySelector('#meet-title') || state.selected != date) return;
     _applyDraft(panel, draft);
     const d = new Date(epochMinutes*60*1000);
     panel.querySelector("#meet-start").value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-    await _refreshPreview(root);
+    panel.querySelector("#meet-start").dispatchEvent(new Event("change"));
 }
 
 const _captureDraft = panel => ({title: panel.querySelector("#meet-title").value,
@@ -379,10 +281,6 @@ function _applyDraft(panel, draft) {
     for (const box of panel.querySelectorAll("[data-meet-person]"))
         if (draft.attendeeIds.includes(box.getAttribute("data-meet-person"))) box.checked = true;
 }
-
-const _weekdayShort = epochMinutes => new Date(epochMinutes*60*1000).toLocaleDateString(undefined, {weekday: "short"});
-const _attendeeLocalTime = (epochSeconds, timezone) => new Date(epochSeconds*1000)
-    .toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit", timeZone: timezone});
 
 async function _cancelMeeting(root, meeting_id) {
     const page = root.querySelector(".cal");
@@ -441,16 +339,6 @@ async function _joinCall(button) {
     if (!button.isConnected) return;
     window.__tw_join_room = room_id;
     shell.setSurface("telemeet");
-}
-
-/** Silent on failure — this is the composer's background enrichment, not the save path (same idiom shell.mjs's own notif poll uses). */
-async function _restWindows(op, extra={}) {
-    let response;
-    try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_WINDOWS}`, "GET",
-            {op, ..._me(), ...extra}, true);
-    } catch (err) {response = null; LOG.error(`Windows op ${op} failed: ${err}`);}
-    return response?.result ? response : null;
 }
 
 const _mondayOf = iso => {

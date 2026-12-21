@@ -11,6 +11,7 @@ const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
+const planner = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetingplanner.js`);
 
 const STATUSES = Object.freeze({SCHEDULED: "scheduled", CANCELLED: "cancelled"});
 const STARTING_SOON_WINDOW_SECONDS = 600;      // meeting_starting: "10m_before" in the catalogue
@@ -21,12 +22,16 @@ const _dayBounds = date => {
     return {from: start, to: start + 86400};
 };
 
-/**
- * Creates a meeting. Owner is folded into attendees if not already present.
- * @param {object} request {org_id, owner_person_id, title, starts_at, ends_at, attendee_person_ids}
- * @returns {object} The stored row, attendees parsed back into an array
- */
-exports.createAsync = async function(request) {
+/** Calendar accepts personal and historical events. Telemeet reserves a future group slot. */
+exports.createAsync = request => _createAsync(request);
+exports.scheduleAsync = async function(request) {
+    if (typeof request.title != "string" || !request.title.trim() || request.title.trim().length > 120)
+        throw new Error("Enter a meeting title of up to 120 characters.");
+    const {participants} = await planner.previewAsync(request, true);
+    return _createAsync(request, participants);
+}
+
+async function _createAsync(request, participants) {
     const {org_id, owner_person_id, starts_at, ends_at} = request;
     const title = (request.title || "").trim();
     if (!title) throw new Error("A meeting needs a title.");
@@ -35,21 +40,31 @@ exports.createAsync = async function(request) {
     if (request.attendee_person_ids != null && !Array.isArray(request.attendee_person_ids))
         throw new Error("Meeting attendees must be a list of people.");
 
-    const roster = await spine.rosterAsOfAsync(org_id);
-    const rosterIds = new Set(roster.map(p => p.person_id));
+    if (request.agenda != null && (typeof request.agenda != "string" || request.agenda.length > 2000))
+        throw new Error("An agenda may contain up to 2000 characters.");
+    const agenda = request.agenda?.trim() || null;
+    if (participants && ends_at - starts_at > 30*60 && !agenda)
+        throw new Error("An agenda is required for meetings longer than 30 minutes.");
     const attendees = Array.from(new Set([owner_person_id, ...(request.attendee_person_ids || [])]));
-    for (const person_id of attendees)
-        if (!rosterIds.has(person_id)) throw new Error(`${person_id} is not a person in this org.`);
+    if (!participants) {
+        const roster = await spine.rosterAsOfAsync(org_id);
+        const rosterIds = new Set(roster.map(p => p.person_id));
+        for (const person_id of attendees)
+            if (!rosterIds.has(person_id)) throw new Error(`${person_id} is not a person in this org.`);
+    }
 
     const meeting_id = serverutils.generateUUID(false);
     const now = _now();
-    await dblayer.runCmdOrThrow(
-        `INSERT INTO meeting (meeting_id, org_id, owner_person_id, title, starts_at, ends_at, attendees,
-            status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-        [meeting_id, org_id, owner_person_id, title, starts_at, ends_at, JSON.stringify(attendees),
-            STATUSES.SCHEDULED, now, now]);
-    const meeting = {meeting_id, org_id, owner_person_id, title, starts_at, ends_at, attendees,
+    const meeting = {meeting_id, org_id, owner_person_id, title, agenda, starts_at, ends_at, attendees,
         status: STATUSES.SCHEDULED, created_at: now, updated_at: now};
+    await dblayer.runInTransactionAsync(async exec => {
+        await exec.runCmd(
+            `INSERT INTO meeting (meeting_id, org_id, owner_person_id, title, agenda, starts_at, ends_at, attendees,
+                status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+            [meeting_id, org_id, owner_person_id, title, agenda, starts_at, ends_at, JSON.stringify(attendees),
+                STATUSES.SCHEDULED, now, now]);
+        if (participants) await planner.checkBookingAsync(exec, meeting, participants);
+    });
     if (ends_at > now) for (const id of attendees)
         if (id != owner_person_id) await _notifyAsync(meeting, id, "meeting_scheduled");
     return meeting;

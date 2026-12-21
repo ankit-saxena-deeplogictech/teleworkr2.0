@@ -22,6 +22,7 @@ import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
+import {renderMeetingScheduler} from "./meetingplan.mjs";
 
 const API = "telemeet", API_POST = "telemeetpost", API_CALENDAR = "calendar";
 const HEARTBEAT_MS = 4000, SIGNAL_MS = 1000, DEGRADED_AFTER_MS = 6000, LOBBY_POLL_MS = 15000;
@@ -66,17 +67,22 @@ async function _lobby() {
     state.view = "lobby"; state.data = null;
     const root = state.root;
     root.innerHTML = `<div class="page tmt">
-        <div class="tmt-card"><h2 class="disp" style="font-size:16px">Start a call</h2>
-            <div class="row wrap" style="gap:8px">
-                <input class="inp" id="tmt-title" placeholder="What's it about?" maxlength="120" style="width:260px">
-                <input class="inp" id="tmt-task" placeholder="Task, e.g. TASK-1042 (optional)" style="width:230px">
+        <div class="tmt-card">
+            <div class="tmt-head"><h2 class="disp grow" id="tmt-heading">Start a call</h2>
+                <button class="btn" id="tmt-schedule" aria-expanded="false" aria-controls="tmt-planner">Schedule meeting</button></div>
+            <div id="tmt-planner" hidden></div>
+            <div id="tmt-instant">
+                <div class="row wrap" style="gap:8px">
+                    <input class="inp" id="tmt-title" placeholder="What's it about?" maxlength="120" style="width:260px">
+                    <input class="inp" id="tmt-task" placeholder="Task, e.g. TASK-1042 (optional)" style="width:230px">
+                </div>
+                <div class="up t3">Invite — up to five others join live</div>
+                <div class="tmt-pick">${state.roster.filter(p => p.person_id != state.myId).map(p => `
+                    <label><input type="checkbox" value="${states.esc(p.person_id)}"> ${states.esc(p.display_name)}</label>`).join("") ||
+                    `<span class="sm t3">No one else is in this org yet.</span>`}</div>
+                <div class="row"><button class="btn pri" id="tmt-start">Start call</button>
+                    <span class="sm t3">Audio and video go directly between you and the others and are never stored by Teleworkr. Anyone can save a copy to their own computer; everyone on the call is told.</span></div>
             </div>
-            <div class="up t3">Invite — up to five others join live</div>
-            <div class="tmt-pick">${state.roster.filter(p => p.person_id != state.myId).map(p => `
-                <label><input type="checkbox" value="${states.esc(p.person_id)}"> ${states.esc(p.display_name)}</label>`).join("") ||
-                `<span class="sm t3">No one else is in this org yet.</span>`}</div>
-            <div class="row"><button class="btn pri" id="tmt-start">Start call</button>
-                <span class="sm t3">Audio and video go directly between you and the others and are never stored by Teleworkr. Anyone can save a copy to their own computer; everyone on the call is told.</span></div>
         </div>
         <div class="tmt-card">
             <div class="tmt-head"><h2 class="disp grow">Open calls</h2><button class="btn sm" id="tmt-refresh">Refresh</button></div>
@@ -89,7 +95,7 @@ async function _lobby() {
         </div>
     </div>`;
     root.querySelector("#tmt-start").addEventListener("click", async _ => {
-        const ids = [...root.querySelectorAll(".tmt-pick input:checked")].map(i => i.value);
+        const ids = [...root.querySelectorAll("#tmt-instant .tmt-pick input:checked")].map(i => i.value);
         const task = root.querySelector("#tmt-task").value.trim();
         const response = await _call(API, "create_room", {title: _text(root.querySelector("#tmt-title").value),
             ...(task ? {task_ref: _text(task)} : {}),
@@ -99,6 +105,23 @@ async function _lobby() {
 
     const open = root.querySelector("#tmt-open"), scheduled = root.querySelector("#tmt-scheduled");
     const refresh = root.querySelector("#tmt-refresh");
+    const toggle = root.querySelector("#tmt-schedule"), planner = root.querySelector("#tmt-planner");
+    function showPlanner(on) {
+        root.querySelector("#tmt-heading").textContent = on ? "Schedule meeting" : "Start a call";
+        toggle.textContent = on ? "Back to instant call" : "Schedule meeting";
+        toggle.setAttribute("aria-expanded", String(on));
+        root.querySelector("#tmt-instant").hidden = on;
+        planner.hidden = !on;
+    }
+    toggle.onclick = () => {
+        showPlanner(planner.hidden);
+        if (!planner.hidden && !planner.hasChildNodes()) renderMeetingScheduler(planner, async () => {
+            planner.replaceChildren();
+            showPlanner(false);
+            states.toast({message: "Meeting scheduled."});
+            await load();
+        });
+    };
     open.onclick = event => {
         const button = event.target.closest("[data-join]");
         if (button) _enter(button.dataset.join);
@@ -158,6 +181,7 @@ function _lobbyRow(meeting, room) {
             <b>${states.esc(meeting?.title || room?.title)}</b>${room?.task_ref ? ` <span class="chip">${states.esc(room.task_ref)}</span>` : ""}
             <div class="sm t2">${time}${room ? ` · ${room.live_count} in the call now` : ""}</div>
             ${people ? `<div class="sm t3">Participants · ${people}</div>` : ""}
+            ${meeting?.agenda ? `<div class="sm t2 meet-agenda">Agenda · ${states.esc(meeting.agenda)}</div>` : ""}
         </div>${action}</div>`;
 }
 

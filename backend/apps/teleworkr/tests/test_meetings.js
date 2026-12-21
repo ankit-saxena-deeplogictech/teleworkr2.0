@@ -41,6 +41,7 @@ exports.runTestsAsync = async function(argv) {
         await _testCreateAndList(w);
         await _testCancel(w);
         await _testStartingSoon(w);
+        await _testScheduler(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  meetings tests threw: ${err}\n`); LOG.error(`Meetings tests threw: ${err.stack}`);
     } finally {
@@ -156,6 +157,67 @@ async function _testStartingSoon(w) {
         !(await notifications.feedAsync(w.org_id, w.bob)).notifications.some(n => n.object_ref == quiet.meeting_id));
 }
 
+async function _testScheduler(w) {
+    LOG.console("\n Telemeet scheduling, shared availability and calendar visibility\n");
+    const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/meetingpost.js`);
+    const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
+    const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+    await permissions.ensureBuiltinRolesAsync(w.org_id);
+    for (const who of ["alice", "bob"]) await permissions.assignRoleAsync(w.org_id, w[who], "employee",
+        {granted_by: "system", valid_from: "2026-01-01"});
+    const shift = {org_id: w.org_id, valid_from: "2026-01-01", days: [1,2,3,4,5,6,7]};
+    await windows.setWindowAsync({...shift, person_id: w.alice, timezone: "UTC", start_minute: 540, end_minute: 1020});
+    await windows.setWindowAsync({...shift, person_id: w.bob, timezone: "Asia/Kolkata", start_minute: 870, end_minute: 990});
+    const start = (Math.floor(_now()/86400)+5)*86400 + 9*3600;
+    const date = new Date(start*1000).toISOString().slice(0, 10);
+    const call = (op, fields={}) => api.doService({op, org: w.org_id, id: `alice.${w.stamp}@example.invalid`,
+        owner_person_id: w.bob, title: "Planning", starts_at: start, ends_at: start+1800, attendee_person_ids: [w.bob], ...fields});
+    const {roster} = await call("roster");
+    _check("only colleagues who can join are selectable", roster.length == 2 &&
+        roster.find(p => p.is_self)?.person_id == w.alice && roster.some(p => p.person_id == w.bob));
+    const cost = await call("preview", {attendee_person_ids: [w.bob, w.alice, w.bob]});
+    _check("cost includes each participant once and respects both time zones",
+        cost.team_minutes == 60 && cost.duration_minutes == 30 && cost.participants.length == 2 &&
+        cost.participants.every(p => !p.outside_hours && !p.busy && !p.on_leave));
+    const late = await call("preview", {starts_at: start+6300, ends_at: start+8100});
+    _check("the entire duration must fit each shift to avoid a warning",
+        late.participants.filter(p => p.outside_hours).length == 1 && late.participants.find(p => p.outside_hours).person_id == w.bob);
+    for (const [label, fields, reason] of [
+        ["missing agenda over 30 minutes", {ends_at: start+1860, agenda: "   "}, /agenda is required/],
+        ["non-text agenda", {ends_at: start+3600, agenda: {}}, /agenda may contain/],
+        ["oversized agenda", {agenda: "a".repeat(2001)}, /agenda may contain/],
+        ["past time", {starts_at: start-7*86400, ends_at: start-7*86400+1800}, /future/],
+        ["solo call", {attendee_person_ids: []}, /2 to 6/],
+        ["more than six participants", {attendee_person_ids: ["a","b","c","d","e","f"]}, /2 to 6/],
+        ["participant without call access", {attendee_person_ids: [w.carol]}, /access/],
+        ["another organization", {org: "unknown"}, /organization/]
+    ]) {
+        const refusal = await call("schedule", fields);
+        _check(`refuses ${label}`, !refusal.result && reason.test(refusal.reason), refusal.reason);
+    }
+    const book = () => call("schedule", {agenda: "   Review the plan   "});
+    const race = await Promise.all([book(), book()]);
+    _check("concurrent bookings cannot double-book attendees", race.filter(r => r.result).length == 1);
+    const booked = race.find(r => r.result).meeting;
+    const calendar = await meetings.forRangeAsync(w.org_id, w.bob, date, date);
+    _check("calendar retains the agenda and the authenticated organizer", calendar.length == 1 &&
+        calendar[0].meeting_id == booked.meeting_id && calendar[0].agenda == "Review the plan" && booked.owner_person_id == w.alice);
+    _check("preview reveals conflicts without sharing the other meeting's agenda",
+        (await call("preview")).participants.every(p => p.busy && !p.agenda));
+    const {slots} = await call("suggest");
+    _check("suggestions skip the booked slot and fit both shifts", slots.length == 3 &&
+        slots[0].starts_at == start+1800 && slots.every(s => s.ends_at <= start+7200 && s.ends_at-s.starts_at == 1800));
+    await dblayer.runCmdOrThrow(
+        `INSERT INTO leave_request (leave_request_id,org_id,person_id,leave_type,from_date,to_date,days_requested,status,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?)`, [`leave-${w.stamp}`, w.org_id, w.bob, "EL", date, date, 1, "approved", _now()]);
+    _check("approved leave is visible before booking", (await call("preview", slots[0])).participants.find(p => p.person_id == w.bob).on_leave);
+    _check("a previously free slot cannot be booked over newly approved leave",
+        /approved leave/.test((await call("schedule", slots[0])).reason));
+    _check("suggestions skip approved leave", (await call("suggest")).slots[0].starts_at == start+86400);
+    _check("a longer call with an agenda can be reserved", (await call("schedule", {
+        starts_at: start+86400, ends_at: start+86400+3600, agenda: "Discuss next steps"})).result);
+}
+
 async function _buildWorld() {
     const stamp = Date.now();
     const org = await spine.createOrgAsync({name: `Meetings test ${stamp}`, home_jurisdiction: "GB"});
@@ -172,7 +234,8 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["meeting", "notification", "notification_setting", "employment"])
+    for (const table of ["meeting", "notification", "notification_setting", "working_window", "leave_request",
+        "audit_event", "capability_grant", "role_capability", "role", "employment"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
     for (const who of ["alice", "bob", "carol"])

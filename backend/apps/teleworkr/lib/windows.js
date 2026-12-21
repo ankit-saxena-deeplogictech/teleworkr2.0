@@ -304,10 +304,14 @@ exports.availabilityForDateAsync = async function(org_id, person_id, date) {
  * @returns {object|null} {start_epoch, end_epoch, window_id}
  */
 exports.windowSpanForDateAsync = async function(org_id, person_id, date) {
-    const availability = await exports.availabilityForDateAsync(org_id, person_id, date);
-    if (!availability.window || !availability.workday) return null;
-    const span = _utcSpan(availability.window, date);
-    return {start_epoch: span.from*60, end_epoch: span.to*60, window_id: availability.window.window_id};
+    return exports.windowSpanForDate(await exports.windowAsOfAsync(org_id, person_id, date), date);
+}
+
+/** Also used with effective windows preloaded for a multi-day slot search. */
+exports.windowSpanForDate = function(window, date) {
+    if (!window || !JSON.parse(window.days).includes(_weekdayOf(date))) return null;
+    const span = _utcSpan(window, date);
+    return {start_epoch: span.from*60, end_epoch: span.to*60, window_id: window.window_id};
 }
 
 /**

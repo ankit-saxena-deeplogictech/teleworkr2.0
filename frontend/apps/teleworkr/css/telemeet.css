@@ -13,6 +13,12 @@
 .tmt-pick label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
 .tmt-listing { flex-wrap: wrap; }
 .tmt-listing .grow { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+#tmt-instant:not([hidden]) { display: flex; flex-direction: column; gap: 10px; }
+.tmt-schedule { gap: 10px; }
+.tmt-schedule label.col { gap: 4px; }
+.tmt-schedule label.grow { min-width: min(250px, 100%); }
+.tmt-schedule textarea { resize: vertical; }
+.tmt-schedule #meet-preview { background: var(--raise); border-radius: var(--r-sm); padding: 10px 12px; line-height: 1.65; }
 
 /* the room */
 .tmt-room { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
