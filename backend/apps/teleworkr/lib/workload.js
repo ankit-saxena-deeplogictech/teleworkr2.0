@@ -12,6 +12,7 @@ const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
+const calendar = require(`${TELEWORKR_CONSTANTS.LIBDIR}/calendar.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 
 const RAMP_DAYS = 14;             // excluded from capacity flagging, per H1's own States line
@@ -55,10 +56,10 @@ async function _meetingSpansAsync(org_id, from_date, to_date) {
 }
 
 function _overlapSeconds(meetings, span) {
-    let busy = 0, cursor = span.start_epoch;
+    let busy = 0, cursor = span.from;
     for (const [start, end] of meetings) {
-        if (start >= span.end_epoch) break;
-        busy += Math.max(0, Math.min(end, span.end_epoch) - Math.max(start, cursor));
+        if (start >= span.to) break;
+        busy += Math.max(0, Math.min(end, span.to) - Math.max(start, cursor));
         cursor = Math.max(cursor, end);
     }
     return busy;
@@ -67,23 +68,29 @@ function _overlapSeconds(meetings, span) {
 async function _capacityForRangeAsync(org_id, person_id, from_date, to_date, meetings=[]) {
     const leaveRows = await leave.approvedLeaveForAsync(org_id, [person_id], from_date, to_date);
     const leave_dates = [];
-    let declared = 0, leaveSeconds = 0, busy = 0, everDeclared = false;
+    let declared = 0, leaveSeconds = 0, leaveDays = 0, busy = 0, everDeclared = false;
     for (let date = from_date; date <= to_date; date = _nextDay(date)) {
         const {window, workday} = await windows.availabilityForDateAsync(org_id, person_id, date);
         if (window) everDeclared = true;
         if (!workday) continue;
         const seconds = ((window.end_minute - window.start_minute + 1440) % 1440 || 1440) * 60;
         declared += seconds;
-        if (leaveRows.some(row => row.from_date <= date && date <= row.to_date)) {
+        const duration = calendar.leaveDuration(leaveRows.filter(row => row.from_date <= date && date <= row.to_date));
+        if (duration) {
             leave_dates.push(date);
-            leaveSeconds += seconds;
-        } else if (meetings.length) {
-            const span = await windows.windowSpanForDateAsync(org_id, person_id, date);
-            if (span) busy += Math.min(seconds, _overlapSeconds(meetings, span));
+            const fraction = duration == "full" ? 1 : 0.5;
+            leaveDays += fraction;
+            leaveSeconds += seconds * fraction;
+            if (duration == "full") continue;
+        }
+        if (meetings.length) {
+            const span = windows.windowSpanForDate(window, date);
+            const working = windows.availableSpan(span.start_epoch, span.end_epoch, duration);
+            busy += Math.min(duration ? seconds/2 : seconds, _overlapSeconds(meetings, working));
         }
     }
     return {declared_seconds: everDeclared ? declared : null, meeting_seconds: busy,
-        leave_days: leave_dates.length, leave_dates, capacity_seconds: everDeclared ? declared - leaveSeconds - busy : null};
+        leave_days: leaveDays, leave_dates, capacity_seconds: everDeclared ? declared - leaveSeconds - busy : null};
 }
 
 async function _commitmentsAsync(org_id, person_id, from_date, to_date) {

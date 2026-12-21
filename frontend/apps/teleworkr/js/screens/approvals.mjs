@@ -225,7 +225,7 @@ function _leaveRowHtml(request) {
     const waitingDays = request.submitted_at ? Math.floor((Date.now()/1000 - request.submitted_at) / 86400) : null;
     return `<div class="tr-track-row">
         <span class="grow"><b>${states.esc(_nameOf(request.person_id))}</b> · ${states.esc(request.leave_type)} ·
-            ${states.esc(request.from_date)} – ${states.esc(request.to_date)} (${request.days_deducted}d)
+            ${states.esc(request.from_date)} – ${states.esc(request.to_date)} (${request.days_deducted}d${request.duration == "am" ? " · first half" : request.duration == "pm" ? " · second half" : ""})
             <br><span class="sm t3">step ${states.esc(request.step)}${
                 request.short_notice ? ` · <span class="chip warn">short notice</span>` : ""}${
                 request.proof_provided ? ` · <span class="chip">proof provided</span>` : ""}${
@@ -323,7 +323,7 @@ function _wire(root) {
     for (const button of root.querySelectorAll("[data-c7=\"leave-approve\"]")) button.addEventListener("click", async _ => {
         const result = await _call(API_LEAVE, "approve", {leave_request_id: button.getAttribute("data-id"),
             approve_as_exception: button.getAttribute("data-exception") == "1"});
-        if (result) {states.toast({message: "Approved."}); await _reloadLeave(root);}
+        if (result) {states.toast({message: result.final ? "Approved." : "Step approved. Waiting for the next approver."}); await _reloadLeave(root);}
     });
     for (const button of root.querySelectorAll("[data-c7=\"leave-open\"]")) button.addEventListener("click", _ => {
         state.openLeave = state.openLeave == button.getAttribute("data-id") ? null : button.getAttribute("data-id");
@@ -343,7 +343,8 @@ const _rest = (op, extra = {}) => _call(API_TIME, op, extra);
 async function _call(api, op, extra = {}) {
     let response;
     try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
+        const decision = api == API_LEAVE && ["approve", "decline"].includes(op);
+        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${decision ? "leavepost" : api}`, decision ? "POST" : "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
         states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});

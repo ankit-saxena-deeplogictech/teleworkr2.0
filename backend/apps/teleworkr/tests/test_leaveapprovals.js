@@ -85,6 +85,7 @@ exports.runTestsAsync = async function(argv) {
         await _testDeclineAndCancel(w);
         await _testEscalations(w);
         await _testAPI(w);
+        await _testHalfDayApprovals(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  leave approvals tests threw: ${err}\n`); LOG.error(`Leave approvals tests threw: ${err.stack}`);
     } finally {
@@ -308,6 +309,50 @@ async function _testAPI(w) {
 
     const escalations = await leaveapi.doService({op: "escalations", id: w.bobEmail, org: w.org_id});
     _check("op escalations answers with the due list", escalations.result === true && Array.isArray(escalations.escalations));
+}
+
+async function _testHalfDayApprovals(w) {
+    LOG.console("\n Half-day approvals and cancellations\n");
+    const policy = POLICY();
+    policy.leave_types[0].allow_half_days = true;
+    policy.leave_types[0].max_per_period.days = 1;
+    await leave.publishPolicyAsync({org_id: w.org_id, actor_person_id: w.carol,
+        step_up_verified: true, effective_from: "2026-04-01", policy,
+        resolutions: {leave_during_probation: "per_type_eligibility", clubbing_window: "per_financial_year",
+            half_day_rule: "confirm_not_deduct"}});
+    const employee = {org_id: w.org_id, person_id: w.alice};
+    const date = "2027-07-14";
+    const choice = {...employee, leave_type: "EL", from_date: date, to_date: date};
+    const before = await leave.balanceAsync(choice);
+    const {request} = await leave.requestLeaveAsync({...choice, duration: "am"});
+    const manager = {org_id: w.org_id, actor_person_id: w.bob};
+    _check("the manager sees the morning and the fractional deduction",
+        (await leave.pendingApprovalsForAsync(manager)).some(r => r.leave_request_id == request.leave_request_id &&
+            r.duration == "am" && r.days_deducted === 0.5));
+    await leave.approveLeaveRequestAsync({...manager, leave_request_id: request.leave_request_id});
+    const current = await leave.balanceAsync(choice);
+    _check("future approval still reserves exactly half a day", current.available == before.available &&
+        current.requestable == before.requestable-0.5);
+    const facts = await dblayer.runInTransactionAsync(exec =>
+        leave.approvedLeaveForAsync(w.org_id, [w.alice], date, date, exec));
+    _check("calendar facts include the approved shift without the private evaluation",
+        facts.length == 1 && facts[0].duration == "am" && !("evaluation" in facts[0]));
+    _check("approval blocks a repeat of the same shift",
+        (await leave.evaluateAsync({...choice, duration: "am"})).rule_fired == "overlap");
+    _check("an approval and its ledger entry use the quarter allowance only once",
+        (await leave.evaluateAsync({...choice, duration: "pm"})).allowed);
+    _check("a previously approved maternity request consumes just one lifetime use",
+        (await leave.evaluateAsync({...choice, leave_type: "ML", from_date: "2027-08-03", to_date: "2027-08-04"})).allowed);
+
+    const cancel = () => leave.cancelLeaveRequestAsync({...employee, leave_request_id: request.leave_request_id});
+    const cancellations = await Promise.allSettled([cancel(), cancel()]);
+    const entries = await dblayer.getQueryOrThrow("SELECT kind, days FROM leave_ledger_entry WHERE source_request_id=?",
+        [request.leave_request_id]);
+    _check("simultaneous cancellation reverses the half-day deduction once",
+        cancellations.filter(r => r.status == "fulfilled").length == 1 && entries.length == 2 &&
+        entries.some(e => e.kind == "deduction" && e.days === -0.5) && entries.some(e => e.kind == "reversal" && e.days === 0.5));
+    _check("the released day can be requested without a stale deduction or cap",
+        (await leave.balanceAsync(choice)).requestable == before.requestable && (await leave.evaluateAsync(choice)).allowed);
 }
 
 // ---------------------------------------------------------------------------

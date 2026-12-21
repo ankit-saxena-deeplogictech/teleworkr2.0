@@ -52,16 +52,17 @@ function _validate({owner_person_id, attendee_person_ids=[], starts_at, ends_at}
 
 // Read once for the whole search. Adjacent dates cover overnight shifts
 // and participants whose local date is ahead of or behind the organizer's.
-async function _availabilityAsync(request, from, to, call=false) {
+async function _availabilityAsync(request, from, to, call=false, exec) {
     const {org_id} = request;
     const ids = _validate(request, call);
-    const roster = await _rosterAsync(request, call);
+    const query = exec ? exec.getQuery : db.getQueryOrThrow;
+    const roster = await _rosterAsync(request, call, exec);
     const people = new Map(roster.filter(p => ids.includes(p.person_id)).map(p => [p.person_id,
         {...p, shifts: [], zones: new Map(), meetings: [], leave: []}]));
     if (people.size != ids.length) throw new Error("Choose current colleagues with access to this meeting.");
 
     const first = _day(from) - 2*DAY, last = _day(to) + DAY;
-    const periods = await db.getQueryOrThrow(
+    const periods = await query(
         `SELECT * FROM working_window WHERE org_id=? AND person_id IN (SELECT value FROM json_each(?))
             AND valid_from<=? AND (valid_to IS NULL OR valid_to>?)`, [org_id, JSON.stringify(ids), _date(last), _date(first)]);
     for (const period of periods) {
@@ -74,14 +75,32 @@ async function _availabilityAsync(request, from, to, call=false) {
             if (span) p.shifts.push({...span, date, timezone: period.timezone});
         }
     }
-    for (const row of await leave.approvedLeaveForAsync(org_id, ids, _date(first), _date(last)))
+    for (const row of await leave.approvedLeaveForAsync(org_id, ids, _date(first), _date(last), exec))
         people.get(row.person_id).leave.push(row);
-    const meetings = await db.getQueryOrThrow(
+    const meetings = await query(
         `SELECT a.value AS person_id, m.starts_at, m.ends_at FROM meeting m JOIN json_each(m.attendees) a
             WHERE m.org_id=? AND m.status='scheduled' AND m.starts_at<? AND m.ends_at>?
-            AND a.value IN (SELECT value FROM json_each(?))`, [org_id, to, from, JSON.stringify(ids)]);
+            AND a.value IN (SELECT value FROM json_each(?)) AND m.meeting_id<>?`,
+        [org_id, to, from, JSON.stringify(ids), exec ? request.meeting_id : ""]);
     for (const row of meetings) people.get(row.person_id).meetings.push(row);
     return ids.map(id => people.get(id));
+}
+
+function _onLeave(row, shifts, start, end, timezone, from, to) {
+    const sameDay = row.from_date <= to && row.to_date >= from;
+    if (row.from_date != row.to_date || !["am", "pm"].includes(row.duration)) return sameDay;
+    const shift = shifts.find(s => s.date == row.from_date);
+    if (!shift) {
+        // With no shift to split, use the person's local noon.
+        if (!sameDay) return false;
+        const hour = epoch => Number(new Intl.DateTimeFormat("en-GB", {timeZone: timezone || "UTC",
+            hour: "2-digit", hourCycle: "h23"}).format(epoch*1000));
+        return row.duration == "am" ? from < row.from_date || hour(start) < 12 :
+            to > row.to_date || hour(end-1) >= 12;
+    }
+    const free = windows.availableSpan(shift.start_epoch, shift.end_epoch, row.duration);
+    return row.duration == "am" ? start < free.from && end > shift.start_epoch :
+        start < shift.end_epoch && end > free.to;
 }
 
 function _review(person, start, end) {
@@ -92,7 +111,7 @@ function _review(person, start, end) {
     const reason = shift ? null : !zones.has(from) ? "undeclared" :
         shifts.some(s => s.date == from || (s.start_epoch < end && s.end_epoch > start)) ? "outside_window" : "off_day";
     return {person_id, display_name, timezone, outside_hours: !shift, reason,
-        on_leave: leave.some(l => l.from_date <= to && l.to_date >= from),
+        on_leave: leave.some(l => _onLeave(l, shifts, start, end, timezone, from, to)),
         busy: meetings.some(m => m.starts_at < end && m.ends_at > start)};
 }
 
@@ -125,21 +144,12 @@ exports.suggestAsync = async function(request) {
 // Called after inserting the meeting, before COMMIT. SQLite now holds the
 // write lock. A second organizer must see this reservation or roll back.
 exports.checkBookingAsync = async function(exec, meeting, participants) {
-    const {org_id, starts_at, ends_at, meeting_id} = meeting;
-    if (starts_at <= _now()) throw new Error("Choose a future start time.");
-    const roster = await _rosterAsync(meeting, true, exec);
-    for (const {person_id, timezone} of participants) {
-        if (!roster.some(p => p.person_id == person_id)) throw new Error("A participant no longer has access to this meeting.");
-        const absent = await exec.getQuery(
-            `SELECT 1 FROM leave_request WHERE org_id=? AND person_id=? AND status='approved'
-                AND from_date<=? AND to_date>=? LIMIT 1`,
-            [org_id, person_id, _localDate(ends_at-1, timezone), _localDate(starts_at, timezone)]);
-        if (absent.length) throw new Error("A participant is on approved leave. Choose another time.");
+    const {starts_at, ends_at} = meeting;
+    const request = {...meeting, attendee_person_ids: participants.map(p => p.person_id)};
+    const people = await _availabilityAsync(request, starts_at, ends_at, true, exec);
+    for (const person of people) {
+        const {on_leave, busy} = _review(person, starts_at, ends_at);
+        if (on_leave) throw new Error("A participant is on approved leave. Choose another time.");
+        if (busy) throw new Error("A participant already has a meeting at this time. Choose another time.");
     }
-    const busy = await exec.getQuery(
-        `SELECT 1 FROM meeting m JOIN json_each(m.attendees) a WHERE m.org_id=? AND m.meeting_id<>?
-            AND m.status='scheduled' AND m.starts_at<? AND m.ends_at>?
-            AND a.value IN (SELECT value FROM json_each(?)) LIMIT 1`,
-        [org_id, meeting_id, ends_at, starts_at, JSON.stringify(meeting.attendees)]);
-    if (busy.length) throw new Error("A participant already has a meeting at this time. Choose another time.");
 }

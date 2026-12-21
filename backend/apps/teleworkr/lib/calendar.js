@@ -51,6 +51,15 @@ exports.onLeaveAsync = async function(org_id, person_ids, date) {
     return await leave.approvedLeaveForAsync(org_id, person_ids, date, date);
 }
 
+/** Combine one person's approved requests covering a single day. A legacy
+ * request remains a full absence. Complementary halves consume one day. */
+exports.leaveDuration = function(facts) {
+    if (!facts.length) return null;
+    const duration = facts[0].duration;
+    return (duration == "am" || duration == "pm") &&
+        facts.every(f => f.duration == duration && f.from_date == f.to_date) ? duration : "full";
+}
+
 /**
  * The labelled facts about one person's day — what C5 prints next to the day
  * and what E3 prints under the person's bar. Public holidays stay null until
@@ -79,13 +88,18 @@ exports.dayFactsAsync = async function(org_id, person_id, date) {
  */
 exports.teamBoardAsync = async function(org_id, person_ids, date) {
     const onLeave = await exports.onLeaveAsync(org_id, person_ids, date);
-    const firstByPerson = new Map();
-    for (const fact of onLeave) if (!firstByPerson.has(fact.person_id)) firstByPerson.set(fact.person_id, fact);
-
-    const unavailable = [...firstByPerson.values()].map(fact =>
-        ({person_id: fact.person_id, reason: "on_leave"}));
+    const byPerson = new Map(), unavailable = [], fullDays = [];
+    for (const fact of onLeave) {
+        if (!byPerson.has(fact.person_id)) byPerson.set(fact.person_id, []);
+        byPerson.get(fact.person_id).push(fact);
+    }
+    for (const [person_id, facts] of byPerson) {
+        const duration = exports.leaveDuration(facts);
+        unavailable.push({person_id, reason: "on_leave", duration});
+        if (duration == "full") fullDays.push({...facts[0], duration});
+    }
     const board = await windows.teamOverlapAsync(org_id, person_ids, date, {unavailable});
-    return {...board, on_leave: [...firstByPerson.values()]};
+    return {...board, on_leave: fullDays};
 }
 
 /**
@@ -110,7 +124,8 @@ exports.weekTargetAsync = async function(org_id, person_id, week_start) {
         const date = d.toISOString().substring(0, 10);
 
         const leaveFacts = await leave.approvedLeaveForAsync(org_id, [person_id], date, date);
-        if (leaveFacts.length) {
+        const duration = exports.leaveDuration(leaveFacts);
+        if (duration == "full") {
             const exclusion = {date, reason: "leave", leave_type: leaveFacts[0].leave_type,
                 leave_request_id: leaveFacts[0].leave_request_id};
             per_day.push({date, target_seconds: 0, excluded: exclusion});
@@ -132,9 +147,11 @@ exports.weekTargetAsync = async function(org_id, person_id, week_start) {
         const window = availability.window;
         const end = window.end_minute <= window.start_minute ?
             window.end_minute + MINUTES_IN_DAY : window.end_minute;
-        const seconds = (end - window.start_minute) * 60;
-        per_day.push({date, target_seconds: seconds, excluded: null});
-        targetSeconds += seconds; workingDays++;
+        const fraction = duration ? 0.5 : 1;
+        const seconds = (end - window.start_minute) * 60 * fraction;
+        per_day.push({date, target_seconds: seconds, excluded: null,
+            ...(duration ? {unavailable_half: duration, leave_type: leaveFacts[0].leave_type} : {})});
+        targetSeconds += seconds; workingDays += fraction;
     }
 
     return {week_start: start, target_seconds: targetSeconds, working_days: workingDays,

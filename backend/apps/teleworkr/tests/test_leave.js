@@ -95,6 +95,7 @@ exports.runTestsAsync = async function(argv) {
         await _testEvaluate(w);
         await _testRequests(w);
         await _testAPI(w);
+        await _testEmployeeRequests(w);
         await _testDecisionNotification();
     } catch (err) {
         failed++; LOG.console(`  FAIL  leave tests threw: ${err}\n`); LOG.error(`Leave tests threw: ${err.stack}`);
@@ -444,6 +445,62 @@ async function _testAPI(w) {
     const unknown = await leaveapi.doService({op: "balance", id: "nobody@example.invalid", org: w.org_id,
         leave_type: "EL"});
     _check("an unknown actor is refused", unknown.result === false && /No person/.test(unknown.reason||""));
+}
+
+async function _testEmployeeRequests(w) {
+    LOG.console("\n Employee leave ranges, half days and balance reservations\n");
+    const api = (op, fields={}) => leaveapi.doService({op, id: w.aliceEmail, org: w.org_id,
+        leave_type: "EL", from_date: "2026-12-18", to_date: "2026-12-18", ...fields});
+    const range = await api("evaluate", {from_date: "2026-12-08", to_date: "2026-12-09"});
+    _check("a full range includes its end date and derives real notice when omitted",
+        range.allowed && range.duration == "full" && range.working_days == 2 && range.days_deducted == 2 &&
+        range.notice_days == (Date.parse(range.from_date)-Date.parse(_today()))/86400000 &&
+        !range.warnings.some(w => w.rule == "notice"));
+    for (const [label, fields] of [
+        ["invalid calendar date", {from_date: "2026-11-31"}],
+        ["invalid leap day", {from_date: "2027-02-29", to_date: "2027-02-29"}],
+        ["reversed range", {to_date: "2026-12-17"}],
+        ["unexpected duration", {duration: "hourly"}]
+    ]) _check(`the API refuses an ${label}`, (await api("request", fields)).result === false);
+    _check("a policy without half days refuses them",
+        (await api("evaluate", {duration: "am", leave_type: "SNL"})).rule_fired == "half_day");
+    _check("a half day cannot span two dates",
+        (await api("evaluate", {duration: "pm", from_date: "2026-12-17"})).rule_fired == "half_day");
+    _check("clubbing cannot turn a weekend alone into leave",
+        (await api("evaluate", {from_date: "2026-12-19", to_date: "2026-12-20"})).rule_fired == "no_working_days");
+
+    const before = await api("balance");
+    const am = await api("evaluate", {duration: "am"});
+    _check("an eligible Friday morning deducts exactly half a day", am.allowed &&
+        am.days_deducted == 0.5 && am.working_days == 0.5 && am.clubbed_days == 0);
+    const draft = {duration: am.duration, days_deducted: am.days_deducted, policy_version_id: am.policy_version_id};
+    _check("a superseded preview needs a new review",
+        (await api("request", {...draft, policy_version_id: w.v1.policy_version_id})).result === false);
+    _check("the employee must review a changed deduction",
+        (await api("request", {...draft, days_deducted: 1})).result === false);
+    const pair = await Promise.all([api("request", draft), api("request", draft)]);
+    _check("only one of two concurrent requests for the same shift succeeds",
+        pair.filter(r => r.result).length == 1 && pair.some(r => r.rule_fired == "overlap"));
+    const saved = pair.find(r => r.result).request;
+    _check("history retains half-day duration, notice and pinned evaluation", saved.notice_days == am.notice_days &&
+        saved.days_requested === 0.5 && JSON.parse(saved.evaluation).duration == "am" &&
+        (await api("requests")).requests.some(r => r.leave_request_id == saved.leave_request_id && r.duration == "am"));
+    _check("a full range cannot cover an existing half day",
+        (await api("evaluate", {from_date: "2026-12-17"})).rule_fired == "overlap");
+    const pm = await api("request", {...draft, duration: "pm"});
+    const after = await api("balance");
+    _check("complementary shifts reserve one day without posting a deduction", pm.result &&
+        after.available == before.available && after.reserved == before.reserved + 1 &&
+        after.requestable == before.requestable - 1);
+    for (const row of [saved, pm.request]) await api("cancel", {leave_request_id: row.leave_request_id});
+    _check("cancelling pending requests releases the balance and date",
+        (await api("balance")).requestable == before.requestable && (await api("evaluate", draft)).allowed);
+
+    // Her two-day SNL request is pending. The imported balance was three.
+    const lastDay = date => api("request", {leave_type: "SNL", from_date: date, to_date: date});
+    const competing = await Promise.all([lastDay("2026-12-08"), lastDay("2026-12-09")]);
+    _check("different dates cannot simultaneously spend the last available day",
+        competing.filter(r => r.result).length == 1 && competing.some(r => r.rule_fired == "balance"));
 }
 
 // ---------------------------------------------------------------------------

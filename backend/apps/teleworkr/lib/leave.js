@@ -51,7 +51,8 @@ const KNOWN_NESTED = Object.freeze({
 const _now = _ => Math.floor(Date.now()/1000);
 const _today = _ => new Date().toISOString().substring(0, 10);
 const _assertISODate = (date, label="date") => {
-    if ((typeof date != "string") || (!ISO_DATE.test(date))) throw new Error(
+    const epoch = typeof date == "string" && ISO_DATE.test(date) ? Date.parse(`${date}T00:00:00Z`) : NaN;
+    if (!Number.isFinite(epoch) || new Date(epoch).toISOString().slice(0, 10) != date) throw new Error(
         `${label} must be an ISO calendar date (YYYY-MM-DD), got ${JSON.stringify(date)}.`);
     return date;
 }
@@ -229,10 +230,14 @@ function _scopeKey(scope) {
  */
 async function _policyForPersonAsync(org_id, person_id, asOf=_today()) {
     const employment = await spine.employmentAsOfAsync(org_id, person_id, asOf);
+    return _policyForEmploymentAsync(org_id, employment, dblayer.getQueryOrThrow);
+}
+
+async function _policyForEmploymentAsync(org_id, employment, query) {
     if (!employment) return {employment: null, version: null};
 
     // Publishing for a different contract or status must not hide a matching policy.
-    const rows = await dblayer.getQueryOrThrow(
+    const rows = await query(
         `SELECT v.* FROM leave_policy_pointer p JOIN leave_policy_version v
            ON v.org_id=p.org_id AND v.policy_version_id=p.policy_version_id
          WHERE p.org_id=? AND p.scope_key LIKE ? ORDER BY v.version DESC`,
@@ -259,22 +264,42 @@ exports.policyForPersonAsync = _policyForPersonAsync;
  * who approves — with the arithmetic shown line by line (J4).
  *
  * @param {object} request {org_id, person_id, leave_type, from_date, to_date,
- *      notice_days, asOf}
+ *      duration, notice_days, asOf}
  * @returns {object} The evaluation
  */
 exports.evaluateAsync = async function(request) {
+    const context = await _requestContextAsync(request);
+    return dblayer.runInTransactionAsync(exec => _evaluateAsync(context, exec));
+}
+
+async function _requestContextAsync(request) {
     const {org_id, person_id, leave_type} = request;
     const from_date = _assertISODate(request.from_date, "from_date");
     const to_date = _assertISODate(request.to_date, "to_date");
     if (to_date < from_date) throw new Error("to_date must not be before from_date.");
-    const asOf = request.asOf || _today();
+    const asOf = _assertISODate(request.asOf ?? _today(), "asOf");
+    const duration = request.duration === undefined ? "full" : request.duration;
+    if (!["full", "am", "pm"].includes(duration)) throw new Error("Choose a full day, morning or afternoon.");
+    // The employee API omits notice. Trusted callers can record an earlier
+    // notice date, for example when entering a request already communicated.
+    const notice_days = request.notice_days ?? Math.max(0, _daysBetween(_today(), from_date));
+    if (!Number.isInteger(notice_days) || notice_days < 0) throw new Error("Notice must be a non-negative number of days.");
+    const employment = await spine.employmentAsOfAsync(org_id, person_id, from_date);
+    const current = asOf == from_date ? employment : await spine.employmentAsOfAsync(org_id, person_id, asOf);
+    const shifts = await windows.windowHistoryAsync(org_id, person_id);
+    return {org_id, person_id, leave_type, from_date, to_date, duration, asOf, employment, current, shifts, notice_days};
+}
 
-    const evaluation = {allowed: false, leave_type, from_date, to_date, asOf,
+// Request creation shares this transaction with the policy, overlap, cap and
+// balance checks. Simultaneous submissions cannot both spend the same days.
+async function _evaluateAsync(context, exec) {
+    const {org_id, person_id, leave_type, from_date, to_date, duration, asOf, notice_days, shifts} = context;
+    const evaluation = {allowed: false, leave_type, from_date, to_date, duration, notice_days, asOf,
         policy_version_id: null, rule_fired: null, reason: null, route: null,
         steps: [], warnings: [], days_deducted: 0, clubbed_days: 0,
         working_days: 0, proof_required: null, approval_route: null, balance_available: null};
 
-    const {employment, version, scope_mismatch} = await _policyForPersonAsync(org_id, person_id, from_date);
+    const {employment, version, scope_mismatch} = await _policyForEmploymentAsync(org_id, context.employment, exec.getQuery);
     if (!employment) return {...evaluation, rule_fired: "no_employment",
         reason: "No employment is in force on the requested date."};
     if (!version) return {...evaluation, rule_fired: scope_mismatch ? "policy_scope" : "no_policy",
@@ -287,6 +312,9 @@ exports.evaluateAsync = async function(request) {
     const type = policy.leave_types.find(entry => entry.code == leave_type);
     if (!type) return {...evaluation, rule_fired: "no_type",
         reason: `${leave_type} is not a leave type in policy v${version.version}.`};
+    const currentVersion = context.current?.employment_id == employment.employment_id ? version :
+        (await _policyForEmploymentAsync(org_id, context.current, exec.getQuery)).version;
+    const balanceFor = code => _balanceAsync({org_id, person_id, leave_type: code, asOf}, currentVersion, exec);
 
     const step = (rule, ok, reason, route) => {
         evaluation.steps.push({rule, ok, reason});
@@ -310,17 +338,44 @@ exports.evaluateAsync = async function(request) {
         return evaluation;
 
     // 3. the arithmetic — working days and the clubbing rule
-    const window = await windows.getOpenWindowAsync(org_id, person_id);
-    const workingDays = _workingDaysInRange(window, from_date, to_date);
-    const clubbingCandidates = window ? _clubbingCandidates(window, from_date, to_date) : 0;
-    const clubbedDays = await _clubbedDaysAsync(org_id, person_id, leave_type, type, from_date, clubbingCandidates, evaluation);
-    const deduction = workingDays + clubbedDays;
-    if (deduction <= 0) return {...evaluation, rule_fired: "no_working_days",
+    if (duration != "full" && (type.allow_half_days !== true || from_date != to_date)) {
+        step("half_day", false,
+            type.allow_half_days !== true ? `${leave_type} does not allow half days.` : "A half day needs a single date.");
+        return evaluation;
+    }
+    const start = Date.parse(from_date), end = Date.parse(to_date) + DAY_MS;
+    const workdays = _workingDaysInRange(shifts, start, end);
+    if (!workdays) return {...evaluation, rule_fired: "no_working_days",
         reason: "The range contains no working days."};
+    const workingDays = duration == "full" ? workdays : 0.5;
+    // Full days use the existing clubbing window, one day before through two
+    // days after the range. A half-day reserves only its requested shift.
+    const candidates = duration == "full" && type.clubbing ? (end-start)/DAY_MS + 3 -
+        _workingDaysInRange(shifts, start-DAY_MS, end+2*DAY_MS) : 0;
+    const clubbedDays = await _clubbedDaysAsync(org_id, person_id, leave_type, type, from_date, candidates, evaluation, exec);
+    const deduction = workingDays + clubbedDays;
+    evaluation.working_days = workingDays;
+    evaluation.clubbed_days = clubbedDays;
+    evaluation.days_deducted = deduction;
+
+    // A combinable type can share a date, never the same half of that date.
+    const combinable = new Set([leave_type, ...(type.combinable_with||[])]);
+    for (const overlap of await _overlappingRequestsAsync(org_id, person_id, from_date, to_date, exec)) {
+        if (!combinable.has(overlap.leave_type)) {
+            step("exclusivity", false,
+                `Policy v${version.version}: ${leave_type} cannot be combined with ${overlap.leave_type} (${overlap.from_date}–${overlap.to_date}).`,
+                "Choose a different date or cancel the existing request.");
+            return evaluation;
+        }
+        if (duration == "full" || overlap.duration == "full" || overlap.duration == duration) {
+            step("overlap", false, `This overlaps your ${overlap.status} ${overlap.leave_type} request (${overlap.from_date}–${overlap.to_date}).`);
+            return evaluation;
+        }
+    }
 
     // 4. lifetime counters
     if (type.lifetime_max) {
-        const used = await _lifetimeUsesAsync(org_id, person_id, leave_type);
+        const used = await _lifetimeUsesAsync(org_id, person_id, leave_type, exec);
         if (!step("lifetime_max", used < type.lifetime_max,
             `Policy v${version.version}: ${leave_type} is allowed ${type.lifetime_max} time(s) per lifetime; ${used} already used.`))
             return evaluation;
@@ -330,7 +385,7 @@ exports.evaluateAsync = async function(request) {
     if (type.requires_exhausted?.length) {
         const remaining = [];
         for (const paidType of type.requires_exhausted) {
-            const balance = await exports.balanceAsync({org_id, person_id, leave_type: paidType, asOf});
+            const balance = await balanceFor(paidType);
             if (balance.available > 0) remaining.push(`${paidType} (${balance.available})`);
         }
         if (!step("requires_exhausted", remaining.length == 0,
@@ -344,7 +399,7 @@ exports.evaluateAsync = async function(request) {
         return evaluation;
     if (type.max_per_period) {
         const period = type.max_per_period.period || "quarter";
-        const consumed = await _consumedInPeriodAsync(org_id, person_id, leave_type, from_date, period);
+        const consumed = await _consumedInPeriodAsync(org_id, person_id, leave_type, from_date, period, exec);
         if (!step("max_per_period", consumed + deduction <= type.max_per_period.days,
             `Policy v${version.version}: ${type.max_per_period.days} day(s) per ${period}, ${consumed} already used this ${period}.`,
             "Split the request across periods."))
@@ -355,46 +410,35 @@ exports.evaluateAsync = async function(request) {
     // balance-gated: they are gated by eligibility, lifetime and exhaustion rules.
     const hasQuantum = Boolean(type.quantum || type.accrual);
     if (hasQuantum) {
-        const balance = await exports.balanceAsync({org_id, person_id, leave_type, asOf});
-        evaluation.balance_available = balance.available;
+        const balance = await balanceFor(leave_type);
+        evaluation.balance_available = balance.requestable;
         const routes = [];
-        if (!step("balance", balance.available >= deduction,
-            `Policy v${version.version}: ${balance.available} day(s) available, ${deduction} needed.`, routes.join(" "))) {
+        if (!step("balance", balance.requestable >= deduction,
+            `Policy v${version.version}: ${balance.requestable} day(s) available, ${deduction} needed.`)) {
             for (const other of policy.leave_types) {
                 if (other.code == leave_type || !other.quantum) continue;
-                const otherBalance = await exports.balanceAsync({org_id, person_id, leave_type: other.code, asOf});
-                if (otherBalance.available > 0) routes.push(`${other.code} (${otherBalance.available} available)`);
+                const otherBalance = await balanceFor(other.code);
+                if (otherBalance.requestable > 0) routes.push(`${other.code} (${otherBalance.requestable} available)`);
             }
             evaluation.route = routes.length ? `Use ${routes.join(" or ")}.` : evaluation.route;
             return evaluation;
         }
     }
 
-    // 8. exclusivity — non-combinable types check overlap with other pending requests
-    const combinable = new Set([leave_type, ...(type.combinable_with||[])]);
-    const overlaps = await _overlappingRequestsAsync(org_id, person_id, from_date, to_date);
-    for (const overlap of overlaps) if (!combinable.has(overlap.leave_type) && !step("exclusivity", false,
-        `Policy v${version.version}: ${leave_type} cannot be combined with ${overlap.leave_type} (${overlap.from_date}–${overlap.to_date}).`,
-        `Make the whole request ${leave_type}, or split it.`))
-        return evaluation;
-
-    // 9. notice — a warning with a named exception path, not a hard block (J4)
+    // 8. notice — a warning with a named exception path, not a hard block (J4)
     if (type.notice) {
         const required = Math.max(type.notice.floor_days || 0,
             (type.notice.multiplier || 0) * deduction);
-        if ((request.notice_days ?? 0) < required && type.notice.short_notice_approvable)
+        if (notice_days < required && type.notice.short_notice_approvable)
             evaluation.warnings.push({rule: "notice",
-                reason: `Notice is short: ${deduction} day(s) needs ${required} days' notice, you are giving ${request.notice_days ?? 0}. Your manager can approve it as a short-notice exception, explicitly, with HR copied.`});
+                reason: `Notice is short: ${deduction} day(s) needs ${required} days' notice, you are giving ${notice_days}. Your manager can approve it as a short-notice exception, explicitly, with HR copied.`});
     }
 
-    // 10. escalating proof
+    // 9. escalating proof
     if (type.proof_after_consecutive_days && deduction >= type.proof_after_consecutive_days)
         evaluation.proof_required = `${leave_type} needs proof from day ${type.proof_after_consecutive_days} (policy v${version.version}).`;
 
     evaluation.allowed = true;
-    evaluation.working_days = workingDays;
-    evaluation.clubbed_days = clubbedDays;
-    evaluation.days_deducted = deduction;
     evaluation.approval_route = type.approval_route;
     evaluation.reason = `Policy v${version.version}: ${workingDays} working day(s)${clubbedDays ? ` plus ${clubbedDays} clubbed` : ""} = ${deduction} deducted.`;
     evaluation.steps.push({rule: "allowed", ok: true, reason: evaluation.reason});
@@ -412,23 +456,28 @@ exports.evaluateAsync = async function(request) {
  * idempotently first, so the projection always includes everything it should.
  *
  * @param {object} request {org_id, person_id, leave_type, asOf}
- * @returns {object} {available, opening, accrued, deducted, expiring, policy_version_id}
+ * @returns {object} {available, reserved, requestable, opening, accrued, deducted, expiring, policy_version_id}
  */
 exports.balanceAsync = async function(request) {
-    const asOf = _assertISODate(request.asOf || _today(), "asOf");
+    const asOf = _assertISODate(request.asOf ?? _today(), "asOf");
     const {version} = await _policyForPersonAsync(request.org_id, request.person_id, asOf);
+    return dblayer.runInTransactionAsync(exec => _balanceAsync({...request, asOf}, version, exec));
+}
+
+async function _balanceAsync(request, version, exec) {
+    const {asOf} = request;
     const policy = version ? JSON.parse(version.policy) : null;
     const type = policy?.leave_types.find(entry => entry.code == request.leave_type) || null;
 
     // A run preview must include earned credits without posting them to the ledger.
     const projected = [];
     if (type?.accrual) await _accrueAsync(request.org_id, request.person_id,
-        request.leave_type, version, type, asOf, request.preview ? projected : null);
+        request.leave_type, version, type, asOf, request.preview ? projected : null, exec);
 
-    const opening = await dblayer.getQueryOrThrow(
+    const opening = await exec.getQuery(
         "SELECT COALESCE(SUM(days),0) AS days FROM opening_balance_entry WHERE org_id=? AND person_id=? AND leave_type=? AND cutover_date <= ?",
         [request.org_id, request.person_id, request.leave_type, asOf]);
-    const entries = await dblayer.getQueryOrThrow(
+    const entries = await exec.getQuery(
         "SELECT * FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND leave_type=? AND entry_date <= ? ORDER BY entry_date ASC",
         [request.org_id, request.person_id, request.leave_type, asOf]);
 
@@ -442,15 +491,23 @@ exports.balanceAsync = async function(request) {
                 days: entry.days, entry_date: entry.entry_date, expires_on: expiresOn});
     }
     const available = opening[0].days + accrued - deducted;
-    return {available, opening: opening[0].days, accrued, deducted, expiring,
+    // Pending requests have no ledger entry. Approved future deductions are
+    // effective on the start date. Reserve both without posting either twice.
+    const [{reserved}] = await exec.getQuery(
+        `SELECT COALESCE(SUM(days_deducted),0) AS reserved FROM leave_request
+            WHERE org_id=? AND person_id=? AND leave_type=?
+            AND (status='pending' OR (status='approved' AND from_date>?))`,
+        [request.org_id, request.person_id, request.leave_type, asOf]);
+    return {available, reserved, requestable: Math.max(0, available - reserved),
+        opening: opening[0].days, accrued, deducted, expiring,
         policy_version_id: version?.policy_version_id || null};
 }
 
 /** Collect missing credits for a preview, or post them for a regular balance query. */
-async function _accrueAsync(org_id, person_id, leave_type, version, type, asOf, projected) {
+async function _accrueAsync(org_id, person_id, leave_type, version, type, asOf, projected, exec) {
     const perMonth = type.accrual.per_month || 0;
     if (perMonth <= 0) return;
-    const employment = await spine.getOpenEmploymentAsync(org_id, person_id);
+    const employment = await spine.getOpenEmploymentAsync(org_id, person_id, exec);
     if (!employment) return;
     const from = employment.valid_from;
 
@@ -458,23 +515,23 @@ async function _accrueAsync(org_id, person_id, leave_type, version, type, asOf, 
     const upTo = new Date(`${asOf}T00:00:00Z`);
     while (month <= upTo) {
         const entryDate = month.toISOString().substring(0, 7) + "-01";
-        const existing = await dblayer.getQueryOrThrow(
+        const existing = await exec.getQuery(
             `SELECT * FROM leave_ledger_entry WHERE org_id=? AND person_id=? AND leave_type=? AND kind='accrual' AND entry_date=?`,
             [org_id, person_id, leave_type, entryDate]);
         if (!existing.length) {
             // no accrual during approved unpaid leave (LWP freezes, J1)
-            const frozen = await dblayer.getQueryOrThrow(
+            const frozen = await exec.getQuery(
                 `SELECT * FROM leave_request WHERE org_id=? AND person_id=? AND status='approved'
                     AND leave_type IN (${(type.accrual.freezes_on||[]).map(_ => "?").join(",") || "''"})
                     AND from_date <= ? AND to_date >= ? LIMIT 1`,
                 [org_id, person_id, ...(type.accrual.freezes_on||[]), entryDate, entryDate]);
             if (!frozen.length) {
                 if (projected) projected.push({entry_date: entryDate, days: perMonth});
-                else await _appendEntryAsync(org_id, person_id, leave_type, perMonth,
-                    "accrual", entryDate, version.policy_version_id, null, null, "system");
+                else await exports.insertLedgerEntryAsync(exec, {org_id, person_id, leave_type, days: perMonth,
+                    kind: "accrual", entry_date: entryDate, policy_version_id: version.policy_version_id, recorded_by: "system"});
             }
         }
-        month = new Date(month.getTime() + 32*DAY_MS); month.setUTCDate(1);   // first of next month
+        month.setUTCMonth(month.getUTCMonth() + 1, 1);
     }
 }
 
@@ -514,7 +571,7 @@ async function _appendEntryAsync(org_id, person_id, leave_type, days, kind, entr
 }
 
 function _expiresOn(entry, type) {
-    if (!type?.expiry?.months || entry.days <= 0) return null;
+    if (!type?.expiry?.months || entry.days <= 0 || entry.kind == "reversal") return null;
     const expires = new Date(`${entry.entry_date}T00:00:00Z`);
     expires.setUTCMonth(expires.getUTCMonth() + type.expiry.months);
     return expires.toISOString().substring(0, 10);
@@ -543,39 +600,48 @@ exports.recordEntryAsync = async function(entry) {
  * evaluation attached; a short-notice warning does not block (J4).
  *
  * @param {object} request {org_id, person_id, leave_type, from_date, to_date,
- *      notice_days, reason, fields}
+ *      duration, notice_days, reason, fields, policy_version_id, days_deducted}
  * @returns {object} {request, evaluation}
  */
 exports.requestLeaveAsync = async function(request) {
-    const evaluation = await exports.evaluateAsync(request);
+    const context = await _requestContextAsync(request);
+    const result = await dblayer.runInTransactionAsync(exec => _submitAsync(request, context, exec));
+    const row = result.request;
+    LOG.info(`Leave request ${row.leave_request_id}: ${request.leave_type} ${row.from_date}–${row.to_date} for ${request.person_id}.`);
+
+    try {await events.emitAsync({org_id: request.org_id, action: "approval.requested", person_id: request.person_id,
+        source: "web", detail: {leave_request_id: row.leave_request_id}});}
+    catch (err) {LOG.error(`Could not record an approval.requested event: ${err}`);}
+    return result;
+}
+
+async function _submitAsync(request, context, exec) {
+    const evaluation = await _evaluateAsync(context, exec);
     if (!evaluation.allowed) {
         const err = new Error(`${evaluation.rule_fired}: ${evaluation.reason}`);
         err.evaluation = evaluation;
         throw err;
     }
+    if ((request.policy_version_id !== undefined && request.policy_version_id !== evaluation.policy_version_id) ||
+            (request.days_deducted !== undefined && request.days_deducted !== evaluation.days_deducted))
+        throw new Error("The policy or deduction changed. Review your leave request again.");
 
     const row = {leave_request_id: serverutils.generateUUID(false), org_id: request.org_id,
         person_id: request.person_id, leave_type: request.leave_type,
-        from_date: evaluation.from_date, to_date: evaluation.to_date,
+        from_date: evaluation.from_date, to_date: evaluation.to_date, duration: evaluation.duration,
         days_requested: evaluation.working_days, days_deducted: evaluation.days_deducted,
         status: REQUEST_STATUS.PENDING, policy_version_id: evaluation.policy_version_id,
-        evaluation: JSON.stringify(evaluation), notice_days: request.notice_days || 0,
+        evaluation: JSON.stringify(evaluation), notice_days: evaluation.notice_days,
         fields: request.fields ? JSON.stringify(request.fields) : null,
         reason: request.reason || null, created_at: _now(), submitted_at: _now()};
 
-    await dblayer.runCmdOrThrow(
+    await exec.runCmd(
         `INSERT INTO leave_request (leave_request_id, org_id, person_id, leave_type, from_date, to_date,
             days_requested, days_deducted, status, policy_version_id, evaluation, notice_days, fields,
             reason, created_at, submitted_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [row.leave_request_id, row.org_id, row.person_id, row.leave_type, row.from_date, row.to_date,
             row.days_requested, row.days_deducted, row.status, row.policy_version_id, row.evaluation,
             row.notice_days, row.fields, row.reason, row.created_at, row.submitted_at]);
-
-    LOG.info(`Leave request ${row.leave_request_id}: ${request.leave_type} ${row.from_date}–${row.to_date} for ${request.person_id}.`);
-
-    try {await events.emitAsync({org_id: request.org_id, action: "approval.requested", person_id: request.person_id,
-        source: "web", detail: {leave_request_id: row.leave_request_id}});}
-    catch (err) {LOG.error(`Could not record an approval.requested event: ${err}`);}
 
     return {request: row, evaluation};
 }
@@ -598,32 +664,20 @@ function _daysBetween(fromISO, toISO) {
     return Math.round((Date.parse(`${toISO}T00:00:00Z`) - Date.parse(`${fromISO}T00:00:00Z`))/DAY_MS);
 }
 
-function _isWorkday(window, isoDate) {
-    if (!window) return true;       // no declared window — every day is a working day
-    const weekday = ((new Date(`${isoDate}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
-    return JSON.parse(window.days).includes(weekday);
-}
-
-function _workingDaysInRange(window, fromISO, toISO) {
-    let count = 0; const cursor = new Date(`${fromISO}T00:00:00Z`);
-    const end = Date.parse(`${toISO}T00:00:00Z`);
-    while (cursor.getTime() <= end) {
-        if (_isWorkday(window, cursor.toISOString().substring(0, 10))) count++;
-        cursor.setUTCDate(cursor.getUTCDate() + 1);
-    }
-    return count;
-}
-
-/** Non-working days inside or adjacent to the range — the clubbing candidates (J4).
- * The scan reaches one day before and two after, so a Friday leave sees its whole weekend. */
-function _clubbingCandidates(window, fromISO, toISO) {
-    const cursor = new Date(Date.parse(`${fromISO}T00:00:00Z`) - DAY_MS);
-    const end = Date.parse(`${toISO}T00:00:00Z`) + 2*DAY_MS;
-    let count = 0;
-    while (cursor.getTime() <= end) {
-        const iso = cursor.toISOString().substring(0, 10);
-        if (!_isWorkday(window, iso)) count++;
-        cursor.setUTCDate(cursor.getUTCDate() + 1);
+// Effective windows and this range are both start-inclusive, end-exclusive.
+// Undeclared dates retain the existing every-day-is-a-workday convention.
+function _workingDaysInRange(shifts, start, end) {
+    let count = (end-start) / DAY_MS;
+    for (const window of shifts) {
+        const first = Math.max(start, Date.parse(window.valid_from));
+        const until = window.valid_to ? Math.min(end, Date.parse(window.valid_to)) : end;
+        if (until <= first) continue;
+        const days = new Set(JSON.parse(window.days));
+        const length = (until-first) / DAY_MS;
+        count -= Math.floor(length/7) * (7-days.size);
+        const weekday = (new Date(first).getUTCDay()+6) % 7;
+        for (let offset=0; offset < length%7; offset++)
+            if (!days.has((weekday+offset)%7 + 1)) count--;
     }
     return count;
 }
@@ -634,12 +688,12 @@ function _clubbingCandidates(window, fromISO, toISO) {
  * window — a weekend adjacent to leave is free the first time, charged from
  * the second clubbing onwards.
  */
-async function _clubbedDaysAsync(org_id, person_id, leave_type, type, fromISO, candidates, evaluation) {
+async function _clubbedDaysAsync(org_id, person_id, leave_type, type, fromISO, candidates, evaluation, exec) {
     if (!type.clubbing || !candidates || type.clubbing.mode == "never") return 0;
     if (type.clubbing.mode == "always") return candidates;
 
     const windowId = _clubbingWindowId(fromISO, type.clubbing.window);
-    const prior = await dblayer.getQueryOrThrow(
+    const prior = await exec.getQuery(
         `SELECT * FROM leave_request WHERE org_id=? AND person_id=? AND leave_type=?
             AND status IN ('approved','pending') AND evaluation LIKE ? AND from_date < ? LIMIT 1`,
         [org_id, person_id, leave_type, `%"clubbing_window":"${windowId}"%`, fromISO]);
@@ -666,26 +720,27 @@ function _clubbingWindowId(isoDate, window) {
     return isoDate.substring(0, 7);
 }
 
-async function _lifetimeUsesAsync(org_id, person_id, leave_type) {
-    const deductions = (await dblayer.getQueryOrThrow(
+// Approved requests already account for their own ledger deductions.
+async function _lifetimeUsesAsync(org_id, person_id, leave_type, exec) {
+    const deductions = (await exec.getQuery(
         `SELECT COALESCE(COUNT(*),0) AS c FROM leave_ledger_entry WHERE org_id=? AND person_id=?
-            AND leave_type=? AND kind='deduction'`, [org_id, person_id, leave_type]))[0].c;
-    const requests = (await dblayer.getQueryOrThrow(
+            AND leave_type=? AND kind='deduction' AND source_request_id IS NULL`, [org_id, person_id, leave_type]))[0].c;
+    const requests = (await exec.getQuery(
         `SELECT COALESCE(COUNT(*),0) AS c FROM leave_request WHERE org_id=? AND person_id=?
             AND leave_type=? AND status IN ('approved','pending')`, [org_id, person_id, leave_type]))[0].c;
     return deductions + requests;
 }
 
-async function _consumedInPeriodAsync(org_id, person_id, leave_type, fromISO, period) {
+async function _consumedInPeriodAsync(org_id, person_id, leave_type, fromISO, period, exec) {
     const start = period == "quarter" ? _quarterStart(fromISO) : `${fromISO.substring(0, 4)}-01-01`;
     const end = period == "quarter" ? _quarterEnd(fromISO) : `${fromISO.substring(0, 4)}-12-31`;
-    const requests = (await dblayer.getQueryOrThrow(
+    const requests = (await exec.getQuery(
         `SELECT COALESCE(SUM(days_deducted),0) AS days FROM leave_request WHERE org_id=? AND person_id=?
             AND leave_type=? AND status IN ('approved','pending') AND from_date >= ? AND from_date <= ?`,
         [org_id, person_id, leave_type, start, end]))[0].days;
-    const ledger = (await dblayer.getQueryOrThrow(
+    const ledger = (await exec.getQuery(
         `SELECT COALESCE(SUM(-days),0) AS days FROM leave_ledger_entry WHERE org_id=? AND person_id=?
-            AND leave_type=? AND kind='deduction' AND entry_date >= ? AND entry_date <= ?`,
+            AND leave_type=? AND kind='deduction' AND source_request_id IS NULL AND entry_date >= ? AND entry_date <= ?`,
         [org_id, person_id, leave_type, start, end]))[0].days;
     return requests + ledger;
 }
@@ -705,9 +760,15 @@ function _quarterEnd(isoDate) {
     return d.toISOString().substring(0, 10);
 }
 
-async function _overlappingRequestsAsync(org_id, person_id, fromISO, toISO) {
-    return await dblayer.getQueryOrThrow(
-        `SELECT * FROM leave_request WHERE org_id=? AND person_id=? AND status IN ('pending','approved')
+// Legacy evaluations have no duration. Never include private evaluation data
+// in a calendar projection.
+const DURATION = `CASE json_extract(CASE WHEN json_valid(evaluation) THEN evaluation END, '$.duration')
+    WHEN 'am' THEN 'am' WHEN 'pm' THEN 'pm' ELSE 'full' END AS duration`;
+
+async function _overlappingRequestsAsync(org_id, person_id, fromISO, toISO, exec) {
+    return await exec.getQuery(
+        `SELECT leave_type, from_date, to_date, status, ${DURATION} FROM leave_request
+            WHERE org_id=? AND person_id=? AND status IN ('pending','approved')
             AND from_date <= ? AND to_date >= ?`,
         [org_id, person_id, toISO, fromISO]);
 }
@@ -745,8 +806,8 @@ async function _isOrgApproverAsync(org_id, actor_person_id, subject_person_id) {
     return decision.outcome == "blocked_by_rule";
 }
 
-async function _getRequestAsync(org_id, leave_request_id) {
-    const rows = await dblayer.getQueryOrThrow(
+async function _getRequestAsync(org_id, leave_request_id, query=dblayer.getQueryOrThrow) {
+    const rows = await query(
         "SELECT * FROM leave_request WHERE org_id=? AND leave_request_id=?", [org_id, leave_request_id]);
     return rows.length ? rows[0] : null;
 }
@@ -900,13 +961,14 @@ exports.declineLeaveRequestAsync = async function(request) {
  * @param {object} request {org_id, person_id, leave_request_id}
  */
 exports.cancelLeaveRequestAsync = async function(request) {
-    const own = await _getRequestAsync(request.org_id, request.leave_request_id);
-    if (!own || own.person_id != request.person_id) throw new Error(
-        `Leave request ${request.leave_request_id} was not found, or it is not yours.`);
-    if (![REQUEST_STATUS.PENDING, REQUEST_STATUS.APPROVED].includes(own.status)) throw new Error(
-        `A ${own.status} request cannot be cancelled.`);
-
     return await dblayer.runInTransactionAsync(async exec => {
+        // Check and reverse the same version, including repeated clicks and
+        // approvals that finish while a cancellation is in flight.
+        const own = await _getRequestAsync(request.org_id, request.leave_request_id, exec.getQuery);
+        if (!own || own.person_id != request.person_id) throw new Error(
+            `Leave request ${request.leave_request_id} was not found, or it is not yours.`);
+        if (![REQUEST_STATUS.PENDING, REQUEST_STATUS.APPROVED].includes(own.status)) throw new Error(
+            `A ${own.status} request cannot be cancelled.`);
         let reversalDays = 0;
         if (own.status == REQUEST_STATUS.APPROVED) {
             reversalDays = own.days_deducted;
@@ -949,7 +1011,7 @@ exports.pendingApprovalsForAsync = async function(request) {
         const fields = leaveRequest.fields ? JSON.parse(leaveRequest.fields) : {};
         queue.push({leave_request_id: leaveRequest.leave_request_id, person_id: leaveRequest.person_id,
             leave_type: leaveRequest.leave_type, from_date: leaveRequest.from_date,
-            to_date: leaveRequest.to_date, days_deducted: leaveRequest.days_deducted,
+            to_date: leaveRequest.to_date, days_deducted: leaveRequest.days_deducted, duration: evaluation.duration || "full",
             step: token, step_index: leaveRequest.approval_step, steps: steps.length,
             balance_after: balanceAfter.available,
             short_notice: evaluation.warnings.some(warning => warning.rule == "notice"),
@@ -1016,13 +1078,15 @@ exports.REQUEST_STATUS = REQUEST_STATUS;
  * @param {array} person_ids The people
  * @param {string} from_date ISO date, inclusive
  * @param {string} to_date ISO date, inclusive
- * @returns {array} [{leave_request_id, person_id, leave_type, from_date, to_date, days_deducted}]
+ * @param {object} exec Optional transaction executor
+ * @returns {array} [{leave_request_id, person_id, leave_type, from_date, to_date, days_deducted, duration}]
  */
-exports.approvedLeaveForAsync = async function(org_id, person_ids, from_date, to_date) {
+exports.approvedLeaveForAsync = async function(org_id, person_ids, from_date, to_date, exec) {
     if (!Array.isArray(person_ids) || !person_ids.length) return [];
     const placeholders = person_ids.map(_ => "?").join(",");
-    return await dblayer.getQueryOrThrow(
-        `SELECT leave_request_id, person_id, leave_type, from_date, to_date, days_deducted
+    const query = exec ? exec.getQuery : dblayer.getQueryOrThrow;
+    return await query(
+        `SELECT leave_request_id, person_id, leave_type, from_date, to_date, days_deducted, ${DURATION}
             FROM leave_request WHERE org_id=? AND status='approved' AND from_date <= ?
                 AND to_date >= ? AND person_id IN (${placeholders})
             ORDER BY from_date ASC, submitted_at ASC`,

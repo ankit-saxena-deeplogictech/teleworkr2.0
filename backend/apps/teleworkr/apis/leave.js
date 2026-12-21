@@ -12,21 +12,27 @@
  *  op - request  - Creates a request, pinning its evaluation
  *  op - balance  - The projected balance for a leave type
  *  op - requests - The caller's requests
+ *  op - team_calendar - Approved absences in the caller's reporting line
  *
  * (C) 2026 TekMonks. All rights reserved.
  */
 
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
+const myLeave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/myleave.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 
 exports.doService = async jsonReq => {
     if (!validateRequest(jsonReq)) {LOG.error("Validation failure."); return CONSTANTS.FALSE_RESULT;}
     try {
         const actor = await _actorAsync(jsonReq);
+        const own = ["policy", "balance", "evaluate", "request", "requests", "cancel", "team_calendar"].includes(jsonReq.op);
+        const employment = own ? await myLeave.requireEmployeeAsync(jsonReq.org, actor.person_id) : null;
         switch (jsonReq.op) {
             case "policy": {
-                const {version} = await leave.policyForPersonAsync(jsonReq.org, actor.person_id);
-                return {...CONSTANTS.TRUE_RESULT, policy: version ? JSON.parse(version.policy) : null};
+                const {version, scope_mismatch} = await leave.policyForPersonAsync(jsonReq.org, actor.person_id);
+                return {...CONSTANTS.TRUE_RESULT, policy: version ? JSON.parse(version.policy) : null,
+                    version: version?.version || null, policy_version_id: version?.policy_version_id || null,
+                    employment_status: employment.status, scope_mismatch: Boolean(scope_mismatch)};
             }
             case "policies": {
                 const versions = await leave.editablePoliciesAsync(jsonReq.org, actor.person_id);
@@ -54,24 +60,31 @@ exports.doService = async jsonReq => {
                 const evaluation = await leave.evaluateAsync({org_id: jsonReq.org,
                     person_id: actor.person_id, leave_type: jsonReq.leave_type,
                     from_date: jsonReq.from_date, to_date: jsonReq.to_date,
-                    notice_days: jsonReq.notice_days});
+                    duration: jsonReq.duration});
                 return {...CONSTANTS.TRUE_RESULT, ...evaluation};
             }
             case "request": {
                 const result = await leave.requestLeaveAsync({org_id: jsonReq.org,
                     person_id: actor.person_id, leave_type: jsonReq.leave_type,
                     from_date: jsonReq.from_date, to_date: jsonReq.to_date,
-                    notice_days: jsonReq.notice_days, reason: jsonReq.reason, fields: jsonReq.fields});
+                    duration: jsonReq.duration, reason: jsonReq.reason, fields: jsonReq.fields,
+                    policy_version_id: jsonReq.policy_version_id, days_deducted: jsonReq.days_deducted});
                 return {...CONSTANTS.TRUE_RESULT, request: result.request, evaluation: result.evaluation};
             }
             case "balance": {
                 const balance = await leave.balanceAsync({org_id: jsonReq.org,
-                    person_id: actor.person_id, leave_type: jsonReq.leave_type, asOf: jsonReq.as_of});
+                    person_id: actor.person_id, leave_type: jsonReq.leave_type, asOf: jsonReq.as_of,
+                    preview: jsonReq.as_of != null});
                 return {...CONSTANTS.TRUE_RESULT, ...balance};
             }
             case "requests": {
-                const requests = await leave.requestsForPersonAsync(jsonReq.org, actor.person_id);
+                const requests = await myLeave.historyAsync(jsonReq.org, actor.person_id);
                 return {...CONSTANTS.TRUE_RESULT, requests};
+            }
+            case "team_calendar": {
+                const entries = await myLeave.calendarAsync(jsonReq.org, actor.person_id, employment,
+                    jsonReq.from_date, jsonReq.to_date);
+                return {...CONSTANTS.TRUE_RESULT, entries};
             }
             case "approve": {
                 const approved = await leave.approveLeaveRequestAsync({org_id: jsonReq.org,
@@ -117,5 +130,5 @@ const _actorAsync = async jsonReq => {
 
 const validateRequest = jsonReq => jsonReq &&
     ["policy", "policies", "validate", "publish", "conflicts", "evaluate", "request", "balance",
-        "requests", "approve", "decline", "cancel", "pending", "escalations"]
+        "requests", "team_calendar", "approve", "decline", "cancel", "pending", "escalations"]
         .includes(jsonReq.op) && jsonReq.id && jsonReq.org;

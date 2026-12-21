@@ -346,6 +346,13 @@ exports.withinWindowAtAsync = async function(org_id, person_id, epochSeconds) {
 // the overlap projection
 // ---------------------------------------------------------------------------
 
+/** AM and PM are the first and second halves of the declared shift, even
+ * when it wraps midnight. Inputs and outputs use the caller's epoch unit. */
+exports.availableSpan = function(from, to, absence) {
+    const middle = (from + to)/2;
+    return {from: absence == "am" ? middle : from, to: absence == "pm" ? middle : to};
+}
+
 /**
  * Projects the shared window for a set of people on a date. Overlap is never
  * stored — it is recomputed here on every read (A6). People with no window or
@@ -354,9 +361,8 @@ exports.withinWindowAtAsync = async function(org_id, person_id, epochSeconds) {
  * @param {string} org_id The org
  * @param {array} person_ids The people
  * @param {string} date ISO date
- * @param {object} options {unavailable: [{person_id, reason}]} — callers name
- *      people who are not working that day (for example approved leave) without
- *      this module knowing what leave is. Named, excluded from the shared span.
+ * @param {object} options {unavailable: [{person_id, reason, duration}]} — a
+ *      full absence excludes the person. "am" and "pm" shorten their span.
  * @returns {object} {shared_minutes, span, per_person, undeclared, off_day, unavailable}
  */
 exports.overlapForDateAsync = async function(org_id, person_ids, date, options={}) {
@@ -367,7 +373,8 @@ exports.overlapForDateAsync = async function(org_id, person_ids, date, options={
 
     for (const person_id of person_ids) {
         const absence = unavailableBy.get(person_id);
-        if (absence) {unavailable.push({...absence, person_id});
+        const partial = absence?.duration == "am" || absence?.duration == "pm";
+        if (absence && !partial) {unavailable.push({...absence, person_id});
             per_person.push({person_id, workday: false, reason: absence.reason || "unavailable"}); continue;}
 
         const availability = await exports.availabilityForDateAsync(org_id, person_id, date);
@@ -377,8 +384,10 @@ exports.overlapForDateAsync = async function(org_id, person_ids, date, options={
             per_person.push({person_id, workday: false, reason: "off_day",
                 window: availability.window.window_id}); continue;}
 
-        const span = _utcSpan(availability.window, date);
+        const {from, to} = _utcSpan(availability.window, date);
+        const span = exports.availableSpan(from, to, absence?.duration);
         per_person.push({person_id, workday: true, reason: null,
+            ...(partial ? {unavailable_half: absence.duration} : {}),
             window: availability.window.window_id, span,
             timezone: availability.window.timezone,
             kind: availability.window.kind});
