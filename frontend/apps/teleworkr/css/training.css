@@ -33,6 +33,12 @@
     border-radius: 6px; cursor: pointer; }
 .tr-back:hover { color: var(--t1); background: var(--raise); }
 
+.tr-view { display: flex; flex-direction: column; gap: 12px; }
+.tc-fields { display: grid; grid-template-columns: 2fr repeat(4, 1fr); gap: 12px; }
+.tc-fields label { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.tc-fields .inp { width: 100%; min-width: 0; }
+@media (max-width: 900px) { .tc-fields { grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); } }
+
 /* ── P2 catalogue cards ── */
 .tr-note, .sv-note { background: var(--dawn-w); border: 1px solid var(--stroke); color: var(--t1);
     font-size: 12.5px; padding: 10px 14px; border-radius: var(--r-md); }

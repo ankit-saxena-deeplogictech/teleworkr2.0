@@ -38,7 +38,7 @@ export async function render(root) {
     const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
     state = {root, filter: "all", search: "", tab: window.location.hash == "#trainingtrack" ? "track" : "catalogue",
         canTrack: caps.includes("training.track"), canPublish: caps.includes("training.publish"),
-        course: null, player: null, ticker: null, composerOpen: false, draft: null};
+        course: null, player: null, ticker: null, draft: null};
     await _view();
 }
 
@@ -418,40 +418,48 @@ async function _track(root) {
 async function _courses(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 3})}</div>`;
     const board = await _rest("manage_list");
-    if (!board) return;
-    if (!state.draft) state.draft = _blankCourseDraft();
+    if (!board) throw new Error("The course list is unavailable.");
+    state.draft = null;
     _renderCourses(root, board);
 }
 
 function _renderCourses(root, board) {
     root.innerHTML = `
-        <div class="row"><span class="tr-band-title"><span class="code">Courses you manage</span></span>
-            <button class="btn pri push" data-tr="new">${state.composerOpen ? "Close" : "+ New course"}</button></div>
+        <div class="row wrap"><h2 class="grow">Courses you manage</h2>
+            <button class="btn pri" data-tr="new">Create New Course</button></div>
+        ${state.draft ? _courseComposerHtml(state.draft, board) : ""}
         <div class="tr-card" style="padding:0">
             ${board.courses.length ? board.courses.map(_courseRow).join("") :
                 `<div class="tr-empty">No courses published yet.</div>`}
-        </div>
-        ${state.composerOpen ? _courseComposerHtml(state.draft, board) : ""}`;
+        </div>`;
 
-    root.querySelector("[data-tr=\"new\"]").addEventListener("click", _ => {
-        state.composerOpen = !state.composerOpen; _renderCourses(root, board);});
-
-    for (const row of root.querySelectorAll("[data-course-row]"))
-        row.querySelector("[data-tr=\"new-version\"]")?.addEventListener("click", _ => {
-            const code = row.getAttribute("data-course-row");
-            const existing = board.courses.find(c => c.course_code == code);
-            state.draft = _blankCourseDraft();
-            if (existing) {
-                state.draft.code = existing.course_code; state.draft.title = existing.title;
-                state.draft.kind = existing.kind; state.draft.validity_years = existing.validity_years || "";
-                state.draft.jurisdictions = (existing.jurisdictions || []).join(", ");
-                for (const role of existing.recommended_roles || [])
-                    if (role in state.draft.roles) state.draft.roles[role] = true;
-            }
-            state.composerOpen = true; _renderCourses(root, board);
-        });
-
-    if (state.composerOpen) _wireCourseComposer(root, board);
+    root.querySelector('[data-tr="new"]').onclick = () => {
+        state.draft = _blankCourseDraft();
+        _renderCourses(root, board);
+        root.querySelector("#tc-title").focus();
+    };
+    for (const row of root.querySelectorAll("[data-course-row]")) {
+        const button = row.querySelector('[data-tr="new-version"]');
+        button.onclick = async () => {
+            button.disabled = true;
+            const data = await _rest("edit_course", {course_code: row.dataset.courseRow});
+            button.disabled = false;
+            if (!button.isConnected || !data) return;
+            const course = data.course, draft = _blankCourseDraft();
+            for (const role of course.recommended_roles) draft.roles[role] = true;
+            state.draft = {...draft, base: course, code: course.course_code, title: course.title,
+                kind: course.kind, history: data.history, validity_years: course.validity_years ?? "",
+                jurisdictions: course.jurisdictions.join(", "), pass_mark: course.pass_mark ?? draft.pass_mark,
+                modules: course.modules.map(module => ({title: module.title, minutes: module.minutes,
+                    questions: (module.questions || []).map(q => q.type === "text" ?
+                        {type: q.type, text: q.text, answer: q.answer} : ({text: q.text, type: q.type,
+                        options: q.options.map(option => option.text),
+                        answer: q.options.findIndex(option => option.code === q.answer)}))}))};
+            _renderCourses(root, board);
+            root.querySelector("#tc-title").focus();
+        };
+    }
+    if (state.draft) _wireCourseComposer(root, board);
 }
 
 const _courseRow = course => `
@@ -477,39 +485,45 @@ const _blankModule = _ => ({title: "", minutes: 10, questions: []});
 const _blankCourseQuestion = _ => ({text: "", options: ["", ""], answer: 0});
 
 function _courseComposerHtml(draft, board) {
-    const existing = board.courses.find(c => c.course_code == draft.code);
+    const existing = draft.base;
     return `<div class="tr-card">
         <div class="tr-card-top">
-            <div class="grow"><h2 style="font-size:16px">${existing ? `New version of ${states.esc(existing.title)}` : "New course"}</h2>
-                <p class="sm t2">Title, a code, modules, and — for a course with questions — a pass mark.${
-                    existing ? " Modules aren't carried over from the previous version; re-enter them here." : ""}</p></div>
+            <div class="grow"><h2>${existing ? `New version of ${states.esc(existing.title)}` : "Create New Course"}</h2>
+                <p class="sm t2">${existing ? "The current version stays published until you publish your changes." :
+                    "Choose a unique code. Your course will be published as version 1."}</p></div>
             <button class="btn" data-tr="composer-close">Close</button>
         </div>
-
-        <div class="row wrap">
-            <input class="inp grow" id="tc-title" placeholder="Title" value="${states.esc(draft.title)}">
-            <input class="inp" id="tc-code" placeholder="course-code" style="width:170px" value="${states.esc(draft.code)}">
-            <select class="inp" id="tc-kind">${board.kinds.map(kind =>
-                `<option value="${kind}"${draft.kind == kind ? " selected" : ""}>${states.esc(kind)}</option>`).join("")}</select>
-            <input class="inp" id="tc-validity" type="number" min="1" placeholder="certificate validity (years)" style="width:180px" value="${states.esc(draft.validity_years)}">
-            <input class="inp" id="tc-passmark" type="number" min="1" max="100" placeholder="pass mark %" style="width:120px" value="${draft.pass_mark}">
+        ${existing ? `<details><summary>Version history (${draft.history.length})</summary>
+            ${draft.history.map(row => `<p class="sm">v${row.version} · ${states.esc(row.title)} ·
+                ${new Date(row.published_at * 1000).toISOString().slice(0, 10)}${row.version === existing.version ? " · Published" : ""}</p>`).join("")}
+            </details>` : ""}
+        <div class="tc-fields">
+            <label>Course title<input class="inp" id="tc-title" value="${states.esc(draft.title)}"></label>
+            <label>Course code<input class="inp" id="tc-code" placeholder="course-code" ${existing ? "readonly" : ""}
+                value="${states.esc(draft.code)}"></label>
+            <label>Course type<select class="inp" id="tc-kind">${board.kinds.map(kind =>
+                `<option value="${kind}"${draft.kind == kind ? " selected" : ""}>${states.esc(kind)}</option>`).join("")}</select></label>
+            <label>Validity in years<input class="inp" id="tc-validity" type="number" min="1" placeholder="No expiry"
+                value="${states.esc(draft.validity_years)}"></label>
+            <label>Pass mark (%)<input class="inp" id="tc-passmark" type="number" min="1" max="100"
+                value="${draft.pass_mark}"></label>
         </div>
-        <span class="sm t3">Pass mark only matters if a module below has questions — a module with none is read-and-acknowledge.</span>
-
-        <div class="up t3">Audience</div>
-        <input class="inp grow" id="tc-juris" placeholder="Jurisdictions this course satisfies, comma-separated — blank means all" value="${states.esc(draft.jurisdictions)}">
-        <div class="row wrap">
+        <span class="sm t3">The pass mark applies to modules with questions. Reading completes other modules.</span>
+        <label class="tr-band">Applicable jurisdictions
+            <input class="inp" id="tc-juris" placeholder="Comma-separated codes, for example IN, GB"
+                value="${states.esc(draft.jurisdictions)}"></label>
+        <div class="row wrap"><span class="t2 sm">Recommended roles</span>
             ${Object.keys(draft.roles).map(role => `<label class="build-check">
-                <input type="checkbox" id="tc-role-${role}"${draft.roles[role] ? " checked" : ""}> ${role}</label>`).join("")}
+                <input type="checkbox" data-tc-role="${states.esc(role)}"${draft.roles[role] ? " checked" : ""}> ${states.esc(role)}</label>`).join("")}
         </div>
-        <span class="sm t3">Recommended-for roles — an invitation, not an obligation, unlike a jurisdiction match.</span>
+        <span class="sm t3">Leave both fields empty to recommend an optional course to everyone.</span>
 
         ${existing ? `
-        <div class="up t3">This code is already published — v${existing.version}</div>
+        <div class="up t3">Changes to v${existing.version}</div>
         <div class="row wrap">
             <select class="inp" id="tc-invalidates">${board.invalidations.map(inv =>
                 `<option value="${inv}"${draft.invalidates == inv ? " selected" : ""}>${states.esc(inv)}</option>`).join("")}</select>
-            ${draft.invalidates == "major" ? `<input class="inp" id="tc-reissue" type="number" min="0" placeholder="reissue in (days)" style="width:170px" value="${draft.reissue_days}">` : ""}
+            ${draft.invalidates == "major" ? `<input class="inp" id="tc-reissue" type="number" min="1" placeholder="reissue in (days)" style="width:170px" value="${draft.reissue_days}">` : ""}
         </div>
         <span class="sm t3">${draft.invalidates == "none" ?
             "Typo fix — nobody retakes, certificates stay valid." : draft.invalidates == "minor" ?
@@ -521,7 +535,7 @@ function _courseComposerHtml(draft, board) {
         <button class="btn sm" data-tr="add-module">+ Module</button>
 
         <div class="row">
-            <button class="btn pri push" data-tr="publish">Publish…</button>
+            <button class="btn pri push" data-tr="publish">${existing ? "Publish new version" : "Publish course"}</button>
         </div>
     </div>`;
 }
@@ -529,8 +543,11 @@ function _courseComposerHtml(draft, board) {
 function _courseModuleHtml(module, mi) {
     return `<div class="build-section" data-section="${mi}">
         <div class="row wrap">
+            <span class="t2 sm">Module ${mi + 1}</span>
             <input class="inp grow" placeholder="Module title" data-mod-title value="${states.esc(module.title)}">
-            <input class="inp" type="number" min="0" placeholder="minutes" data-mod-minutes value="${module.minutes}" style="width:100px">
+            <label class="row">Minutes <input class="inp" type="number" min="0" data-mod-minutes value="${module.minutes}" style="width:90px"></label>
+            <button class="btn sm" data-move="-1" ${mi ? "" : "disabled"}>Move up</button>
+            <button class="btn sm" data-move="1" ${mi + 1 < state.draft.modules.length ? "" : "disabled"}>Move down</button>
             <button class="btn sm" data-tr="remove-module">Remove module</button>
         </div>
         ${module.questions.map((q, qi) => _courseQuestionHtml(q, mi, qi)).join("")}
@@ -544,23 +561,33 @@ function _courseQuestionHtml(q, mi, qi) {
             <input class="inp grow" placeholder="Question text" data-q-text value="${states.esc(q.text)}">
             <button class="btn sm" data-tr="remove-question">Remove</button>
         </div>
-        <div class="build-opts">
+        ${q.type === "text" ? `<label>Correct answer <input class="inp" data-text-answer value="${states.esc(q.answer)}"></label>` :
+        `<div class="build-opts">
             ${q.options.map((option, oi) => `<div class="row" data-oi="${oi}">
                 <label class="build-check"><input type="radio" name="tc-answer-${mi}-${qi}" data-q-answer${q.answer == oi ? " checked" : ""}> correct</label>
                 <input class="inp grow" placeholder="Option ${String.fromCharCode(97 + oi)}" data-q-opt value="${states.esc(option)}">
                 ${q.options.length > 2 ? `<button class="btn sm" data-tr="remove-option">×</button>` : ""}
             </div>`).join("")}
             <button class="btn sm" data-tr="add-option">+ Option</button>
-        </div>
+        </div>`}
     </div>`;
 }
 
 function _wireCourseComposer(root, board) {
     root.querySelector("[data-tr=\"composer-close\"]").addEventListener("click", _ => {
-        state.composerOpen = false; _renderCourses(root, board);});
+        state.draft = null; _renderCourses(root, board);});
     root.querySelector("#tc-invalidates")?.addEventListener("change", _ => {
         _syncCourseDraft(root); _renderCourses(root, board);});
 
+    for (const button of root.querySelectorAll("[data-move]")) button.onclick = () => {
+        _syncCourseDraft(root);
+        const index = Number(button.closest("[data-section]").dataset.section);
+        const target = index + Number(button.dataset.move), modules = state.draft.modules;
+        if (target < 0 || target >= modules.length) return;
+        modules.splice(target, 0, modules.splice(index, 1)[0]);
+        _renderCourses(root, board);
+        root.querySelectorAll("[data-mod-title]")[target].focus();
+    };
     root.querySelector("[data-tr=\"add-module\"]")?.addEventListener("click", _ => {
         _syncCourseDraft(root); state.draft.modules.push(_blankModule()); _renderCourses(root, board);});
     for (const button of root.querySelectorAll("[data-tr=\"remove-module\"]"))
@@ -602,12 +629,12 @@ function _syncCourseDraft(root) {
     const d = state.draft;
     const field = id => root.querySelector(`#${id}`);
     if (field("tc-title")) d.title = field("tc-title").value;
-    if (field("tc-code")) d.code = field("tc-code").value.trim().toLowerCase();
+    if (!d.base && field("tc-code")) d.code = field("tc-code").value.trim().toLowerCase();
     if (field("tc-kind")) d.kind = field("tc-kind").value;
     if (field("tc-validity")) d.validity_years = field("tc-validity").value;
     if (field("tc-passmark")) d.pass_mark = field("tc-passmark").value;
     if (field("tc-juris")) d.jurisdictions = field("tc-juris").value;
-    for (const role of Object.keys(d.roles)) if (field(`tc-role-${role}`)) d.roles[role] = field(`tc-role-${role}`).checked;
+    for (const input of root.querySelectorAll("[data-tc-role]")) d.roles[input.dataset.tcRole] = input.checked;
     if (field("tc-invalidates")) d.invalidates = field("tc-invalidates").value;
     if (field("tc-reissue")) d.reissue_days = field("tc-reissue").value;
 
@@ -620,6 +647,7 @@ function _syncCourseDraft(root) {
             const q = module.questions[Number(qEl.getAttribute("data-qi"))];
             if (!q) continue;
             q.text = qEl.querySelector("[data-q-text]")?.value ?? q.text;
+            if (q.type === "text") q.answer = qEl.querySelector("[data-text-answer]").value;
             for (const optEl of qEl.querySelectorAll("[data-oi]")) {
                 const oi = Number(optEl.getAttribute("data-oi"));
                 const input = optEl.querySelector("[data-q-opt]");
@@ -638,45 +666,56 @@ async function _doCoursePublish(root, board) {
         states.toast({message: "The code must be lowercase letters, digits and dashes (2-64)."}); return;}
     if (!d.modules.length) {states.toast({message: "A course needs at least one module."}); return;}
 
-    const modules = d.modules.map((module, mi) => {
-        const minutes = Number(module.minutes);
-        const built = {id: `m${mi + 1}`, title: module.title.trim() || `Module ${mi + 1}`,
-            minutes: Number.isInteger(minutes) && minutes >= 0 ? minutes : 0};
-        const questions = module.questions.filter(q => q.text.trim());
-        if (questions.length) built.questions = questions.map((q, qi) => {
-            // resolve the answer's code before filtering blanks out — filtering
-            // shifts array indices, so looking answer up by index afterwards
-            // would silently point at the wrong option once any earlier option
-            // in the list is blank
-            const mapped = q.options.map((text, oi) => ({code: String.fromCharCode(97 + oi), text: text.trim()}));
-            const answerCode = mapped[q.answer]?.code;
-            const options = mapped.filter(option => option.text);
-            return {id: `m${mi + 1}q${qi + 1}`, text: q.text.trim(), type: "choice", options,
-                answer: options.some(option => option.code == answerCode) ? answerCode : options[0]?.code};
-        });
-        return built;
-    });
-    const hasQuestions = modules.some(module => (module.questions || []).length);
-    const passMark = Number(d.pass_mark);
-    if (hasQuestions && (!Number.isInteger(passMark) || passMark < 1 || passMark > 100)) {
-        states.toast({message: "A course with questions needs a pass mark between 1 and 100."}); return;
+    const fail = message => states.toast({message});
+    if (!d.base && board.courses.some(course => course.course_code === d.code))
+        return fail("That course code is already in use. Choose a different code or select New version.");
+    const positive = value => Number.isSafeInteger(Number(value)) && Number(value) > 0;
+    if (d.validity_years && !positive(d.validity_years)) return fail("Validity must be a whole number of years.");
+    if (d.invalidates === "major" && !positive(d.reissue_days)) return fail("Enter a positive number of days.");
+    const modules = [];
+    for (const module of d.modules) {
+        const id = `m${modules.length + 1}`, minutes = Number(module.minutes);
+        if (!module.title.trim()) return fail("Enter a title for each module.");
+        if (module.minutes === "" || !Number.isSafeInteger(minutes) || minutes < 0)
+            return fail("Enter a whole number of minutes for each module.");
+        const questions = [];
+        for (const q of module.questions) {
+            if (q.type === "text") {
+                if (!q.text.trim() || !q.answer.trim()) return fail("Complete the question and correct answer.");
+                questions.push({id: `${id}q${questions.length + 1}`, type: q.type, text: q.text.trim(), answer: q.answer.trim()});
+                continue;
+            }
+            if (!q.text.trim() || q.options.length < 2 || q.options.some(text => !text.trim()) || !q.options[q.answer])
+                return fail("Complete each question, its options and its correct answer.");
+            const options = q.options.map((text, index) => ({code: String.fromCharCode(97 + index), text: text.trim()}));
+            questions.push({id: `${id}q${questions.length + 1}`, text: q.text.trim(), type: q.type || "choice",
+                options, answer: options[q.answer].code});
+        }
+        modules.push({id, title: module.title.trim(), minutes, questions});
     }
-
-    const request = {course_code: d.code, title: d.title.trim(), kind: d.kind, modules,
-        jurisdictions: d.jurisdictions.split(",").map(j => j.trim()).filter(Boolean),
+    const hasQuestions = modules.some(module => module.questions.length);
+    const passMark = Number(d.pass_mark);
+    if (hasQuestions && (!positive(passMark) || passMark > 100))
+        return fail("A course with questions needs a pass mark between 1 and 100.");
+    const request = {mode: d.base ? "version" : "create", course_code: d.code, title: d.title.trim(), kind: d.kind, modules,
+        jurisdictions: [...new Set(d.jurisdictions.split(",").map(j => j.trim()).filter(Boolean))],
         recommended_roles: Object.entries(d.roles).filter(([, on]) => on).map(([role]) => role)};
     if (d.validity_years) request.validity_years = Number(d.validity_years);
     if (hasQuestions) request.pass_mark = passMark;
-    if (board.courses.some(c => c.course_code == d.code)) {
+    if (d.base) {
+        request.base_version_id = d.base.course_version_id;
         request.invalidates = d.invalidates;
-        if (d.invalidates == "major") request.reissue_days = Number(d.reissue_days) || 30;
+        if (d.invalidates == "major") request.reissue_days = Number(d.reissue_days);
     }
 
+    const publish = root.querySelector('[data-tr="publish"]');
+    publish.disabled = true;
     const response = await _rest("publish", request);
-    if (!response) return;
+    publish.disabled = false;
+    if (!response || !publish.isConnected) return;
     states.toast({message: `Published — v${response.version}.${response.reassigned ?
         ` ${response.reassigned} live assignment${response.reassigned == 1 ? "" : "s"} reissued.` : ""}`, ms: 9000});
-    state.draft = null; state.composerOpen = false;
+    state.draft = null;
     await _courses(root);
 }
 
@@ -686,8 +725,11 @@ async function _rest(op, extra={}) {
     let response;
     try {
         const url = `${APP_CONSTANTS.API_PATH}/${API_TRAINING}`, req = {op, ..._me(), ...extra};
-        response = op == "catalogue" ? await apiman.rest({url, type: "GET", req, sendToken: true,
-            sendErrResp: true, timeout: 20000}) : await apiman.rest(url, "GET", req, true);
+        if (op === "publish") response = await apiman.rest({url: url + "post", type: "POST", req,
+            sendToken: true, sendErrResp: true, timeout: 30000});
+        else if (["catalogue", "edit_course", "manage_list"].includes(op))
+            response = await apiman.rest({url, type: "GET", req, sendToken: true, sendErrResp: true, timeout: 20000});
+        else response = await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`Training op ${op} failed: ${err}`);}
     if (!response?.result) {states.toast({message: response?.reason || "The training service did not respond.", ms: 8000}); return null;}
     return response;

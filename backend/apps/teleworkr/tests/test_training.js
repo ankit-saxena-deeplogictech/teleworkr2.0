@@ -15,6 +15,7 @@ const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const training = require(`${TELEWORKR_CONSTANTS.LIBDIR}/training.js`);
+const trainingapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/training.js`);
 
 let passed = 0, failed = 0;
 
@@ -61,6 +62,7 @@ exports.runTestsAsync = async function(argv) {
         await _testReissue(w);
         await _testManageList(w);
         await _testCatalogueProgress(w);
+        await _testCourseEditor(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  training tests threw: ${err}\n`); LOG.error(`Training tests threw: ${err.stack}`);
     } finally {
@@ -91,6 +93,7 @@ async function _testPublishAndVersioning(w) {
     _check("publishing v1 returns version 1", v1.version == 1 && v1.reassigned == 0, JSON.stringify(v1));
 
     const v2 = await training.publishCourseAsync({org_id: w.org_id, actor_person_id: w.carol,
+        mode: "version", base_version_id: v1.course_version_id,
         course_code: "hcd", title: "Handling client data", kind: "statutory",
         modules: _modules(), pass_mark: 80, validity_years: 1, invalidates: "minor"});
     _check("a minor republish supersedes without reassigning",
@@ -177,7 +180,7 @@ async function _testCatalogueProgress(w) {
     const course = {org_id: w.org_id, actor_person_id: w.carol, course_code: "open",
         title: "Open workshop", kind: "optional", modules: [
             {id: "first", title: "First", minutes: 3}, {id: "last", title: "Last", minutes: 7}]};
-    await training.publishCourseAsync(course);
+    const original = await training.publishCourseAsync(course);
     const catalogue = person_id => training.catalogueForPersonAsync(w.org_id, person_id);
     const open = response => response.recommended.find(row => row.course_code == "open");
     let row = open(await catalogue(w.alice));
@@ -205,7 +208,8 @@ async function _testCatalogueProgress(w) {
         !("score" in row) && !("answers" in row));
 
     await training.startModuleAsync(w.org_id, w.erin, "open", "first");
-    await training.publishCourseAsync({...course, invalidates: "minor", title: "Updated workshop",
+    await training.publishCourseAsync({...course, mode: "version", base_version_id: original.course_version_id,
+        invalidates: "minor", title: "Updated workshop",
         jurisdictions: ["IN"], modules: [{id: "first", title: "New first", minutes: 6}]});
     const pinned = open(await catalogue(w.erin));
     const detail = await training.courseDetailAsync(w.org_id, w.erin, "open");
@@ -355,7 +359,9 @@ async function _testReissue(w) {
     await training.assignCourseAsync({org_id: w.org_id, actor_person_id: w.bob,
         subject_person_id: w.erin, course_code: "hcd", due_date: _inDays(20),
         reason: "statutory", source_rule: "Statutory, India, refreshed annually"});
+    const {course} = await training.editCourseAsync(w.org_id, w.carol, "hcd");
     const result = await training.publishCourseAsync({org_id: w.org_id, actor_person_id: w.carol,
+        mode: "version", base_version_id: course.course_version_id,
         course_code: "hcd", title: "Handling client data", kind: "statutory",
         modules: _modules(), pass_mark: 80, validity_years: 1, invalidates: "major"});
     _check("the major republish reissued the live assignment with a fresh due date and a reason",
@@ -390,6 +396,75 @@ async function _testManageList(w) {
     const optional = board.courses.find(c => c.course_code == "facilitation");
     _check("an unassigned optional course reports zero, not a missing field",
         optional?.assigned === 0, JSON.stringify(optional));
+}
+
+/** Creation and revision are separate operations, even on a stale editor. */
+async function _testCourseEditor(w) {
+    LOG.console("\n course editor and publication guards\n");
+    const call = (op, data, who = "carol") => trainingapi.doService({
+        op, org: w.org_id, id: `${who}.${w.stamp}@example.invalid`, ...data});
+    const draft = {mode: "create", course_code: "editor-test", title: "  Client records  ",
+        kind: "optional", modules: _modules().reverse(), pass_mark: 85, validity_years: 2,
+        jurisdictions: [" IN ", "GB"], recommended_roles: ["employee"]};
+    const first = await call("publish", draft);
+    _check("the create operation publishes an independent first version",
+        first.result && first.version == 1 && first.course_version_id && first.reassigned == 0, JSON.stringify(first));
+    const code = {course_code: draft.course_code};
+    const denied = await call("edit_course", code, "alice");
+    _check("a learner cannot read the publisher definition or keys", !denied.result && !denied.course);
+    const learner = await call("course", code, "alice");
+    _check("learner detail still withholds the grading key",
+        learner.result && !("answer" in learner.modules[0].questions[0]));
+    const edit = await call("edit_course", code);
+    const course = edit.course;
+    _check("the editor loads the original order, keys, course settings and history",
+        edit.result && course.course_version_id == first.course_version_id && course.version == 1 &&
+        course.title == "Client records" && course.modules.map(item => item.id).join() == "m2,m1" &&
+        course.modules[0].questions[1].answer == "a" && course.pass_mark == 85 && course.validity_years == 2 &&
+        course.jurisdictions.join() == "IN,GB" && course.recommended_roles.join() == "employee" &&
+        edit.history.length == 1 && edit.history[0].published_at);
+
+    const duplicate = await call("publish", draft);
+    const legacy = await call("publish", {...draft, mode: undefined});
+    _check("a duplicate code never turns a new course into a revision",
+        !duplicate.result && !legacy.result && /already in use/.test(duplicate.reason));
+    const revision = {...draft, mode: "version", base_version_id: first.course_version_id,
+        title: "Updated client records", modules: _modules(), invalidates: "minor"};
+    const missing = await call("publish", {...revision, base_version_id: undefined});
+    const mismatched = await call("publish", {...revision, course_code: "hcd"});
+    const unknown = await call("publish", {...revision, course_code: "absent"});
+    _check("a revision requires the matching published course and base version",
+        !missing.result && !mismatched.result && !unknown.result);
+    const second = await call("publish", revision);
+    const stale = await call("publish", {...revision, title: "Stale draft"});
+    _check("only the first concurrent editor can publish from a shared base",
+        second.result && second.version == 2 && !stale.result && /changed/.test(stale.reason));
+    const updated = await call("edit_course", code);
+    const [previous] = await dblayer.getQueryOrThrow(
+        "SELECT title, modules, status FROM course_version WHERE org_id=? AND course_version_id=?",
+        [w.org_id, first.course_version_id]);
+    _check("publishing preserves the prior contents and exposes a newest-first history",
+        updated.course.course_version_id == second.course_version_id && updated.course.modules[0].id == "m1" &&
+        updated.history.map(row => row.version).join() == "2,1" && updated.history[1].title == course.title &&
+        previous.status == "superseded" && previous.title == course.title &&
+        previous.modules == JSON.stringify(course.modules));
+    const independent = await call("edit_course", {course_code: "hcd"});
+    _check("other published content and history are unaffected",
+        independent.course.version == 3 && independent.history.length == 3 &&
+        independent.course.title == "Handling client data");
+
+    const badQuestion = changes => [{...draft.modules[0],
+        questions: [{...draft.modules[0].questions[0], ...changes}]}];
+    for (const [label, changes] of [
+        ["blank course title", {title: " "}], ["blank module title", {modules: [{id: "m1", title: " ", minutes: 2}]}],
+        ["missing question text", {modules: badQuestion({text: " "})}],
+        ["empty choice", {modules: badQuestion({options: [{code: "a", text: " "}, {code: "b", text: "B"}]})}],
+        ["unknown answer", {modules: badQuestion({answer: "z"})}],
+        ["invalid pass mark", {pass_mark: 101}], ["invalid validity", {validity_years: 0}],
+        ["invalid jurisdictions", {jurisdictions: "IN"}], ["empty role", {recommended_roles: [" "]}],
+        ["invalid reissue days", {reissue_days: 0}], ["invalid mode", {mode: "replace"}]
+    ]) await _checkThrows(label, _ => training.publishCourseAsync({...draft, org_id: w.org_id,
+        actor_person_id: w.carol, course_code: "invalid-course", ...changes}));
 }
 
 async function _buildWorld() {

@@ -68,29 +68,38 @@ const _uuid = _ => serverutils.generateUUID(false);
  *
  * @param {object} request {org_id, actor_person_id, course_code, title, kind,
  *      modules, pass_mark, validity_years, jurisdictions, recommended_roles,
- *      invalidates, reissue_days}
- * @returns {object} {course_version, version, reassigned}
+ *      mode ("create" or "version"), base_version_id, invalidates, reissue_days}
+ * @returns {object} {course_version_id, version, reassigned, invalidates}
  */
 exports.publishCourseAsync = async function(request) {
     const course = _validateCourse(request);
-    const invalidates = INVALIDATIONS.includes(request.invalidates) ? request.invalidates : "none";
-    const reissueDays = Number.isInteger(request.reissue_days) ? request.reissue_days : 30;
+    const {mode = "create", base_version_id, invalidates = "none", reissue_days: reissueDays = 30} = request;
+    if (!["create", "version"].includes(mode)) throw new Error("Choose create or version to publish a course.");
+    if (!INVALIDATIONS.includes(invalidates)) throw new Error("Choose a valid course invalidation policy.");
+    if (mode == "create" && (base_version_id != null || invalidates != "none"))
+        throw new Error("Only a new version can replace an existing course.");
+    if (!Number.isInteger(reissueDays) || reissueDays < 1 || Date.now() + reissueDays*86400000 >= Date.UTC(10000, 0))
+        throw new Error("Reissue days must be a positive whole number with a valid due date.");
 
     return await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "training.publish",
         audit: {action: "training.course_published", object_type: "course",
             object_ref: request.course_code,
-            detail: {title: course.title, kind: course.kind, modules: course.modules.length,
+            detail: {mode, base_version_id, title: course.title, kind: course.kind, modules: course.modules.length,
                 invalidates}},
 
         action: async exec => {
-            const current = await exec.getQuery(
-                "SELECT * FROM course_pointer WHERE org_id=? AND course_code=?",
-                [request.org_id, request.course_code]);
+            // Check intent on the same transaction as publication. A stale
+            // editor or a second create must never silently advance the pointer.
+            const current = await _pointerAsync(exec, request.org_id, request.course_code);
             const versions = await exec.getQuery(
                 "SELECT MAX(version) AS max FROM course_version WHERE org_id=? AND course_code=?",
                 [request.org_id, request.course_code]);
+            if (mode == "create" && (current || versions[0].max != null))
+                throw new Error("This course code is already in use. Choose another code or open the existing course.");
+            if (mode == "version" && (!current || !base_version_id || current.course_version_id !== base_version_id))
+                throw new Error("The original course version is missing or has changed. Reopen the latest version.");
             const versionNumber = (versions[0].max || 0) + 1;
 
             const version = {course_version_id: _uuid(), org_id: request.org_id,
@@ -111,9 +120,9 @@ exports.publishCourseAsync = async function(request) {
                     version.validity_years, version.jurisdictions, version.recommended_roles,
                     version.invalidates, version.published_at, version.published_by,
                     version.created_at, version.created_by]);
-            if (current.length) await exec.runCmd(
+            if (current) await exec.runCmd(
                 "UPDATE course_version SET status='superseded' WHERE course_version_id=?",
-                [current[0].course_version_id]);
+                [current.course_version_id]);
             await exec.runCmd(
                 `INSERT INTO course_pointer (org_id, course_code, course_version_id, updated_at)
                     VALUES (?,?,?,?)
@@ -209,10 +218,7 @@ exports.assignCourseAsync = async function(request) {
  * @returns {object} {courses: [...], kinds, invalidations}
  */
 exports.courseManageListAsync = async function(org_id, actor_person_id) {
-    const grants = await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "training.publish"});
-    if (!grants.length) throw Object.assign(
-        new Error("training.publish is required to manage courses."),
-        {decision: {reason: "training.publish is required to manage courses."}});
+    await permissions.requireAsync({org_id, actor_person_id, capability: "training.publish"});
 
     const versions = await dblayer.getQueryOrThrow(
         `SELECT v.* FROM course_pointer p JOIN course_version v ON v.course_version_id = p.course_version_id
@@ -225,6 +231,23 @@ exports.courseManageListAsync = async function(org_id, actor_person_id) {
     const courses = versions.map(version => ({..._versionCard(version),
         invalidates: version.invalidates, assigned: assignedByCode[version.course_code] || 0}));
     return {courses, kinds: COURSE_KINDS, invalidations: INVALIDATIONS};
+}
+
+/** Only a publisher can read the original question keys for editing. */
+exports.editCourseAsync = async function(org_id, actor_person_id, course_code) {
+    await permissions.requireAsync({org_id, actor_person_id, capability: "training.publish"});
+    _assertCourseCode(course_code);
+    const [version] = await dblayer.getQueryOrThrow(
+        `SELECT v.* FROM course_pointer p JOIN course_version v ON v.course_version_id=p.course_version_id
+            AND v.org_id=p.org_id AND v.course_code=p.course_code
+            WHERE p.org_id=? AND p.course_code=? AND v.status='published'`, [org_id, course_code]);
+    if (!version) throw new Error("No published course with that code was found.");
+    const history = await dblayer.getQueryOrThrow(
+        `SELECT version, title, published_at FROM course_version
+            WHERE org_id=? AND course_code=? AND version<=? AND status IN ('published', 'superseded')
+            ORDER BY version DESC`, [org_id, course_code, version.version]);
+    return {course: {..._versionCard(version), course_version_id: version.course_version_id,
+        modules: JSON.parse(version.modules)}, history};
 }
 
 // ---------------------------------------------------------------------------
@@ -665,37 +688,73 @@ exports.trackingAsync = async function(request) {
 // internals
 // ---------------------------------------------------------------------------
 
-function _validateCourse(request) {
-    if (!request?.title || typeof request.title != "string") throw new Error("A course needs a title.");
-    if (!request.course_code || !/^[a-z0-9-]{2,64}$/.test(request.course_code)) throw new Error(
+function _assertCourseCode(code) {
+    if (typeof code != "string" || !/^[a-z0-9-]{2,64}$/.test(code)) throw new Error(
         "course_code must be lowercase letters, digits and dashes (2-64).");
+}
+
+function _requiredText(value, label) {
+    if (typeof value != "string" || !value.trim()) throw new Error(`${label} is required.`);
+    return value.trim();
+}
+
+function _courseTargets(values = [], label) {
+    if (!Array.isArray(values)) throw new Error(`${label} must be an array of names.`);
+    return [...new Set(values.map(value => _requiredText(value, label)))];
+}
+
+function _courseQuestion(question, ids) {
+    const id = _requiredText(question?.id, "Question id");
+    if (ids.has(id)) throw new Error(`Duplicate question id ${id}.`);
+    ids.add(id);
+    const text = _requiredText(question.text, "Question text");
+    const answer = _requiredText(question.answer, "Correct answer");
+    const type = question.type ?? "choice";
+    if (type == "text") return {id, type, text, answer};
+    if (!["choice", "scale"].includes(type)) throw new Error(`Unknown question type for ${id}.`);
+    if (!Array.isArray(question.options) || question.options.length < 2)
+        throw new Error(`Question ${id} needs at least two options.`);
+    const codes = new Set();
+    const options = question.options.map(option => {
+        const code = _requiredText(option?.code, "Option code");
+        if (codes.has(code)) throw new Error(`Duplicate option code in question ${id}.`);
+        codes.add(code);
+        return {code, text: _requiredText(option.text, "Option text")};
+    });
+    if (!codes.has(answer)) throw new Error(`Question ${id} has no option matching its answer.`);
+    return {id, type, text, options, answer};
+}
+
+function _validateCourse(request) {
+    const title = _requiredText(request?.title, "Course title");
+    _assertCourseCode(request.course_code);
     if (!COURSE_KINDS.includes(request.kind)) throw new Error(
         `kind must be one of ${COURSE_KINDS.join(", ")}.`);
-    const modules = request.modules;
-    if (!Array.isArray(modules) || !modules.length) throw new Error("A course needs at least one module.");
+    if (!Array.isArray(request.modules) || !request.modules.length) throw new Error("A course needs at least one module.");
     const ids = new Set();
-    for (const module of modules) {
-        if (!module?.id || !module?.title) throw new Error("Every module needs an id and a title.");
-        if (ids.has(module.id)) throw new Error(`Duplicate module id ${module.id}.`);
-        ids.add(module.id);
+    const modules = request.modules.map(module => {
+        const id = _requiredText(module?.id, "Module id");
+        if (ids.has(id)) throw new Error(`Duplicate module id ${id}.`);
+        ids.add(id);
         if (!Number.isInteger(module.minutes) || module.minutes < 0) throw new Error(
             `Module ${module.id} needs a non-negative integer minutes estimate.`);
-        for (const question of (module.questions || [])) {
-            if (!question?.id || !question?.text) throw new Error(`Module ${module.id} has a question without id or text.`);
-            if (question.type == "choice" && (!Array.isArray(question.options) || question.options.length < 2))
-                throw new Error(`Question ${question.id} in ${module.id} needs at least two options.`);
-            if (question.type == "choice" && !question.options.some(o => o.code === question.answer))
-                throw new Error(`Question ${question.id} in ${module.id} has no option matching its answer.`);
-        }
-    }
-    const hasQuestions = modules.some(module => (module.questions || []).length);
+        const questions = module.questions === undefined ? [] : module.questions;
+        if (!Array.isArray(questions)) throw new Error(`Module ${id} needs a list of questions.`);
+        const questionIds = new Set();
+        return {...module, id, title: _requiredText(module.title, "Module title"),
+            questions: questions.map(question => _courseQuestion(question, questionIds))};
+    });
+    const hasQuestions = modules.some(module => module.questions.length);
     if (hasQuestions && (!Number.isInteger(request.pass_mark) || request.pass_mark < 1 || request.pass_mark > 100))
         throw new Error("A course with questions needs a pass_mark between 1 and 100.");
-    if (!hasQuestions) request.pass_mark = null;      // read-and-acknowledge: completing is the pass
     if (request.validity_years !== undefined && request.validity_years !== null &&
-        (!Number.isInteger(request.validity_years) || request.validity_years < 1))
+        (!Number.isInteger(request.validity_years) || request.validity_years < 1 ||
+            Date.now() + request.validity_years*365*86400000 >= Date.UTC(10000, 0)))
         throw new Error("validity_years, when set, must be a positive integer.");
-    return request;
+    return {title, modules, kind: request.kind, validity_years: request.validity_years,
+        pass_mark: hasQuestions ? request.pass_mark : null,
+        jurisdictions: _courseTargets(request.jurisdictions, "Jurisdictions"),
+        recommended_roles: _courseTargets(request.recommended_roles, "Recommended roles")};
 }
 
 function _assertISODate(date, label="date") {

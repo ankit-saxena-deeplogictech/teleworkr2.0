@@ -15,6 +15,7 @@
  *  op - assign          - P6: manual assignment with a visible reason
  *  op - publish         - P1/P6: publish or supersede a course version
  *  op - manage_list     - P1: every course the org has published, for the owner
+ *  op - edit_course     - P1: the published definition and history, for publishers
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
@@ -85,6 +86,8 @@ exports.doService = async jsonReq => {
             case "publish": {
                 const result = await training.publishCourseAsync({
                     org_id: jsonReq.org, actor_person_id: actor.person_id,
+                    mode: jsonReq.mode === undefined ? "create" : jsonReq.mode,
+                    base_version_id: jsonReq.base_version_id,
                     course_code: jsonReq.course_code, title: jsonReq.title, kind: jsonReq.kind,
                     modules: jsonReq.modules, pass_mark: jsonReq.pass_mark,
                     validity_years: jsonReq.validity_years, jurisdictions: jsonReq.jurisdictions,
@@ -94,6 +97,10 @@ exports.doService = async jsonReq => {
             }
             case "manage_list": {
                 const result = await training.courseManageListAsync(jsonReq.org, actor.person_id);
+                return {...CONSTANTS.TRUE_RESULT, ...result};
+            }
+            case "edit_course": {
+                const result = await training.editCourseAsync(jsonReq.org, actor.person_id, jsonReq.course_code);
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             default: return CONSTANTS.FALSE_RESULT;
@@ -111,7 +118,7 @@ const _actorAsync = async jsonReq => {
 }
 
 const OPS = ["verify", "catalogue", "course", "start_module", "save_attempt", "complete_module",
-    "pass_course", "certificates", "export_record", "track", "assign", "publish", "manage_list"];
+    "pass_course", "certificates", "export_record", "track", "assign", "publish", "manage_list", "edit_course"];
 
 const validateRequest = jsonReq => jsonReq && OPS.includes(jsonReq.op) &&
     (jsonReq.op == "verify" ? jsonReq.code : jsonReq.id && jsonReq.org);
