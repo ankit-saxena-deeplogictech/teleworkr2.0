@@ -48,6 +48,7 @@ exports.runTestsAsync = async function(argv) {
         await _testRamping(w);
         await _testReports(w);
         await _testAPI(w);
+        await _testSprint(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  workload tests threw: ${err}\n`); LOG.error(`Workload tests threw: ${err.stack}`);
     } finally {
@@ -166,6 +167,50 @@ async function _testAPI(w) {
 // world and cleanup
 // ---------------------------------------------------------------------------
 
+async function _testSprint(w) {
+    const board = (from=FROM, to=TO) => workload.teamCapacityAsync(w.org_id, w.bob, from, to);
+    const meetings = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetings.js`);
+    for (const [date, start, end] of [[FROM,8,10], [FROM,9,11], [FROM,19,20], ["2026-06-03",9,15]]) {
+        const epoch = Date.parse(date)/1000;
+        await meetings.createAsync({org_id: w.org_id, owner_person_id: w.bob, title: "Planning",
+            starts_at: epoch+start*3600, ends_at: epoch+end*3600, attendee_person_ids: [w.alice]});
+    }
+    const alice = (await board()).people.find(p => p.person_id == w.alice);
+    _check("meetings are clipped to work hours, merged and excluded on leave days",
+        alice.meeting_seconds == 7200 && alice.declared_seconds == 40*3600 && alice.capacity_seconds == 30*3600);
+    _check("the board labels approved leave dates and unknown estimates",
+        alice.leave_dates.join() == "2026-06-03" && alice.unestimated_count == 1 && alice.remaining_seconds === null);
+    const away = (await board("2026-06-03","2026-06-03")).people.find(p => p.person_id == w.alice);
+    _check("full leave has zero capacity rather than missing hours", away.capacity_seconds === 0 && away.flag == "over_capacity");
+    await _checkThrows("a reversed sprint is refused", () => board(TO, FROM));
+    await _checkThrows("an invalid calendar date is refused", () => board("2026-02-30", FROM));
+    await _checkThrows("unbounded periods are refused", () => board(FROM, "2027-01-01"));
+
+    await windows.setWindowAsync({org_id: w.org_id, person_id: w.carol, timezone: "Etc/UTC",
+        start_minute: 540, end_minute: 1020, days: [1,2,3,4,5], valid_from: "2026-01-01"});
+    await dblayer.runCmdOrThrow("UPDATE task SET due_date=? WHERE org_id=? AND assignee_person_id=?",
+        ["2026-07-01", w.org_id, w.carol]);
+    const carol = async () => (await board()).people.find(p => p.person_id == w.carol);
+    const free = await carol();
+    _check("out-of-period tasks do not consume capacity", free.flag == "nothing_scheduled" &&
+        free.committed_seconds === 0 && free.remaining_seconds == 40*3600);
+    const task = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.bob,
+        title: "Review", assignee_person_id: w.carol, due_date: TO});
+    const unknown = await carol();
+    await _checkThrows("a negative estimate is refused", () => tasks.updateTaskAsync({org_id: w.org_id,
+        actor_person_id: w.bob, task_ref: task.task_ref, changes: {estimate_minutes: -1}}));
+    _check("unestimated work is distinct from an empty schedule",
+        unknown.no_estimates && unknown.committed_seconds === null && !unknown.flag);
+    await tasks.updateTaskAsync({org_id: w.org_id, actor_person_id: w.bob,
+        task_ref: task.task_ref, changes: {estimate_minutes: 90}});
+    const estimated = await carol();
+    _check("remaining hours subtract commitments in the period",
+        estimated.remaining_seconds == 38.5*3600 && estimated.flag == "room_for_more");
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.bob, effect: "deny",
+        capability: "workload.read", scope_type: "direct_reports", granted_by: "system"});
+    await _checkThrows("a deny overrides the role's grant", () => board());
+}
+
 async function _buildWorld() {
     const stamp = Date.now();
     const org = await spine.createOrgAsync({name: `Workload test ${stamp}`, home_jurisdiction: "GB"});
@@ -247,7 +292,7 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["task_relation", "task_event", "task", "leave_request", "timesheet_entry",
+    for (const table of ["meeting", "notification", "task_relation", "task_event", "task", "leave_request", "timesheet_entry",
         "time_entry_event", "timesheet", "working_window", "role_capability", "role", "capability_grant",
         "employment"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);

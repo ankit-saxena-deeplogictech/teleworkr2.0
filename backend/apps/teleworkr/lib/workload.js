@@ -1,21 +1,7 @@
 /**
- * H1/H2 — the lead's view: a named per-person capacity board, and the
- * aggregate reports built from the same inputs. Capacity is declared hours
- * minus leave; committed is the open work already assigned. Neither number
- * is invented where the input doesn't exist — an undeclared window or a
- * task with no estimate says so, never a fabricated zero (H1's own States
- * line).
- *
- * The wireframe's fuller H1/H2 also wants a meetings time-split and a
- * recurring-meeting-cost report — no calendar-event entity exists anywhere
- * in this app (see dayboard.js's own module note), so neither is built.
- * Working-time compliance is likewise absent — C6 guardrails are themselves
- * deliberately absent (see time.js's own header) — so H2 carries three
- * reports, not five.
- *
- * The cohort is always the actor's own direct reports — the same answer
- * wellbeing.js's teamLoadAsync already gives for the identical SCOPES.TEAM
- * scope_ref limitation, reused rather than re-solved a third time.
+ * H1 capacity subtracts approved leave and scheduled meetings from each
+ * declared shift. Remaining time also accounts for open work in the sprint.
+ * H2 uses declared time less leave as its denominator, including meeting time.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
@@ -35,82 +21,112 @@ const _nextDay = iso => {const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.
 
 async function _cohortAsync(org_id, actor_person_id) {
     const grants = await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "workload.read"});
-    if (!grants.length) throw new Error("workload.read is required to read the team board.");
-    return await spine.directReportsAsOfAsync(org_id, actor_person_id);
+    if (grants.some(g => g.effect == "deny") || !grants.some(g => g.effect == "allow" && g.scope_type == "direct_reports"))
+        throw new Error("workload.read is required to read the team board.");
+    return (await spine.directReportsAsOfAsync(org_id, actor_person_id))
+        .filter(p => ["active","probation","notice"].includes(p.status));
 }
 
-/** The window's declared duration on a date, in seconds — a wrap (night-shift) window included. */
-function _windowSeconds(window) {
-    const minutes = window.end_minute <= window.start_minute ?
-        (1440 - window.start_minute + window.end_minute) : (window.end_minute - window.start_minute);
-    return minutes * 60;
-}
-
-/** Capacity over a range: declared-window seconds on workdays, minus days covered by approved leave. */
-async function _capacityForRangeAsync(org_id, person_id, from_date, to_date) {
-    const leaveRows = await leave.approvedLeaveForAsync(org_id, [person_id], from_date, to_date);
-    const leaveDates = new Set();
-    for (const row of leaveRows)
-        for (let d = row.from_date < from_date ? from_date : row.from_date;
-            d <= (row.to_date > to_date ? to_date : row.to_date); d = _nextDay(d)) leaveDates.add(d);
-
-    let capacitySeconds = 0, leaveDays = 0, everDeclared = false;
-    for (let d = from_date; d <= to_date; d = _nextDay(d)) {
-        if (leaveDates.has(d)) {leaveDays++; continue;}
-        const availability = await windows.availabilityForDateAsync(org_id, person_id, d);
-        if (availability.window) everDeclared = true;
-        if (availability.window && availability.workday) capacitySeconds += _windowSeconds(availability.window);
+// Use a single range query, including meetings crossing midnight. Return
+// intervals only, never meeting titles or other attendees, to the calculation.
+async function _meetingSpansAsync(org_id, from_date, to_date) {
+    const rows = await dblayer.getQueryOrThrow(
+        `SELECT owner_person_id, attendees, starts_at, ends_at FROM meeting
+         WHERE org_id=? AND status='scheduled' AND ends_at>? AND starts_at<? ORDER BY starts_at`,
+        [org_id, Date.parse(_addDays(from_date, -1))/1000, Date.parse(_addDays(to_date, 3))/1000]);
+    const byPerson = new Map();
+    for (const row of rows) {
+        for (const id of new Set([row.owner_person_id, ...JSON.parse(row.attendees)])) {
+            if (!byPerson.has(id)) byPerson.set(id, []);
+            byPerson.get(id).push([row.starts_at, row.ends_at]);
+        }
     }
-    return {capacity_seconds: everDeclared ? capacitySeconds : null, leave_days: leaveDays};
+    return byPerson;
 }
 
-/** Committed hours: the open work already assigned — sum of estimates, honest-null when none carry one. */
-async function _committedForPersonAsync(org_id, actor_person_id, person_id) {
-    const response = await tasks.listTasksAsync({org_id, actor_person_id,
-        filters: {assignee_person_id: person_id}, page_size: 200});
-    const open = response.rows.filter(task => task.status != "done");
-    const withEstimate = open.filter(task => task.estimate_minutes != null);
-    if (!withEstimate.length) return {committed_seconds: null, no_estimates: true};
-    return {committed_seconds: withEstimate.reduce((sum, task) => sum + task.estimate_minutes*60, 0), no_estimates: false};
+function _overlapSeconds(meetings, span) {
+    let busy = 0, cursor = span.start_epoch;
+    for (const [start, end] of meetings) {
+        if (start >= span.end_epoch) break;
+        busy += Math.max(0, Math.min(end, span.end_epoch) - Math.max(start, cursor));
+        cursor = Math.max(cursor, end);
+    }
+    return busy;
 }
 
-function _flagFor(committed_seconds, capacity_seconds, ramping) {
-    if (ramping || committed_seconds == null || capacity_seconds == null || capacity_seconds == 0) return null;
-    const ratio = committed_seconds / capacity_seconds;
-    if (ratio > 1) return "over_capacity";
-    if (ratio < ROOM_FOR_MORE_RATIO * 0.25) return "nothing_scheduled";
-    if (ratio < ROOM_FOR_MORE_RATIO) return "room_for_more";
-    return null;
+async function _capacityForRangeAsync(org_id, person_id, from_date, to_date, meetings=[]) {
+    const leaveRows = await leave.approvedLeaveForAsync(org_id, [person_id], from_date, to_date);
+    const leave_dates = [];
+    let declared = 0, leaveSeconds = 0, busy = 0, everDeclared = false;
+    for (let date = from_date; date <= to_date; date = _nextDay(date)) {
+        const {window, workday} = await windows.availabilityForDateAsync(org_id, person_id, date);
+        if (window) everDeclared = true;
+        if (!workday) continue;
+        const seconds = ((window.end_minute - window.start_minute + 1440) % 1440 || 1440) * 60;
+        declared += seconds;
+        if (leaveRows.some(row => row.from_date <= date && date <= row.to_date)) {
+            leave_dates.push(date);
+            leaveSeconds += seconds;
+        } else if (meetings.length) {
+            const span = await windows.windowSpanForDateAsync(org_id, person_id, date);
+            if (span) busy += Math.min(seconds, _overlapSeconds(meetings, span));
+        }
+    }
+    return {declared_seconds: everDeclared ? declared : null, meeting_seconds: busy,
+        leave_days: leave_dates.length, leave_dates, capacity_seconds: everDeclared ? declared - leaveSeconds - busy : null};
 }
 
-/**
- * H1: the named per-person capacity board for the caller's direct reports.
- * @param {string} org_id The org
- * @param {string} actor_person_id The lead
- * @param {string} from_date ISO date
- * @param {string} to_date ISO date
- * @returns {object} {people, over_capacity_count, nothing_scheduled_count, blocked_percent}
- */
+async function _commitmentsAsync(org_id, person_id, from_date, to_date) {
+    const open = await dblayer.getQueryOrThrow(
+        `SELECT task_ref, title, estimate_minutes FROM task
+         WHERE org_id=? AND assignee_person_id=? AND archived_at IS NULL AND status!='done'
+           AND (due_date IS NULL OR due_date BETWEEN ? AND ?) ORDER BY due_date, task_ref`,
+        [org_id, person_id, from_date, to_date]);
+    const missing = open.filter(t => !Number.isFinite(t.estimate_minutes) || t.estimate_minutes < 0);
+    const no_estimates = open.length > 0 && missing.length == open.length;
+    return {committed_seconds: no_estimates ? null : open.reduce((sum, t) =>
+            sum + (Number.isFinite(t.estimate_minutes) && t.estimate_minutes > 0 ? t.estimate_minutes * 60 : 0), 0),
+        no_estimates, unestimated_count: missing.length, unestimated: missing.map(({task_ref, title}) => ({task_ref, title}))};
+}
+
+function _flagFor(committed, capacity, ramping, missing) {
+    if (ramping || committed == null || capacity == null) return null;
+    if (committed > capacity) return "over_capacity";
+    if (missing || !capacity) return null;
+    if (!committed) return "nothing_scheduled";
+    return committed < capacity * ROOM_FOR_MORE_RATIO ? "room_for_more" : null;
+}
+
 exports.teamCapacityAsync = async function(org_id, actor_person_id, from_date, to_date) {
     const reports = await _cohortAsync(org_id, actor_person_id);
+    for (const d of [from_date, to_date]) {
+        if (typeof d != "string" || !/^\d{4}-\d{2}-\d{2}$/.test(d) || !Number.isFinite(Date.parse(d)) ||
+            new Date(d).toISOString().slice(0, 10) != d) throw new Error("Choose valid sprint dates.");
+    }
+    if (from_date > to_date || Date.parse(to_date) - Date.parse(from_date) >= 93*86400000)
+        throw new Error("Choose a period of 1 to 93 days.");
     const people = [];
     let blockedSeconds = 0, openSeconds = 0;
-
+    const meetings = await _meetingSpansAsync(org_id, from_date, to_date);
+    const roster = await spine.rosterAsOfAsync(org_id);
+    const names = new Map(roster.map(p => [p.person_id, p.display_name]));
+    const access = await permissions.checkAsync({org_id, actor_person_id, capability: "task.read"});
+    const can_estimate = access.allowed && (await permissions.checkAsync({org_id, actor_person_id, capability: "task.edit"})).allowed;
     for (const report of reports) {
+        const id = report.person_id;
         const [capacity, committed, blocked] = await Promise.all([
-            _capacityForRangeAsync(org_id, report.person_id, from_date, to_date),
-            _committedForPersonAsync(org_id, actor_person_id, report.person_id),
-            tasks.blockedLoadForPersonAsync(org_id, report.person_id)]);
+            _capacityForRangeAsync(org_id, id, from_date, to_date, meetings.get(id)),
+            _commitmentsAsync(org_id, id, from_date, to_date),
+            tasks.blockedLoadForPersonAsync(org_id, id)]);
         const ramping = report.valid_from >= _addDays(_today(), -RAMP_DAYS);
-
+        if (!can_estimate) delete committed.unestimated;
+        const total = committed.committed_seconds, available = capacity.capacity_seconds;
         blockedSeconds += blocked.blocked_seconds; openSeconds += blocked.open_seconds;
-        people.push({person_id: report.person_id, capacity_seconds: capacity.capacity_seconds,
-            leave_days: capacity.leave_days, committed_seconds: committed.committed_seconds,
-            no_estimates: committed.no_estimates, ramping,
-            flag: _flagFor(committed.committed_seconds, capacity.capacity_seconds, ramping)});
+        people.push({person_id: id, display_name: names.get(id), ...capacity, ...committed, ramping,
+            remaining_seconds: available == null || committed.unestimated_count ? null : available - total,
+            flag: _flagFor(total, available, ramping, committed.unestimated_count)});
     }
-
-    return {people,
+    return {people, scope: "direct_reports",
         over_capacity_count: people.filter(p => p.flag == "over_capacity").length,
         nothing_scheduled_count: people.filter(p => p.flag == "nothing_scheduled").length,
         blocked_percent: openSeconds ? Math.round((blockedSeconds/openSeconds)*100) : null};

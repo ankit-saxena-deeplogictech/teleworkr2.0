@@ -323,6 +323,7 @@ exports.updateTaskAsync = async function(request) {
         const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref);
         if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
         const changes = {...request.changes};
+        _validateEstimate(changes.estimate_minutes);
 
         if (changes.status !== undefined && !Object.values(STATUS).includes(changes.status)) throw new Error(
             `Unknown status ${JSON.stringify(changes.status)}. Known: ${Object.values(STATUS).join(", ")}.`);
@@ -568,7 +569,13 @@ exports.deleteTaskAsync = async function(request) {
 // internals
 // ---------------------------------------------------------------------------
 
+function _validateEstimate(minutes) {
+    if (minutes != null && (!Number.isSafeInteger(minutes) || minutes < 0))
+        throw new Error("Task estimates must be whole, non-negative minutes.");
+}
+
 function _prepareTask(task, overrides) {
+    _validateEstimate(task.estimate_minutes);
     const row = {task_id: serverutils.generateUUID(false), org_id: task.org_id,
         title: task.title, description: task.description || null, project: task.project || null,
         status: task.status || STATUS.TO_DO, priority: task.priority || PRIORITIES.MEDIUM,
