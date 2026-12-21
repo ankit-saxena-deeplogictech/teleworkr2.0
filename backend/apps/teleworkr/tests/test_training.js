@@ -60,6 +60,7 @@ exports.runTestsAsync = async function(argv) {
         await _testTracking(w);
         await _testReissue(w);
         await _testManageList(w);
+        await _testCatalogueProgress(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  training tests threw: ${err}\n`); LOG.error(`Training tests threw: ${err.stack}`);
     } finally {
@@ -130,7 +131,7 @@ async function _testAssignment(w) {
         auditRow?.action == "training.assigned" && auditRow.reason == "lead_suggested");
 }
 
-/** P2: required above, recommended only by role or jurisdiction. */
+/** P2: assigned training and targeted recommendations. */
 async function _testCatalogue(w) {
     LOG.console("\n the catalogue separates obligation from opportunity\n");
     await training.publishCourseAsync({org_id: w.org_id, actor_person_id: w.carol,
@@ -146,19 +147,80 @@ async function _testCatalogue(w) {
     _check("the required band carries the rule behind it",
         alice.required.length == 1 && alice.required[0].course_code == "hcd" &&
         alice.required[0].source_rule == "Lead suggestion — onboarding" &&
-        alice.required[0].state == "not_started",
+        alice.required[0].state == "not_started" && alice.required[0].minutes == 24 &&
+        alice.required[0].modules_total == 2 && alice.required[0].modules_done == 0,
         JSON.stringify(alice.required));
-    _check("recommended is by role and jurisdiction only",
-        alice.recommended.some(row => row.course_code == "facilitation") &&
+    _check("targeted recommendations match the learner's role or jurisdiction",
+        alice.recommended.some(row => row.course_code == "facilitation" && /role/.test(row.recommendation_reason)) &&
         !alice.recommended.some(row => row.course_code == "other-jurisdiction"),
         JSON.stringify(alice.recommended));
+    await _checkThrows("a restricted recommendation cannot be opened directly",
+        _ => training.courseDetailAsync(w.org_id, w.alice, "other-jurisdiction"));
+    await _checkThrows("a restricted recommendation cannot be self-enrolled",
+        _ => training.startModuleAsync(w.org_id, w.alice, "other-jurisdiction", "o1"));
+    await _checkThrows("the catalogue requires employment in the requested organisation",
+        _ => training.catalogueForPersonAsync(w.org_id, "unaffiliated"));
 
     const detail = await training.courseDetailAsync(w.org_id, w.alice, "hcd");
+    _check("detail includes the module list and effective due date without grading keys",
+        detail.modules.length == 2 && !("answer" in detail.modules[0].questions[0]) &&
+        detail.assignment.effective_due == _inDays(10));
     _check("the detail states the failure policy before the first question",
         detail.course.pass_mark == 80 && /never visible to your manager/.test(detail.policy.failure) &&
         /paid working time/.test(detail.time_policy) &&
         detail.lead_sees.includes("Certificate and its expiry"),
         JSON.stringify(detail.policy));
+}
+
+async function _testCatalogueProgress(w) {
+    LOG.console("\n catalogue progress and version pinning\n");
+    const course = {org_id: w.org_id, actor_person_id: w.carol, course_code: "open",
+        title: "Open workshop", kind: "optional", modules: [
+            {id: "first", title: "First", minutes: 3}, {id: "last", title: "Last", minutes: 7}]};
+    await training.publishCourseAsync(course);
+    const catalogue = person_id => training.catalogueForPersonAsync(w.org_id, person_id);
+    const open = response => response.recommended.find(row => row.course_code == "open");
+    let row = open(await catalogue(w.alice));
+    _check("an untargeted optional course is open to everyone in the organisation",
+        row?.modules_total == 2 && row.minutes == 10 && row.modules_done == 0 &&
+        row.state == "not_started" && row.recommendation_reason && !("payload" in row));
+
+    await training.startModuleAsync(w.org_id, w.alice, "open", "first");
+    let alice = await catalogue(w.alice);
+    _check("starting an optional course keeps it in recommendations only",
+        open(alice)?.state == "in_progress" && !alice.required.some(item => item.course_code == "open"));
+    await training.completeModuleAsync(w.org_id, w.alice,
+        {course_code: "open", module_id: "first", elapsed_seconds: 35, client_event_id: "open-1"});
+    row = open(await catalogue(w.alice));
+    _check("optional progress and the next module are personal",
+        row.modules_done == 1 && row.next_module == "last" && row.logged_seconds == 35 &&
+        open(await catalogue(w.erin)).state == "not_started");
+    await training.startModuleAsync(w.org_id, w.alice, "open", "last");
+    await training.completeModuleAsync(w.org_id, w.alice,
+        {course_code: "open", module_id: "last", elapsed_seconds: 65, client_event_id: "open-2"});
+    await training.passCourseAsync(w.org_id, w.alice, "open");
+    row = open(await catalogue(w.alice));
+    _check("completed eligible courses retain their progress without scores or answers",
+        row?.state == "passed" && row.modules_done == 2 && !row.next_module && row.logged_seconds == 100 &&
+        !("score" in row) && !("answers" in row));
+
+    await training.startModuleAsync(w.org_id, w.erin, "open", "first");
+    await training.publishCourseAsync({...course, invalidates: "minor", title: "Updated workshop",
+        jurisdictions: ["IN"], modules: [{id: "first", title: "New first", minutes: 6}]});
+    const pinned = open(await catalogue(w.erin));
+    const detail = await training.courseDetailAsync(w.org_id, w.erin, "open");
+    _check("a minor revision preserves the in-progress course and its detail",
+        pinned.version == 1 && pinned.modules_total == 2 && pinned.minutes == 10 &&
+        detail.course.version == 1 && detail.modules.length == 2 && detail.modules[0].state == "started");
+    row = open(await catalogue(w.alice));
+    _check("a new eligible version never inherits old module or completion events",
+        row.version == 2 && row.modules_done == 0 && row.state == "not_started" &&
+        row.logged_seconds == 0 && /jurisdiction/.test(row.recommendation_reason));
+    await training.assignCourseAsync({org_id: w.org_id, actor_person_id: w.bob,
+        subject_person_id: w.erin, course_code: "open", due_date: _inDays(4), reason: "manual"});
+    const erin = await catalogue(w.erin);
+    _check("manual assignment takes precedence without duplicate recommendations",
+        erin.required.filter(item => item.course_code == "open" && item.version == 2).length == 1 && !open(erin));
 }
 
 /** P4: the player — attempts, completion writing training time, the pass. */
@@ -223,6 +285,11 @@ async function _testPlayer(w) {
         (await dblayer.getQueryOrThrow(
             "SELECT status FROM course_assignment WHERE org_id=? AND person_id=? AND course_code='hcd'",
             [w.org_id, w.alice]))[0].status == "completed");
+    const completed = await training.courseDetailAsync(w.org_id, w.alice, "hcd");
+    const retried = await training.passCourseAsync(w.org_id, w.alice, "hcd");
+    _check("the player can return to completed statutory detail and retry the pass",
+        completed.course.state == "passed" && completed.modules.length == 2 &&
+        retried.certificate_id == certificate.certificate_id);
 
     const verified = await training.verifyCertificateAsync(certificate.verification_code);
     _check("verification proves existence and discloses nothing else",

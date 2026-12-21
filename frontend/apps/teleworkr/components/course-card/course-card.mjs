@@ -20,24 +20,26 @@ const _esc = states.esc;
 const _hm = total => `${Math.floor(total/3600)}h ${String(Math.floor((total%3600)/60)).padStart(2,"0")}m`;
 
 /**
- * Renders a required-assignment card.
+ * Render both lists with consistent duration and progress details.
  * @param {object} row The required row from the catalogue API
  * @returns {string} HTML
  */
-function required(row) {
-    const overdue = row.due_date && row.effective_due < new Date().toISOString().substring(0, 10);
+function card(row) {
+    const overdue = row.state != "passed" && row.due_date && row.effective_due < new Date().toISOString().substring(0, 10);
     return `<div class="cc-card ${overdue ? "overdue" : ""}" data-cc="row">
         <div class="cc-top">
             <span class="cc-kind">${_esc(row.kind || "required")}</span>
             ${row.due_date ? `<span class="cc-due ${overdue ? "late" : ""}">Due ${_esc(row.effective_due)}${row.leave_days ?
                 ` · paused ${row.leave_days}d for leave` : ""}</span>` : ""}
             <span class="push"></span>
-            <span class="cc-rule">${_esc(row.source_rule || row.reason)}</span>
+            <span class="cc-rule">${_esc(row.source_rule || row.recommendation_reason || row.reason?.replaceAll("_"," ") || "Assigned")}</span>
         </div>
         <div class="cc-body">
             <div class="grow">
                 <h3>${_esc(row.title)}</h3>
                 <p class="t2 sm">${row.modules_total} module${row.modules_total == 1 ? "" : "s"} · ${
+                    row.minutes ? `~${row.minutes} min · ` : ""}${row.validity_years ?
+                    `Certificate valid for ${row.validity_years}y · ` : ""}${
                     row.logged_seconds ? `${_hm(row.logged_seconds)} logged · ` : ""}${
                     _progressLabel(row)}</p>
             </div>
@@ -48,30 +50,18 @@ function required(row) {
     </div>`;
 }
 
-/**
- * Renders a recommended card (no obligation attached).
- * @param {object} row The recommended row from the catalogue API
- * @returns {string} HTML
- */
+const required = card;
+
 function recommended(row) {
-    return `<div class="cc-card" data-cc="row">
-        <div class="cc-body">
-            <div class="grow">
-                <h3>${_esc(row.title)}</h3>
-                <p class="t2 sm">${row.modules} modules · ~${row.minutes}m${row.validity_years ?
-                    ` · certificate renews ${row.validity_years}y` : ""}${row.recommended_roles?.length ?
-                    ` · suggested for ${_esc(row.recommended_roles.join(", "))}` : ""}</p>
-            </div>
-            <button class="btn" data-cc="open" data-course="${_esc(row.course_code)}">View</button>
-        </div>
-    </div>`;
+    return card({...row, modules_total: row.modules_total ?? row.modules,
+        source_rule: row.recommendation_reason || "Available to you"});
 }
 
 const _progressLabel = row => {
     switch (row.state) {
         case "passed": return "Passed — certificate issued";
         case "in_progress": return `In progress · ${row.modules_done} of ${row.modules_total}`;
-        default: return "Not started";
+        default: return `Not started · 0 of ${row.modules_total}`;
     }
 };
 

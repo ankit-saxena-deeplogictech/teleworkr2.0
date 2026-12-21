@@ -36,13 +36,14 @@ let state = null;
  */
 export async function render(root) {
     const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
-    state = {root, tab: window.location.hash == "#trainingtrack" ? "track" : "catalogue",
+    state = {root, filter: "all", search: "", tab: window.location.hash == "#trainingtrack" ? "track" : "catalogue",
         canTrack: caps.includes("training.track"), canPublish: caps.includes("training.publish"),
         course: null, player: null, ticker: null, composerOpen: false, draft: null};
     await _view();
 }
 
 async function _view() {
+    clearInterval(state.ticker);
     const root = state.root;
     const tabs = [["catalogue", "Training"], ["certificates", "My certificates"],
         ...(state.canTrack ? [["track", "Assign & track"]] : []),
@@ -80,24 +81,47 @@ async function _view() {
 async function _catalogue(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 4})}</div>`;
     const response = await _rest("catalogue");
-    if (!response) return;
+    if (!Array.isArray(response?.required) || !Array.isArray(response?.recommended))
+        throw new Error("The course catalogue is unavailable. Try again.");
 
     root.innerHTML = `
-        <div class="tr-note">This is paid working time. The clock keeps running while you learn,
-            and the entry lands on your timesheet under <span class="mono">training</span>.</div>
-        <div class="tr-band">
-            <div class="tr-band-title"><span class="code">Required</span>
-                <span class="t2 sm">every requirement names the rule behind it</span></div>
-            ${response.required.length ? response.required.map(courseCard.required).join("") :
-                `<div class="tr-empty">Nothing is required of you right now.</div>`}
+        <div class="row wrap" style="gap:8px">
+            <h2 class="grow">Training catalogue</h2>
+            <div role="group" aria-label="Course filter" class="row wrap">
+                ${["All", "Required", "Recommended"].map(label =>
+                    `<button class="btn sm" data-filter="${label.toLowerCase()}">${label}</button>`).join("")}
+            </div>
+            <input type="search" class="inp" aria-label="Search courses" placeholder="Search courses"
+                value="${states.esc(state.search)}">
         </div>
-        <div class="tr-band">
-            <div class="tr-band-title"><span class="code">Recommended</span>
-                <span class="t2 sm">by role and jurisdiction only — never by wellbeing signals, never by performance</span></div>
-            ${response.recommended.length ? response.recommended.map(courseCard.recommended).join("") :
-                `<div class="tr-empty">Nothing is suggested for you right now.</div>`}
-        </div>`;
-    courseCard.wire(root, code => {state.course = code; state.player = null; _view();});
+        <div class="tr-note">Training counts as paid working time and appears on your timesheet.</div>
+        <div class="tr-band" data-catalogue aria-live="polite"></div>`;
+    const results = root.querySelector("[data-catalogue]");
+    const filters = root.querySelectorAll("[data-filter]");
+    function update() {
+        for (const button of filters) {
+            const selected = button.dataset.filter == state.filter;
+            button.setAttribute("aria-pressed", String(selected));
+            button.classList.toggle("pri", selected);
+        }
+        const query = state.search.trim().toLocaleLowerCase();
+        const band = (key, title, empty) => {
+            if (state.filter != "all" && state.filter != key) return "";
+            const items = response[key].filter(course => course.title.toLocaleLowerCase().includes(query));
+            return `<section class="tr-band" data-band="${key}">
+                <div class="tr-band-title"><span class="code">${title}</span>
+                    <span class="sm t2">${items.length}</span></div>
+                ${items.length ? items.map(courseCard[key]).join("") :
+                    `<div class="tr-empty">${query ? "No matching courses." : empty}</div>`}
+            </section>`;
+        };
+        results.innerHTML = band("required", "Required of you", "No required courses are assigned to you.") +
+            band("recommended", "Recommended for you", "No recommendations are available right now.");
+        courseCard.wire(results, code => {state.course = code; state.player = null; _view();});
+    }
+    for (const button of filters) button.onclick = () => {state.filter = button.dataset.filter; update();};
+    root.querySelector("input[type=search]").oninput = event => {state.search = event.target.value; update();};
+    update();
 }
 
 // ---------------------------------------------------------------------------
@@ -107,7 +131,7 @@ async function _catalogue(root) {
 async function _courseDetail(root, code) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 4})}</div>`;
     const response = await _rest("course", {course_code: code});
-    if (!response) return;
+    if (!response) throw new Error("The selected course could not be loaded.");
     const course = response.course, policy = response.policy;
     const startedSomething = response.modules.some(module => module.state != "not_started");
 
@@ -116,9 +140,10 @@ async function _courseDetail(root, code) {
         <div class="tr-card">
             <div class="tr-card-top">
                 <div class="grow"><h2>${states.esc(course.title)}</h2>
-                    <p class="t2 sm">v${course.version} · ${course.modules.length} modules · ~${course.minutes}m${
+                    <p class="t2 sm">v${course.version} · ${response.modules.length} modules · ~${course.minutes}m${
                         course.validity_years ? ` · certificate valid ${course.validity_years}y` : ""}</p></div>
-                <button class="btn pri" data-tr="begin">${startedSomething ? "Resume" : "Start"}</button>
+                ${course.state == "passed" ? `<span class="cc-pass">Passed</span>` :
+                    `<button class="btn pri" data-tr="begin">${startedSomething ? "Resume" : "Start"}</button>`}
             </div>
             <div class="tr-panels">
                 <div class="tr-panel">
@@ -144,7 +169,7 @@ async function _courseDetail(root, code) {
             </div>
         </div>`;
     root.querySelector("[data-tr=\"back\"]").addEventListener("click", _ => {state.course = null; state.player = null; _view();});
-    root.querySelector("[data-tr=\"begin\"]").addEventListener("click", _ => _begin(code));
+    root.querySelector("[data-tr=\"begin\"]")?.addEventListener("click", _ => _begin(code));
 }
 
 // ---------------------------------------------------------------------------
@@ -197,10 +222,12 @@ async function _player(root) {
 
     root.querySelector("[data-tr=\"exit\"]").addEventListener("click", _ => {state.player = null; _view();});
     const elapsed = root.querySelector("[data-tr=\"elapsed\"]");
-    if (state.ticker) clearInterval(state.ticker);
-    state.ticker = setInterval(_ => {
-        elapsed.textContent = _ms(Math.floor((performance.now() - state.player.started_at)/1000));
+    const player = state.player;
+    const timer = setInterval(() => {
+        if (!elapsed.isConnected || state.player !== player) return clearInterval(timer);
+        elapsed.textContent = _ms(Math.floor((performance.now() - player.started_at)/1000));
     }, 1000);
+    state.ticker = timer;
 
     if (questions.length) {
         for (const card of root.querySelectorAll("[data-question]"))
@@ -658,8 +685,9 @@ async function _doCoursePublish(root, board) {
 async function _rest(op, extra={}) {
     let response;
     try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TRAINING}`, "GET",
-            {op, ..._me(), ...extra}, true);
+        const url = `${APP_CONSTANTS.API_PATH}/${API_TRAINING}`, req = {op, ..._me(), ...extra};
+        response = op == "catalogue" ? await apiman.rest({url, type: "GET", req, sendToken: true,
+            sendErrResp: true, timeout: 20000}) : await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`Training op ${op} failed: ${err}`);}
     if (!response?.result) {states.toast({message: response?.reason || "The training service did not respond.", ms: 8000}); return null;}
     return response;

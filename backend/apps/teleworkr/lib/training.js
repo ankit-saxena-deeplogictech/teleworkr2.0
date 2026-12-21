@@ -45,6 +45,8 @@ const REASONS = Object.freeze(["statutory", "policy", "lead_suggested", "manual"
     "self_enrolled", "course_reissued"]);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TRAINING_CATEGORY = "training";
+const ASSIGNMENT_PRIORITY = `CASE WHEN a.reason='self_enrolled' THEN 1 ELSE 0 END,
+    a.assigned_at DESC, a.assignment_id DESC`;
 
 const _now = _ => Math.floor(Date.now()/1000);
 const _today = _ => new Date().toISOString().substring(0, 10);
@@ -239,40 +241,39 @@ exports.courseManageListAsync = async function(org_id, actor_person_id) {
  * @returns {object} {required: [...], recommended: [...]}
  */
 exports.catalogueForPersonAsync = async function(org_id, person_id) {
-    const assignments = await dblayer.getQueryOrThrow(
-        `SELECT a.*, v.title, v.kind, v.pass_mark, v.validity_years
-            FROM course_assignment a
-            LEFT JOIN course_version v ON v.course_version_id =
-                COALESCE(a.course_version_id,
-                    (SELECT course_version_id FROM course_pointer p
-                        WHERE p.org_id=a.org_id AND p.course_code=a.course_code))
-            WHERE a.org_id=? AND a.person_id=? AND a.status='assigned'
-            ORDER BY a.assigned_at ASC`, [org_id, person_id]);
-    const required = [];
-    for (const assignment of assignments) {
-        const row = await _assignmentProjectionAsync(org_id, person_id, assignment);
-        if (row) required.push(row);
+    const learner = await _learnerAsync(org_id, person_id);
+    // A live obligation takes precedence over self-enrolment. Both follow the
+    // pinned version once started, even after a minor update to the pointer.
+    const versions = await dblayer.getQueryOrThrow(
+        `SELECT v.*, a.assignment_id, a.person_id, a.reason, a.source_rule, a.due_date, a.assigned_at
+            FROM course_pointer p LEFT JOIN course_assignment a ON a.org_id=p.org_id
+                AND a.course_code=p.course_code AND a.person_id=? AND a.status='assigned'
+            JOIN course_version v ON v.org_id=p.org_id AND v.course_code=p.course_code
+                AND v.course_version_id=COALESCE(a.course_version_id, p.course_version_id)
+            WHERE p.org_id=? AND v.status IN ('published', 'superseded')
+            ORDER BY ${ASSIGNMENT_PRIORITY}, v.title ASC`, [person_id, org_id]);
+    const events = await dblayer.getQueryOrThrow(
+        `SELECT course_version_id, module_id, kind, payload, recorded_at FROM course_progress_event
+            WHERE org_id=? AND person_id=? ORDER BY recorded_at ASC`, [org_id, person_id]);
+    const byVersion = new Map();
+    for (const event of events) {
+        if (!byVersion.has(event.course_version_id)) byVersion.set(event.course_version_id, []);
+        byVersion.get(event.course_version_id).push(event);
     }
-
-    const employment = await spine.employmentAsOfAsync(org_id, person_id);
-    const jurisdiction = employment?.jurisdiction || null;
-    const heldRoles = new Set((await permissions.activeGrantsAsync(org_id, person_id))
-        .map(grant => grant.source_role).filter(Boolean));
-
-    const pointers = await dblayer.getQueryOrThrow(
-        `SELECT v.* FROM course_pointer p JOIN course_version v ON v.course_version_id = p.course_version_id
-            WHERE p.org_id=? ORDER BY v.title ASC`, [org_id]);
-    const recommended = [];
-    for (const version of pointers) {
-        if (!version.recommended_roles && !(JSON.parse(version.jurisdictions||"[]").length)) continue;
-        if (version.kind != "optional") continue;                       // obligation lives on assignment
-        if (required.some(row => row.course_code == version.course_code)) continue;
-        const roles = JSON.parse(version.recommended_roles || "[]");
-        const jurisdictions = JSON.parse(version.jurisdictions || "[]");
-        if (!(roles.some(role => heldRoles.has(role)) ||
-            (jurisdiction && jurisdictions.includes(jurisdiction)))) continue;
-        if (await _holdsCertificateAsync(org_id, person_id, version.course_code)) continue;
-        recommended.push(_versionCard(version));
+    const required = [], recommended = [], seen = new Set();
+    for (const version of versions) {
+        if (seen.has(version.course_code)) continue;
+        seen.add(version.course_code);
+        const progress = byVersion.get(version.course_version_id) || [];
+        if (version.assignment_id && version.reason != "self_enrolled") {
+            required.push({..._catalogueCard(version, progress), assignment_id: version.assignment_id,
+                reason: version.reason, source_rule: version.source_rule, due_date: version.due_date,
+                ...await _effectiveDue(version)});
+        } else {
+            const reason = version.reason == "self_enrolled" ? "You enrolled in this course" :
+                _recommendationReason(version, learner);
+            if (reason) recommended.push({..._catalogueCard(version, progress), recommendation_reason: reason});
+        }
     }
     return {required, recommended};
 }
@@ -286,10 +287,9 @@ exports.catalogueForPersonAsync = async function(org_id, person_id) {
  * @returns {object} {course, modules, assignment, policy, lead_sees, time_policy}
  */
 exports.courseDetailAsync = async function(org_id, person_id, course_code) {
-    const version = await _pointerVersionAsync(org_id, course_code);
-    if (!version) throw new Error(`No published course ${course_code}.`);
     const assignment = await _liveAssignmentAsync(org_id, person_id, course_code);
-    const events = await _eventsForAsync(org_id, person_id, course_code);
+    const version = await _learnerVersionAsync(org_id, person_id, course_code, assignment);
+    const events = await _eventsForAsync(org_id, person_id, version);
     const progress = _project(version, events);
 
     const modules = JSON.parse(version.modules).map(module => ({
@@ -302,11 +302,11 @@ exports.courseDetailAsync = async function(org_id, person_id, course_code) {
             options: question.options?.map(option => ({code: option.code, text: option.text})) || null})),
         state: progress.modules[module.id] || "not_started"}));
 
-    return {course: _versionCard(version), modules,
+    return {course: _catalogueCard(version, events, progress), modules,
         assignment: assignment ? {
             assignment_id: assignment.assignment_id, due_date: assignment.due_date,
             reason: assignment.reason, source_rule: assignment.source_rule,
-            ..._effectiveDue(assignment)} : null,
+            ...await _effectiveDue(assignment)} : null,
         policy: {
             pass_mark: version.pass_mark,
             validity_years: version.validity_years,
@@ -328,8 +328,7 @@ exports.courseDetailAsync = async function(org_id, person_id, course_code) {
  * @returns {object} {progress_event, assignment}
  */
 exports.startModuleAsync = async function(org_id, person_id, course_code, module_id) {
-    const version = await _pointerVersionAsync(org_id, course_code);
-    if (!version) throw new Error(`No published course ${course_code}.`);
+    const version = await _learnerVersionAsync(org_id, person_id, course_code);
     _moduleOf(version, module_id);      // refuses an unknown module
 
     return await dblayer.runInTransactionAsync(async exec => {
@@ -380,8 +379,7 @@ exports.startModuleAsync = async function(org_id, person_id, course_code, module
  */
 exports.saveAttemptAsync = async function(org_id, person_id, request) {
     const {course_code, module_id, answers, elapsed_seconds, client_event_id} = request;
-    const version = await _pointerVersionAsync(org_id, course_code);
-    if (!version) throw new Error(`No published course ${course_code}.`);
+    const version = await _learnerVersionAsync(org_id, person_id, course_code);
     const module = _moduleOf(version, module_id);
     if (!version.pass_mark || !(module.questions || []).length) throw new Error(
         `Module ${module_id} has no scored questions — completing it is the pass.`);
@@ -405,8 +403,7 @@ exports.saveAttemptAsync = async function(org_id, person_id, request) {
  */
 exports.completeModuleAsync = async function(org_id, person_id, request) {
     const {course_code, module_id, elapsed_seconds, client_event_id} = request;
-    const version = await _pointerVersionAsync(org_id, course_code);
-    if (!version) throw new Error(`No published course ${course_code}.`);
+    const version = await _learnerVersionAsync(org_id, person_id, course_code);
     _moduleOf(version, module_id);
     if (!Number.isInteger(elapsed_seconds) || elapsed_seconds < 0) throw new Error(
         "elapsed_seconds must be a non-negative integer — it becomes the training time entry.");
@@ -469,9 +466,8 @@ exports.completeModuleAsync = async function(org_id, person_id, request) {
  * @returns The certificate
  */
 exports.passCourseAsync = async function(org_id, person_id, course_code) {
-    const version = await _pointerVersionAsync(org_id, course_code);
-    if (!version) throw new Error(`No published course ${course_code}.`);
-    const events = await _eventsForAsync(org_id, person_id, course_code);
+    const version = await _learnerVersionAsync(org_id, person_id, course_code);
+    const events = await _eventsForAsync(org_id, person_id, version);
     const progress = _project(version, events);
     const remaining = Object.entries(progress.modules)
         .filter(([, state]) => !["passed", "completed"].includes(state))
@@ -716,10 +712,45 @@ async function _pointerAsync(exec, org_id, course_code) {
     return rows.length ? rows[0] : null;
 }
 
-async function _pointerVersionAsync(org_id, course_code) {
-    const pointer = await _pointerAsync(null, org_id, course_code);
-    if (!pointer) return null;
-    return await _versionByIdAsync(org_id, pointer.course_version_id);
+async function _learnerAsync(org_id, person_id) {
+    const employment = await spine.employmentAsOfAsync(org_id, person_id);
+    if (!employment) throw new Error("You have no current employment in this organisation.");
+    const grants = await permissions.activeGrantsAsync(org_id, person_id);
+    return {jurisdiction: employment.jurisdiction,
+        roles: new Set(grants.map(grant => grant.source_role).filter(Boolean))};
+}
+
+function _recommendationReason(version, learner) {
+    if (version.kind != "optional") return null;
+    const roles = JSON.parse(version.recommended_roles || "[]");
+    const jurisdictions = JSON.parse(version.jurisdictions || "[]");
+    if (!roles.length && !jurisdictions.length) return "Open to everyone in your organisation";
+    if (roles.some(role => learner.roles.has(role))) return "Recommended for your role";
+    if (learner.jurisdiction && jurisdictions.includes(learner.jurisdiction))
+        return "Recommended for your jurisdiction";
+    return null;
+}
+
+async function _learnerVersionAsync(org_id, person_id, course_code, assignment) {
+    const learner = await _learnerAsync(org_id, person_id);
+    if (assignment === undefined) assignment = await _liveAssignmentAsync(org_id, person_id, course_code);
+    const id = assignment?.course_version_id || (await _pointerAsync(null, org_id, course_code))?.course_version_id;
+    const version = id && await _versionByIdAsync(org_id, id);
+    if (!version || version.course_code != course_code || !["published", "superseded"].includes(version.status))
+        throw new Error(`No published course ${course_code}.`);
+    if (!assignment && !_recommendationReason(version, learner)) {
+        // Passing closes the assignment. The player still returns to the
+        // learner's completed detail, and a retried pass must remain idempotent.
+        const completed = await dblayer.getQueryOrThrow(
+            `SELECT v.* FROM course_assignment a JOIN course_version v ON v.org_id=a.org_id
+                AND v.course_code=a.course_code AND v.course_version_id=a.course_version_id
+                WHERE a.org_id=? AND a.person_id=? AND a.course_code=? AND a.status='completed'
+                AND v.status IN ('published', 'superseded') ORDER BY a.completed_at DESC LIMIT 1`,
+            [org_id, person_id, course_code]);
+        if (!completed.length) throw new Error("This course is not available to you.");
+        return completed[0];
+    }
+    return version;
 }
 
 async function _versionByIdAsync(org_id, course_version_id) {
@@ -740,15 +771,18 @@ async function _liveAssignmentAsync(org_id, person_id, course_code) {
 }
 
 async function _liveAssignmentViaAsync(exec, org_id, person_id, course_code) {
-    const sql = `SELECT * FROM course_assignment WHERE org_id=? AND person_id=? AND course_code=?
-        AND status='assigned' ORDER BY assigned_at DESC LIMIT 1`;
+    const sql = `SELECT * FROM course_assignment a WHERE org_id=? AND person_id=? AND course_code=?
+        AND status='assigned' ORDER BY ${ASSIGNMENT_PRIORITY} LIMIT 1`;
     const rows = exec ? await exec.getQuery(sql, [org_id, person_id, course_code]) :
         await dblayer.getQueryOrThrow(sql, [org_id, person_id, course_code]);
     return rows.length ? rows[0] : null;
 }
 
-async function _eventsForAsync(org_id, person_id, course_code) {
-    return await _eventsForViaAsync(org_id, person_id, course_code);
+async function _eventsForAsync(org_id, person_id, version) {
+    return await dblayer.getQueryOrThrow(
+        `SELECT * FROM course_progress_event WHERE org_id=? AND person_id=? AND course_code=?
+            AND course_version_id=? ORDER BY recorded_at ASC`,
+        [org_id, person_id, version.course_code, version.course_version_id]);
 }
 
 async function _eventsForViaAsync(org_id, person_id, course_code) {
@@ -824,13 +858,6 @@ async function _uniqueVerificationCodeAsync(exec) {
     throw new Error("Could not allocate a unique verification code.");
 }
 
-async function _holdsCertificateAsync(org_id, person_id, course_code) {
-    const rows = await dblayer.getQueryOrThrow(
-        "SELECT certificate_id FROM certificate WHERE org_id=? AND person_id=? AND course_code=? AND status='valid'",
-        [org_id, person_id, course_code]);
-    return Boolean(rows.length);
-}
-
 /**
  * The projection over the ledger (A6 decision 2): percentage complete is never
  * stored, it is recomputed. Module states: not_started | started | passed |
@@ -894,28 +921,15 @@ async function _effectiveDue(assignment) {
     return {effective_due: effective, leave_days: leaveDays};
 }
 
-function _assignmentProjectionAsync(org_id, person_id, assignment) {
-    return (async _ => {
-        const events = await _eventsForAsync(org_id, person_id, assignment.course_code);
-        const pointer = await dblayer.getQueryOrThrow(
-            "SELECT course_version_id FROM course_pointer WHERE org_id=? AND course_code=?",
-            [org_id, assignment.course_code]);
-        if (!pointer.length) return null;
-        const version = await _versionByIdAsync(org_id, pointer[0].course_version_id);
-        const projected = _project(version, events);
-        const modules = JSON.parse(version.modules);
-        const done = Object.values(projected.modules)
-            .filter(state => ["passed", "completed"].includes(state)).length;
-        const next = modules.find(module => !["passed", "completed"]
-            .includes(projected.modules[module.id]));
-        return {assignment_id: assignment.assignment_id, course_code: assignment.course_code,
-            title: assignment.title, kind: assignment.kind, reason: assignment.reason,
-            source_rule: assignment.source_rule, due_date: assignment.due_date,
-            ...await _effectiveDue(assignment),
-            modules_total: modules.length, modules_done: done, next_module: next?.id || null,
-            next_module_title: next?.title || null, logged_seconds: projected.logged_seconds,
-            state: projected.course_passed ? "passed" : (done ? "in_progress" : "not_started")};
-    })();
+function _catalogueCard(version, events, projected = _project(version, events)) {
+    const modules = JSON.parse(version.modules);
+    const remaining = modules.filter(module => !["passed", "completed"].includes(projected.modules[module.id]));
+    const next = remaining[0];
+    return {..._versionCard(version),
+        modules_total: modules.length, modules_done: modules.length - remaining.length,
+        next_module: next?.id || null, next_module_title: next?.title || null,
+        logged_seconds: projected.logged_seconds,
+        state: projected.course_passed ? "passed" : (events.length ? "in_progress" : "not_started")};
 }
 
 function _versionCard(version) {
