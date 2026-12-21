@@ -36,14 +36,14 @@ exports.doService = async jsonReq => {
             }
             case "save_answer": {
                 const result = await surveys.saveAnswerAsync(jsonReq.org, actor.person_id, {
-                    survey_code: jsonReq.survey_code, token: jsonReq.token || null,
+                    survey_code: jsonReq.survey_code, survey_version: jsonReq.survey_version, token: jsonReq.token || null,
                     question_id: jsonReq.question_id, value: jsonReq.value,
-                    skipped: jsonReq.skipped === true, client_event_id: jsonReq.client_event_id});
+                    skipped: jsonReq.skipped === true, cleared: jsonReq.cleared === true, client_event_id: jsonReq.client_event_id});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "submit": {
                 const result = await surveys.submitSurveyAsync(jsonReq.org, actor.person_id, {
-                    survey_code: jsonReq.survey_code, token: jsonReq.token || null});
+                    survey_code: jsonReq.survey_code, survey_version: jsonReq.survey_version, token: jsonReq.token || null});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "results": {

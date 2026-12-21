@@ -81,7 +81,7 @@ function render(question, context={}) {
 function collect(root) {
     const card = root.matches?.("[data-question]") ? root : root.querySelector("[data-question]");
     if (!card) return null;
-    if (card.querySelector("[data-q=\"skip\"]")?.classList.contains("on")) return {skipped: true};
+    if (card.classList.contains("skipped")) return {skipped: true};
     const radio = card.querySelector("input[type=radio]:checked");
     if (radio) return {value: radio.value};
     const text = card.querySelector("textarea[data-q=\"text\"]");
@@ -108,7 +108,7 @@ function wire(root, handlers={}) {
 
     const skip = card.querySelector("[data-q=\"skip\"]");
     if (skip) skip.addEventListener("click", _ => {
-        card.classList.toggle("skipped");
+        setSkipped(card, !card.classList.contains("skipped"));
         const state = collect(card);
         if (state?.skipped) handlers.change?.({skipped: true});
         else handlers.change?.(collect(card) || {cleared: true});
@@ -117,7 +117,16 @@ function wire(root, handlers={}) {
 
 /** Marks the skip button visually. */
 function setSkipped(card, skipped) {
-    card?.classList.toggle("skipped", Boolean(skipped));
+    if (!card) return;
+    card.classList.toggle("skipped", Boolean(skipped));
+    for (const input of card.querySelectorAll("input, textarea")) input.disabled = skipped;
+    const button = card.querySelector("[data-q=skip]");
+    if (button) {
+        button.textContent = skipped ? "Skipped — tap to answer" : "Skip this question";
+        button.setAttribute("aria-pressed", String(skipped));
+        card.querySelector(".q-foot").textContent = skipped ? "Skipped is recorded as your answer." :
+            card.querySelector("textarea") ? "Answers save as you go." : "";
+    }
 }
 
 export const questionCard = {render, collect, wire, setSkipped};

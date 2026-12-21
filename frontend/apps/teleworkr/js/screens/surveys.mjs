@@ -12,9 +12,7 @@
  * (mode_contracts), never hardcoded here, and the mode radio is disabled
  * nowhere near a live survey — it simply cannot be resent after publish.
  *
- * Save-as-you-go: each answer posts immediately under a deterministic
- * client_event_id, so a dropped connection retries idempotently and a
- * failed submission never re-asks a question already answered.
+ * Confirm each edit on the server and reuse the event ID only on retry.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
@@ -65,7 +63,7 @@ async function _view() {
         return await _list(view);
     } catch (err) {
         view.innerHTML = states.error({title: "Couldn't load surveys",
-            what: err.message, safe: "Your answers are saved as you go.",
+            what: err.message, safe: "Only confirmed saves are kept.",
             reference: `Q-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _view()});
     }
@@ -77,13 +75,11 @@ async function _view() {
 
 async function _list(root) {
     root.innerHTML = `<div class="sv-band">${states.loading({rows: 4})}</div>`;
-    const response = await _rest("list", {tokens: _tokens()});
+    const response = await _rest("list", {tokens: Object.fromEntries(Object.entries(_tokens()).map(([code, entry]) => [code, entry.token]))});
     if (!response) return;
 
     root.innerHTML = `
-        <div class="sv-note">Surveys sit beside training under one Assigned group —
-            from your side both are the same thing: something the organisation has
-            asked of you, with a deadline.</div>
+        <div class="sv-note">Read the brief before you start. To resume a confidential or anonymous survey, use the same browser and account.</div>
         <div class="sv-band">
             <div class="tr-band-title"><span class="code">Open to you</span></div>
             ${response.open.length ? response.open.map(_openCard).join("") :
@@ -96,7 +92,7 @@ async function _list(root) {
         </div>`;
 
     for (const button of root.querySelectorAll("[data-sv=\"take\"]"))
-        button.addEventListener("click", _ => _open(button.getAttribute("data-code")));
+        button.addEventListener("click", _ => _open(response.open.find(item => item.survey_code == button.dataset.code)));
     for (const button of root.querySelectorAll("[data-sv=\"results\"]"))
         button.addEventListener("click", _ => {state.view = "results";
             state.code = button.getAttribute("data-code"); state.token = null; _view();});
@@ -113,16 +109,17 @@ const _openCard = survey => `
         <h3>${states.esc(survey.title)}</h3>
         <div class="sv-brief">
             <p class="sm"><b>Who sees it</b> — ${states.esc(survey.brief.who_sees)}</p>
-            <p class="sm"><b>How long</b> — about ${survey.brief.minutes} minutes. Save and come back; your place is kept.</p>
+            <p class="sm"><b>How long</b> — about ${survey.brief.minutes} minutes. You can save and come back.</p>
             <p class="sm"><b>Is it optional</b> — ${states.esc(survey.brief.optional)}</p>
             <p class="sm"><b>What happens next</b> — ${states.esc(survey.brief.what_happens_next)}</p>
             <p class="sm"><b>Reminders</b> — ${states.esc(survey.brief.reminders)}</p>
         </div>
         <div class="row">
-            ${survey.progress.answered_count ?
-                `<span class="t2 sm">${survey.progress.answered_count} of ${survey.progress.question_total} answered</span>` : ""}
-            <button class="btn pri push" data-sv="take" data-code="${states.esc(survey.survey_code)}">${
-                survey.progress.answered_count ? "Resume" : "Start"}</button>
+            ${survey.progress.submitted ? '<span class="sm">Submitted</span>' : survey.progress.completed_count ?
+                `<span class="t2 sm">${survey.progress.completed_count} of ${survey.progress.question_total} complete</span>` : ""}
+            ${survey.progress.submitted && survey.mode != "attributed" ? "" :
+                `<button class="btn pri push" data-sv="take" data-code="${states.esc(survey.survey_code)}">${survey.progress.submitted ?
+                    "Edit answers" : survey.progress.completed_count ? "Resume" : "Start"}</button>`}
         </div>
     </div>`;
 
@@ -148,109 +145,159 @@ const _closedCard = survey => `
 // Q3 — the questionnaire: save as you go, skip is deliberate
 // ---------------------------------------------------------------------------
 
-async function _open(code) {
-    state.view = "take"; state.code = code; state.token = _token(code);
-    await _view();
+async function _open(survey) {
+    try {
+        const token = survey.mode == "attributed" ? null : _token(survey);
+        state.view = "take"; state.code = survey.survey_code; state.token = token;
+        state.version = survey.version;
+        await _view();
+    } catch (err) {
+        states.toast({message: err.message || "Could not open this questionnaire. Try again.", ms: 8000});
+    }
+}
+
+function _receipt(root, result) {
+    root.innerHTML = `<div class="sv-card" role="status">
+        <h3>Survey submitted</h3><p>Thank you. Your response has been recorded.</p>
+        <div>Results expected by ${states.esc(result.results_publish_on)}</div>
+        <div>Who can see the results · ${states.esc(result.results_visibility)}</div>
+        <div><button class="btn pri" data-sv="done">Back to surveys</button></div></div>`;
+    root.querySelector("[data-sv=done]").onclick = () => {state.view = "list"; _view();};
 }
 
 async function _questionnaire(root) {
-    const code = state.code, token = state.token;
-    root.innerHTML = `<div class="sv-band">${states.loading({rows: 4})}</div>`;
-    const response = await _rest("survey", {survey_code: code, token});
-    if (!response) return;
+    const {code, token, version} = state;
+    const params = {survey_code: code, token, survey_version: version};
+    root.innerHTML = states.loading({rows: 4});
+    const response = await _rest("survey", params);
+    if (!root.isConnected) return;
+    const {sections, survey, progress, answers} = response;
+    if (survey.version != version) throw new Error("This survey has changed. Open it again from the survey list.");
+    if (progress.submitted && survey.mode != "attributed") return _receipt(root, response);
 
-    const answered = new Set(response.progress.answered);
-    const skipped = new Set(response.progress.skipped);
-    let questionIndex = 0;
-
-    root.innerHTML = `
-        <button class="tr-back" data-sv="exit">← Surveys</button>
-        <div class="sv-take">
-            <div class="sv-take-head">
-                <div class="grow"><h2>${states.esc(response.survey.title)}</h2>
-                    <span class="sv-mode m-${response.survey.mode}">${states.esc(
-                        response.footer.split(".")[0].split("—")[0] || "Survey")}</span></div>
-                <span class="t2 sm">Closes ${states.esc(response.survey.closes_on)}</span>
-            </div>
-            <div class="tr-bar"><span id="sv-bar-fill"></span></div>
-            ${response.sections.map(section => `
-                <div class="sv-section">
-                    <div class="up t3">${states.esc(section.title)}</div>
-                    ${section.questions.map(question => {
-                        const qIndex = ++questionIndex;
-                        return `<div style="margin:12px 0">${questionCard.render(question, {
-                            index: qIndex, answered: answered.has(question.id),
-                            skipped: skipped.has(question.id), skipAllowed: !question.required,
-                            freeTextWarning: response.free_text_warning})}
-                            ${answered.has(question.id) && !skipped.has(question.id) ?
-                                `<div class="sv-saved">Saved</div>` : ""}</div>`;
-                    }).join("")}
-                </div>`).join("")}
-            <div class="sv-footer">
-                <p class="sm">${states.esc(response.footer)}</p>
-                ${response.note ? `<p class="sm t3">${states.esc(response.note)}</p>` : ""}
-            </div>
-            <div class="sv-submit">
-                ${response.required_remaining ?
-                    `<span class="t2 sm">${response.required_remaining} required question${
-                        response.required_remaining == 1 ? "" : "s"} unanswered</span>` : ""}
-                <button class="btn pri" data-sv="submit" ${response.required_remaining ? "disabled" : ""}>Submit</button>
-            </div>
-        </div>`;
-
-    root.querySelector("[data-sv=\"exit\"]").addEventListener("click", _ => {state.view = "list"; state.code = null; _view();});
-    const bar = root.querySelector("#sv-bar-fill");
-    const total = response.progress.question_total;
-    const counted = new Set(answered);
-    const paintBar = _ => {bar.style.width = `${Math.min(100, Math.round(counted.size/total*100))}%`;};
-    paintBar();
-
-    // save as you go: deterministic client ids, so a retry replays the same
-    // event and never duplicates — answer and skip use different ids so a
-    // person can change their mind without tripping the idempotency key
-    const save = async payload => {try {await _rest("save_answer", payload);} catch {}};
-    const markSaved = holder => {
-        if (!holder.querySelector(".sv-saved")) {
-            const chip = document.createElement("div");
-            chip.className = "sv-saved"; chip.textContent = "Saved";
-            holder.appendChild(chip);
-        }
-    };
-
-    for (const card of root.querySelectorAll("[data-question]")) {
-        questionCard.wire(card, changed => {
-            const questionId = card.getAttribute("data-question");
-            if (changed?.skipped) {
-                counted.add(questionId); paintBar();
-                save({survey_code: code, token, question_id: questionId, skipped: true,
-                    client_event_id: `${token}-${questionId}-skip`});
-            } else if (changed?.value !== undefined) {
-                counted.add(questionId); paintBar(); markSaved(card.parentElement);
-                save({survey_code: code, token, question_id: questionId, value: changed.value,
-                    client_event_id: `${token}-${questionId}`});
-            } else if (changed?.cleared) {
-                counted.delete(questionId); paintBar();
-            }
-        });
+    const questions = new Map(sections.flatMap(section => section.questions.map(q => [q.id, q])));
+    const done = new Set([...progress.answered, ...progress.skipped]);
+    let section = sections.findIndex(group => group.questions.some(q => !done.has(q.id)));
+    if (section < 0) section = sections.length - 1;
+    let index = 0;
+    root.innerHTML = `<div class="sv-take">
+        <div class="sv-take-head"><div class="grow"><h2>${states.esc(survey.title)}</h2>
+            <span class="sm" data-section-count></span></div>
+            <span class="t2 sm">Closes ${states.esc(survey.closes_on)}</span>
+            <button class="btn" data-sv="exit">Save and exit</button></div>
+        <div class="tr-bar"><span id="sv-bar-fill"></span></div>
+        <div class="sv-footer"><span class="sm">${states.esc(response.footer)}</span>
+            ${response.note ? `<span class="sm">${states.esc(response.note)}</span>` : ""}</div>
+        ${sections.map(group => `<div class="sv-section" hidden>
+            <h3>${states.esc(group.title)}</h3>
+            ${group.questions.map(q => `<div style="margin:12px 0">${questionCard.render(q, {
+                index: ++index, answer: answers[q.id], skipped: progress.skipped.includes(q.id),
+                skipAllowed: !q.required, freeTextWarning: response.free_text_warning})}
+                <span class="sv-saved" role="status">${done.has(q.id) ? "Saved" : ""}</span>
+                <button class="btn sm" data-retry hidden>Retry save</button></div>`).join("")}
+        </div>`).join("")}
+        <div class="sv-submit row wrap"><span class="grow sm" data-progress></span>
+            <button class="btn" data-sv="previous">Previous</button>
+            <button class="btn pri" data-sv="next">Next section</button>
+            <button class="btn pri" data-sv="submit">${progress.submitted ? "Finish editing" : "Submit"}</button>
+        </div></div>`;
+    const byAction = key => root.querySelector(`[data-sv="${key}"]`);
+    const pending = new Map();
+    const groups = [...root.querySelectorAll(".sv-section")];
+    function paint() {
+        groups.forEach((group, i) => group.hidden = section != i);
+        root.querySelector("[data-section-count]").textContent = `Section ${section + 1} of ${sections.length}`;
+        root.querySelector("#sv-bar-fill").style.width = Math.round(done.size / questions.size * 100) + "%";
+        const missing = [...questions.values()].filter(q => q.required && !done.has(q.id)).length;
+        root.querySelector("[data-progress]").textContent = `${done.size} of ${questions.size} complete` +
+            (missing ? ` · ${missing} required remaining` : "");
+        byAction("previous").hidden = !section;
+        byAction("next").hidden = section == sections.length - 1;
+        byAction("submit").hidden = !byAction("next").hidden;
+        byAction("submit").disabled = !!missing || pending.size > 0;
     }
 
-    root.querySelector("[data-sv=\"submit\"]").addEventListener("click", async _ => {
-        const hasFreeText = response.sections.some(section => section.questions.some(q => q.type == "text"));
-        const confirmed = await states.confirmAction({
-            title: "Submit the survey?",
-            body: response.survey.mode == "attributed" ?
-                "Your name is attached to your answers, and you can change them until close." :
-                "You cannot change or withdraw your answers afterwards — there is no link back to your response, which is the whole guarantee.",
-            collateral: hasFreeText ? [response.free_text_warning] : [],
+    // Serialize edits per question. An older response cannot mark newer input
+    // saved. Retry reuses only the failed event's ID, never another edit's ID.
+    const saves = new Map();
+    function send(id) {
+        const edit = pending.get(id);
+        if (!edit || edit.sending) return saves.get(id);
+        clearTimeout(edit.timer);
+        edit.sending = true;
+        edit.retry.hidden = true;
+        edit.label.textContent = "Saving…";
+        const task = (saves.get(id) || Promise.resolve()).then(async () => {
+            if (edit != pending.get(id)) return;
+            try {
+                await _rest("save_answer", edit.payload);
+                if (edit != pending.get(id)) return;
+                pending.delete(id);
+                if (edit.payload.cleared) done.delete(id);
+                else done.add(id);
+                edit.label.textContent = edit.payload.cleared ? "Cleared" : "Saved";
+            } catch (err) {
+                if (edit != pending.get(id)) return;
+                edit.label.textContent = "Not saved. " + err.message;
+                edit.retry.hidden = false;
+                edit.sending = false;
+            }
+            paint();
+        });
+        saves.set(id, task);
+        return task;
+    }
+
+    for (const card of root.querySelectorAll("[data-question]")) {
+        const id = card.dataset.question, question = questions.get(id);
+        const label = card.parentElement.querySelector(".sv-saved");
+        const retry = card.parentElement.querySelector("[data-retry]");
+        retry.onclick = () => send(id);
+        questionCard.setSkipped(card, progress.skipped.includes(id));
+        questionCard.wire(card, {change: change => {
+            const answer = change?.skipped ? {skipped: true} : change?.value == null ? {cleared: true} :
+                {value: question.type == "scale" ? Number(change.value) : change.value};
+            const payload = {...params, question_id: id, client_event_id: _uniqueId(), ...answer};
+            clearTimeout(pending.get(id)?.timer);
+            const edit = {label, retry, payload};
+            pending.set(id, edit);
+            label.textContent = "Saving…"; retry.hidden = true;
+            if (question.type == "text" && !answer.skipped) edit.timer = setTimeout(() => send(id), 300);
+            else send(id);
+            paint();
+        }});
+    }
+    async function move(delta) {
+        const panel = root.querySelector(".sv-take");
+        panel.inert = true;
+        await Promise.all([...pending.keys()].map(send));
+        if (!root.isConnected) return;
+        panel.inert = false;
+        if (pending.size) return;
+        if (!delta) {state.view = "list"; return _view();}
+        section += delta;
+        paint();
+        panel.scrollIntoView({block: "start"});
+    }
+    byAction("previous").onclick = () => move(-1);
+    byAction("next").onclick = () => move(1);
+    byAction("exit").onclick = () => move(0);
+    byAction("submit").onclick = async () => {
+        if (progress.submitted) return move(0);
+        const confirmed = await states.confirmAction({title: "Submit the survey?",
+            body: survey.mode == "attributed" ? "Your name is attached. You can edit your answers until close." :
+                "You cannot change or withdraw your answers after submission.",
+            collateral: [...questions.values()].some(q => q.type == "text") ? [response.free_text_warning] : [],
             confirmLabel: "Submit"});
-        if (!confirmed) return;
-        const submitted = await _rest("submit", {survey_code: code, token});
-        if (!submitted) return;
-        states.toast({message: submitted.results_publish_on ?
-            `Submitted. Results will be published by ${submitted.results_publish_on}.` : "Submitted."});
-        state.view = "list"; state.code = null;
-        await _view();
-    });
+        if (!confirmed || !root.isConnected || pending.size) return;
+        const panel = root.querySelector(".sv-take");
+        panel.inert = true;
+        try {
+            const submitted = await _rest("submit", params);
+            if (root.isConnected) _receipt(root, submitted);
+        } catch {panel.inert = false;}
+    };
+    paint();
 }
 
 // ---------------------------------------------------------------------------
@@ -614,28 +661,38 @@ async function _doPublish(root, board) {
 // tokens: the client-held resume keys, kept out of the server's hands
 // ---------------------------------------------------------------------------
 
-const _tokens = _ => {try {return JSON.parse(localStorage.getItem(TOKEN_REGISTRY) || "{}");}
-    catch {return {};}};
+const _registry = () => TOKEN_REGISTRY + JSON.stringify([_me().org, _me().id]);
+const _tokens = () => {
+    try {return JSON.parse(localStorage.getItem(_registry()) || "{}") || {};}
+    catch {return {};}
+};
 
-function _token(code) {
+function _uniqueId() {
+    // getRandomValues also works on intranet origins where randomUUID is unavailable.
+    return Array.from(crypto.getRandomValues(new Uint8Array(20)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function _token({survey_code, version}) {
     const registry = _tokens();
-    if (!registry[code]) {
-        registry[code] = crypto.randomUUID();
-        localStorage.setItem(TOKEN_REGISTRY, JSON.stringify(registry));
-    }
-    return registry[code];
+    if (registry[survey_code]?.version == version) return registry[survey_code].token;
+    const token = _uniqueId();
+    const next = {...registry, [survey_code]: {version, token}};
+    try {localStorage.setItem(_registry(), JSON.stringify(next));}
+    catch {throw new Error("Allow browser storage to keep your private resume key and start this survey.");}
+    return token;
 }
 
 async function _rest(op, extra={}) {
     let response;
     try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API}`, "GET",
-            {op, ..._me(), ...extra}, true);
+        const post = ["list", "survey", "save_answer", "submit"].includes(op);
+        response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/" + API + (post ? "post" : ""),
+            type: post ? "POST" : "GET", req: {op, ..._me(), ...extra}, sendToken: true, sendErrResp: true, timeout: 20000});
     } catch (err) {response = null; LOG.error(`Survey op ${op} failed: ${err}`);}
     if (!response?.result) {
         const error = new Error(response?.reason || "The survey service did not respond.");
         error.handled = true;
-        states.toast({message: error.message, ms: 8000});
+        if (op != "save_answer") states.toast({message: error.message, ms: 8000});
         throw error;
     }
     return response;

@@ -262,16 +262,17 @@ exports.listForPersonAsync = async function(org_id, person_id, tokens={}) {
     for (const version of rows) {
         const matches = await _personMatchesAsync(org_id, person_id, _json(version.audience));
         const invitation = await _invitationForAsync(org_id, person_id, version);
-        const asked = invitation || (version.mode == "anonymous" && matches);
-        if (!asked && !matches) continue;      // this person was never asked
+        // Withdrawal deletes invitation rows, but the notice still belongs on the closed list.
+        if (version.mode == "anonymous" || version.status == "withdrawn" ? !matches : !invitation) continue;
 
-        const progress = await _progressForAsync(org_id, person_id, version, tokens[version.survey_code]);
+        const token = Object.hasOwn(tokens, version.survey_code) ? tokens[version.survey_code] : null;
+        const {progress} = await _responseStateAsync(org_id, person_id, version, token, invitation);
         const card = {survey_code: version.survey_code, title: version.title,
             version: version.version, mode: version.mode, mode_contract: MODE_CONTRACT[version.mode],
             opens_on: version.opens_on, closes_on: version.closes_on,
             questions: version.sections ? _questionCount(_json(version.sections)) : 0,
             minutes: version.sections ? Math.ceil(_questionCount(_json(version.sections)) * 0.5) : 0,
-            progress, brief: _brief(version),
+            progress, brief: _brief(version), ..._resultsPromise(version),
             status: version.status, results_published_at: version.results_published_at};
 
         const isOpen = version.status == "published" && version.opens_on <= today && version.closes_on >= today;
@@ -295,7 +296,7 @@ exports.surveyForPersonAsync = async function(org_id, person_id, survey_code, to
     const today = _today();
     if (version.opens_on > today) throw new Error(`Survey ${survey_code} opens on ${version.opens_on}.`);
     if (version.closes_on < today) throw new Error(`Survey ${survey_code} closed on ${version.closes_on}.`);
-    await _assertAskedAsync(org_id, person_id, version, token);
+    const invitation = await _assertAskedAsync(org_id, person_id, version);
 
     const sections = _json(version.sections).map(section => ({
         id: section.id, title: section.title,
@@ -303,13 +304,13 @@ exports.surveyForPersonAsync = async function(org_id, person_id, survey_code, to
             id: question.id, text: question.text, type: question.type,
             options: question.options || null, required: Boolean(question.required),
             free_text: Boolean(question.free_text)}))}));
-    const progress = await _progressForAsync(org_id, person_id, version, token);
+    const {progress, answers} = await _responseStateAsync(org_id, person_id, version, token, invitation);
     const required = _requiredQuestions(sections);
     const requiredRemaining = required.filter(q => !progress.answered.includes(q.id)).length;
 
     return {survey: {survey_code: version.survey_code, title: version.title,
-            mode: version.mode, closes_on: version.closes_on},
-        sections, progress, required_remaining: requiredRemaining,
+            mode: version.mode, closes_on: version.closes_on, version: version.version},
+        sections, progress, answers, required_remaining: requiredRemaining, ..._resultsPromise(version),
         footer: MODE_CONTRACT[version.mode].promise,
         free_text_warning: FREE_TEXT_WARNING,
         note: version.mode == "anonymous" ? "Nobody can be reminded, and the response rate is the only progress signal." : null};
@@ -324,24 +325,28 @@ exports.surveyForPersonAsync = async function(org_id, person_id, survey_code, to
  * @returns The stored response event
  */
 exports.saveAnswerAsync = async function(org_id, person_id, request) {
-    const {survey_code, token, question_id, value, skipped, client_event_id} = request;
+    const {survey_code, token, question_id, skipped, cleared, client_event_id} = request;
+    let {value} = request;
     const version = await _pointerVersionAsync(org_id, survey_code);
     if (!version || version.status != "published") throw new Error(`Survey ${survey_code} is not open.`);
     _assertOpen(version);
-    await _assertAskedAsync(org_id, person_id, version, token);
+    await _assertAskedAsync(org_id, person_id, version);
 
     const question = _questionOf(version, question_id);
-    if (skipped) {
-        if (question.required) throw new Error(
-            version.mode == "attributed" ?
-                "This question is required. Skip is recorded for everything else — a forced-answer survey produces the middle option, which is worse than no data." :
-                "A required question cannot be skipped, and required questions exist only in attributed surveys.");
-    } else _validateValue(question, value);
-
-    return await _insertResponseAsync(org_id, person_id, version, {
-        kind: skipped ? "skipped" : "answer", section_id: null, question_id,
-        value: skipped ? null : value, client_event_id,
-        respondent_token: token});
+    if (skipped && cleared) throw new Error("Choose either skip or clear.");
+    if (skipped && question.required) throw new Error("This question is required.");
+    if (!skipped && !cleared) {
+        // HTML radio values arrive as strings in JSON requests.
+        if (question.type == "scale" && typeof value == "string" && /^-?\d+$/.test(value)) value = Number(value);
+        _validateValue(question, value);
+    }
+    return _writeResponseAsync(org_id, person_id, version, request, async (exec, progress) => {
+        if (progress.submitted && cleared && question.required)
+            throw new Error("A submitted response needs an answer to this required question.");
+        return _insertResponseViaAsync(exec, org_id, person_id, version, {
+            kind: cleared ? "cleared" : skipped ? "skipped" : "answer", section_id: null, question_id,
+            value: skipped || cleared ? null : value, client_event_id, respondent_token: token});
+    });
 };
 
 /**
@@ -358,33 +363,19 @@ exports.submitSurveyAsync = async function(org_id, person_id, request) {
     const version = await _pointerVersionAsync(org_id, survey_code);
     if (!version || version.status != "published") throw new Error(`Survey ${survey_code} is not open.`);
     _assertOpen(version);
-    await _assertAskedAsync(org_id, person_id, version, token);
-
-    const progress = await _progressForAsync(org_id, person_id, version, token);
-    const required = _requiredQuestions(_json(version.sections));
-    const missing = required.filter(q => !progress.answered.includes(q.id));
-    if (missing.length) throw new Error(
-        `${missing.length} required question${missing.length == 1 ? "" : "s"} unanswered. Answer them before submitting.`);
-    if (progress.submitted) throw new Error("This survey has already been submitted.");
-
-    return await dblayer.runInTransactionAsync(async exec => {
-        const event = await _insertResponseViaAsync(exec, org_id, person_id, version, {
+    await _assertAskedAsync(org_id, person_id, version);
+    return _writeResponseAsync(org_id, person_id, version, request, async (exec, progress, invitation) => {
+        if (progress.submitted) throw new Error("This survey has already been submitted.");
+        const missing = _requiredQuestions(_json(version.sections)).filter(q => !progress.answered.includes(q.id));
+        if (missing.length) throw new Error(
+            `${missing.length} required question${missing.length == 1 ? "" : "s"} unanswered. Answer them before submitting.`);
+        await _insertResponseViaAsync(exec, org_id, person_id, version, {
             kind: "submitted", section_id: null, question_id: null, value: null,
             client_event_id: null, respondent_token: token});
-        if (version.mode == "attributed") {
-            const invitation = await _invitationForViaAsync(exec, org_id, person_id, version);
-            if (invitation) await exec.runCmd(
-                "UPDATE survey_invitation SET status='responded', responded_at=? WHERE invitation_id=?",
-                [_now(), invitation.invitation_id]);
-        } else if (version.mode == "confidential") {
-            const invitation = await _invitationForViaAsync(exec, org_id, person_id, version);
-            if (invitation) await exec.runCmd(
-                "UPDATE survey_invitation SET status='responded', responded_at=? WHERE invitation_id=?",
-                [_now(), invitation.invitation_id]);
-        }
-        // anonymous mode: no invitation row exists to mark — response count only.
-        return {submitted: true, results_publish_on: _promisedResultsOn(version),
-            editable: version.mode == "attributed"};
+        if (invitation) await exec.runCmd(
+            "UPDATE survey_invitation SET status='responded', responded_at=? WHERE invitation_id=?",
+            [_now(), invitation.invitation_id]);
+        return {submitted: true, ..._resultsPromise(version), editable: version.mode == "attributed"};
     });
 };
 
@@ -414,17 +405,24 @@ exports.resultsAsync = async function(request) {
         request.actor_person_id, {capability: "survey.publish"})).length);
     if (!isOwner && !holdsPublish && !(await _invitationForAsync(request.org_id,
         request.actor_person_id, version)))
-        await _assertAskedAsync(request.org_id, request.actor_person_id, version, null);
+        await _assertAskedAsync(request.org_id, request.actor_person_id, version);
 
     const responded = await _respondedCountAsync(request.org_id, version);
     if (responded < COHORT_FLOOR) throw Object.assign(new Error(
         `Cohort ${responded} — below the floor of ${COHORT_FLOOR}. A distribution below five is a list of individuals wearing a chart, so this panel does not render.`),
         {floor_met: false, responded, floor: COHORT_FLOOR});
 
+    // Autosaves, cleared answers and superseded edits are not extra responses.
+    // Keep the same final state used for resume, without returning identity fields.
     const events = await dblayer.getQueryOrThrow(
-        "SELECT * FROM survey_response_event WHERE org_id=? AND survey_version_id=?",
+        `SELECT kind, question_id, value FROM (
+            SELECT kind, question_id, value,
+                MAX(kind='submitted') OVER (PARTITION BY person_id, respondent_token) AS submitted,
+                ROW_NUMBER() OVER (PARTITION BY person_id, respondent_token, question_id ORDER BY rowid DESC) AS latest
+            FROM survey_response_event WHERE org_id=? AND survey_version_id=?
+        ) WHERE submitted=1 AND latest=1 AND kind='answer'`,
         [request.org_id, version.survey_version_id]);
-    const distributions = _distributions(_json(version.sections), events, version.mode);
+    const distributions = _distributions(_json(version.sections), events);
 
     let freeText = null;
     if (isOwner) {
@@ -584,12 +582,16 @@ async function _personMatchesAsync(org_id, person_id, audience) {
     return _matchesAudience(employment, roles, audience);
 }
 
-async function _assertAskedAsync(org_id, person_id, version, token) {
-    const audience = _json(version.audience);
-    const matches = await _personMatchesAsync(org_id, person_id, audience);
-    if (version.mode == "anonymous") {if (!matches) throw new Error("This survey was not addressed to you."); return;}
-    const invitation = await _invitationForAsync(org_id, person_id, version);
-    if (!invitation && !matches) throw new Error("This survey was not addressed to you.");
+async function _assertAskedAsync(org_id, person_id, version) {
+    // Only anonymous surveys resolve the audience at response time. The other
+    // modes capture their invitations at publication.
+    if (version.mode == "anonymous") {
+        if (await _personMatchesAsync(org_id, person_id, _json(version.audience))) return null;
+    } else {
+        const invitation = await _invitationForAsync(org_id, person_id, version);
+        if (invitation) return invitation;
+    }
+    throw new Error("This survey was not addressed to you.");
 }
 
 async function _invitationForAsync(org_id, person_id, version) {
@@ -604,32 +606,50 @@ async function _invitationForViaAsync(exec, org_id, person_id, version) {
     return rows.length ? rows[0] : null;
 }
 
-async function _progressForAsync(org_id, person_id, version, token) {
-    const rows = await dblayer.getQueryOrThrow(
-        version.mode == "attributed" ?
-            "SELECT * FROM survey_response_event WHERE org_id=? AND survey_version_id=? AND person_id=?"
-                + " AND kind IN ('answer','skipped') ORDER BY recorded_at ASC" :
-            "SELECT * FROM survey_response_event WHERE org_id=? AND survey_version_id=? AND respondent_token=?"
-                + " AND kind IN ('answer','skipped') ORDER BY recorded_at ASC",
-        version.mode == "attributed" ? [org_id, version.survey_version_id, person_id] :
-            [org_id, version.survey_version_id, token || ""]);
-    const answered = [], skipped = [];
-    for (const row of rows) (row.kind == "skipped" ? skipped : answered).push(row.question_id);
-    const submitted = await _submittedAsync(org_id, person_id, version, token);
-    return {answered, skipped, answered_count: answered.length,
-        question_total: _questionCount(_json(version.sections)), submitted};
+// Project the latest event per question. Several edits can share one second,
+// so use the append order to break ties. Never put answer values in list cards.
+async function _responseStateAsync(org_id, person_id, version, token, invitation, query=dblayer.getQueryOrThrow) {
+    const attributed = version.mode == "attributed";
+    const key = attributed ? person_id : token;
+    const events = typeof key != "string" || !key ? [] : await query(
+        `SELECT kind, question_id, value FROM survey_response_event WHERE org_id=? AND survey_version_id=?
+            AND ${attributed ? "person_id" : "respondent_token"}=? ORDER BY rowid`,
+        [org_id, version.survey_version_id, key]);
+    let submitted = invitation?.status == "responded";
+    const latest = new Map();
+    for (const event of events) {
+        if (event.kind == "submitted") submitted = true;
+        else latest.set(event.question_id, event);
+    }
+    const answered = [], skipped = [], values = [];
+    for (const [id, event] of latest) {
+        if (event.kind == "answer") {
+            answered.push(id);
+            if (attributed || !submitted) values.push([id, _json(event.value)]);
+        } else if (event.kind == "skipped") skipped.push(id);
+    }
+    return {answers: Object.fromEntries(values), progress: {answered, skipped, answered_count: answered.length,
+        completed_count: answered.length + skipped.length, question_total: _questionCount(_json(version.sections)), submitted}};
 }
 
-async function _submittedAsync(org_id, person_id, version, token) {
-    const rows = await dblayer.getQueryOrThrow(
-        version.mode == "attributed" ?
-            "SELECT response_event_id FROM survey_response_event WHERE org_id=? AND survey_version_id=? AND person_id=?"
-                + " AND kind='submitted' LIMIT 1" :
-            "SELECT response_event_id FROM survey_response_event WHERE org_id=? AND survey_version_id=? AND respondent_token=?"
-                + " AND kind='submitted' LIMIT 1",
-        version.mode == "attributed" ? [org_id, version.survey_version_id, person_id] :
-            [org_id, version.survey_version_id, token || ""]);
-    return Boolean(rows.length);
+// Check the publication pointer, finality and required answers inside the
+// response transaction so an overlapping save and submit cannot bypass them.
+async function _writeResponseAsync(org_id, person_id, version, request, write) {
+    const {token, survey_version} = request;
+    if (version.mode != "attributed" && (typeof token != "string" || !token.trim()))
+        throw new Error("Use the browser that holds your survey resume token.");
+    return dblayer.runInTransactionAsync(async exec => {
+        const current = await _pointerVersionAsync(org_id, version.survey_code, exec.getQuery);
+        if (current?.survey_version_id != version.survey_version_id || current.status != "published" ||
+                (survey_version !== undefined && Number(survey_version) !== current.version))
+            throw new Error("The survey has changed. Reopen it before answering.");
+        _assertOpen(current);
+        const invitation = version.mode == "anonymous" ? null : await _invitationForViaAsync(exec, org_id, person_id, version);
+        if (!invitation && version.mode != "anonymous") throw new Error("This survey was not addressed to you.");
+        const {progress} = await _responseStateAsync(org_id, person_id, version, token, invitation, exec.getQuery);
+        if (progress.submitted && version.mode != "attributed") throw new Error("This survey has already been submitted.");
+        return write(exec, progress, invitation);
+    });
 }
 
 async function _respondedCountAsync(org_id, version) {
@@ -646,22 +666,9 @@ async function _respondedCountAsync(org_id, version) {
     return rows[0].c;
 }
 
-async function _insertResponseAsync(org_id, person_id, version, spec) {
-    return await dblayer.runInTransactionAsync(async exec =>
-        await _insertResponseViaAsync(exec, org_id, person_id, version, spec));
-}
-
 async function _insertResponseViaAsync(exec, org_id, person_id, version, spec) {
-    if (spec.client_event_id) {
-        const existing = await exec.getQuery(
-            "SELECT * FROM survey_response_event WHERE org_id=? AND client_event_id=?",
-            [org_id, spec.client_event_id]);
-        if (existing.length) return existing[0];
-    }
     const attributed = version.mode == "attributed";
     const invitation = attributed ? await _invitationForViaAsync(exec, org_id, person_id, version) : null;
-    if (version.mode != "attributed" && !spec.respondent_token) throw new Error(
-        "This survey's answers carry a resume token you hold. Supply the token — the server keeps no link back to you.");
     const event = {response_event_id: _uuid(), org_id, person_id: attributed ? person_id : null,
         survey_code: version.survey_code, survey_version_id: version.survey_version_id,
         invitation_id: invitation?.invitation_id || null,
@@ -669,23 +676,25 @@ async function _insertResponseViaAsync(exec, org_id, person_id, version, spec) {
         kind: spec.kind, section_id: spec.section_id, question_id: spec.question_id,
         value: spec.value === undefined || spec.value === null ? null : JSON.stringify(spec.value),
         client_event_id: spec.client_event_id || null, recorded_at: _now()};
-    try {
-        await exec.runCmd(`INSERT INTO survey_response_event (response_event_id, org_id, person_id,
-                survey_code, survey_version_id, invitation_id, respondent_token, kind, section_id,
-                question_id, value, client_event_id, recorded_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-            [event.response_event_id, event.org_id, event.person_id, event.survey_code,
-                event.survey_version_id, event.invitation_id, event.respondent_token, event.kind,
-                event.section_id, event.question_id, event.value, event.client_event_id, event.recorded_at]);
-    } catch (err) {
-        if (spec.client_event_id) {
-            const raced = await exec.getQuery(
-                "SELECT * FROM survey_response_event WHERE org_id=? AND client_event_id=?",
-                [org_id, spec.client_event_id]);
-            if (raced.length) return raced[0];
+    if (event.client_event_id) {
+        const [existing] = await exec.getQuery(
+            "SELECT * FROM survey_response_event WHERE org_id=? AND client_event_id=?",
+            [org_id, event.client_event_id]);
+        if (existing) {
+            // The unique key is org-wide. A collision must never return someone
+            // else's event or silently discard a different edit.
+            for (const key of ["survey_version_id", "person_id", "respondent_token", "question_id", "kind", "value"])
+                if (existing[key] !== event[key]) throw new Error("Use a new event ID for a different edit.");
+            return existing;
         }
-        throw err;
     }
+    await exec.runCmd(`INSERT INTO survey_response_event (response_event_id, org_id, person_id,
+            survey_code, survey_version_id, invitation_id, respondent_token, kind, section_id,
+            question_id, value, client_event_id, recorded_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [event.response_event_id, event.org_id, event.person_id, event.survey_code,
+            event.survey_version_id, event.invitation_id, event.respondent_token, event.kind,
+            event.section_id, event.question_id, event.value, event.client_event_id, event.recorded_at]);
     return event;
 }
 
@@ -713,15 +722,14 @@ function _requiredQuestions(sections) {
 }
 
 /** Q4: counts, never averages. A mean of 3.2 hides the split — the split is the finding. */
-function _distributions(sections, events, mode) {
-    const answered = new Map(events.filter(e => e.kind == "answer")
-        .map(e => [e.question_id, _json(e.value)]));
+function _distributions(sections, events) {
+    const answered = events.map(e => [e.question_id, _json(e.value)]);
     const distributions = [];
     for (const section of sections) for (const question of section.questions) {
         if (question.type == "text") continue;         // free text never renders as a distribution
         const counts = Object.fromEntries(question.options.map(option =>
             [option.code || String(option.value), {value: option.code || option.value,
-                label: option.label || String(option.value), count: 0}]));
+                label: option.label || option.text || String(option.value), count: 0}]));
         let respondedTo = 0;
         for (const [id, value] of answered) if (id == question.id) {
             const key = String(value); respondedTo++;
@@ -740,7 +748,12 @@ function _freeTextAnswers(sections, events) {
         .map(e => ({question_id: e.question_id, value: _json(e.value)}));
 }
 
+function _resultsPromise(version) {
+    return {results_publish_on: _promisedResultsOn(version), results_visibility: "Everyone invited to this survey"};
+}
+
 function _brief(version) {
+    const sections = _json(version.sections);
     return {
         who_sees: version.mode == "attributed" ?
             "Your name against your answers — HR sees what you answered." :
@@ -748,7 +761,8 @@ function _brief(version) {
                 "Aggregates to your lead and HR. Nobody sees your individual answers, including whoever wrote this survey." :
                 "Aggregates only. Not even that you responded — nobody can remind you.",
         minutes: Math.ceil(_questionCount(_json(version.sections)) * 0.5),
-        optional: "Yes. Not answering is recorded as not answering, and nothing else follows from it.",
+        optional: _requiredQuestions(sections).length ? "Questions marked required must be answered before submission. Others can be skipped." :
+            "All questions are optional. You can skip any question.",
         what_happens_next: `Results are published to everyone who was asked, by ${_promisedResultsOn(version)}, with what's being done about them.`,
         reminders: version.mode == "anonymous" ? "None. In anonymous mode nobody knows who to remind." :
             "At most two, both quiet digest rows, never an interrupt."};
@@ -772,8 +786,8 @@ function _assertISODate(date, label="date") {
     return date;
 }
 
-async function _pointerVersionAsync(org_id, survey_code) {
-    const rows = await dblayer.getQueryOrThrow(
+async function _pointerVersionAsync(org_id, survey_code, query=dblayer.getQueryOrThrow) {
+    const rows = await query(
         `SELECT v.* FROM survey_pointer p JOIN survey_version v ON v.survey_version_id = p.survey_version_id
             WHERE p.org_id=? AND p.survey_code=?`, [org_id, survey_code]);
     return rows.length ? rows[0] : null;

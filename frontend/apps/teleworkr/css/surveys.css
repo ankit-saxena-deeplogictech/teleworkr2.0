@@ -28,6 +28,7 @@
 .sv-brief p { margin: 0; }
 
 /* ── Q3 the questionnaire ── */
+.sv-take [hidden] { display: none; }
 .sv-take { display: flex; flex-direction: column; gap: 14px; }
 .sv-take-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .sv-take-head h2 { font-size: 18px; }

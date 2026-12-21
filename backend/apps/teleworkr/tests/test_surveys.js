@@ -14,6 +14,7 @@ const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const surveys = require(`${TELEWORKR_CONSTANTS.LIBDIR}/surveys.js`);
+const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/surveys.js`);
 
 let passed = 0, failed = 0;
 
@@ -58,6 +59,7 @@ exports.runTestsAsync = async function(argv) {
         w = await _buildWorld();
         await _testPublish(w);
         await _testModes(w);
+        await _testResume(w);
         await _testQuestionnaire(w);
         await _testResults(w);
         await _testOwnerActions(w);
@@ -143,6 +145,43 @@ async function _testModes(w) {
         _ => surveys.surveyForPersonAsync(w.org_id, w.alice, "tiny", "alice-token"));
 }
 
+async function _testResume(w) {
+    const call = (op, extra={}) => api.doService({op, org: w.org_id, id: `alice.${w.stamp}@example.invalid`,
+        survey_code: "checkin", survey_version: 1, token: "alice-token", ...extra});
+    const save = (question_id, client_event_id, changes) => call("save_answer", {question_id, client_event_id, ...changes});
+    const first = await call("survey");
+    _check("resume includes the respondent's saved answer and survey version",
+        first.result && first.answers.q1 === 4 && first.survey.version === 1);
+    _check("the browser's scale input is validated and recorded as a number",
+        (await save("q1", "scale-edit", {value: "3"})).result && (await call("survey")).answers.q1 === 3);
+    _check("a retry key cannot return another answer or another token's event",
+        !(await save("q1", "scale-edit", {value: 2})).result &&
+        !(await save("q1", "scale-edit", {value: 3, token: "different-token"})).result);
+    _check("invalid scale points, choices and empty text are refused",
+        !(await save("q1", "wrong-scale", {value: "99"})).result &&
+        !(await save("q2", "wrong-choice", {value: "x"})).result &&
+        !(await save("q3", "wrong-text", {value: " "})).result);
+    _check("stale versions cannot save or submit",
+        !(await save("q1", "stale", {value: 2, survey_version: 2})).result &&
+        !(await call("submit", {survey_version: 2})).result);
+    await save("q2", "choice", {value: "a"});
+    await save("q2", "choice-skip", {skipped: true});
+    await save("q3", "text", {value: "Discard this edit"});
+    await save("q3", "text-clear", {cleared: true});
+    const resumed = await call("survey");
+    _check("edits, skips and clears resolve to a single latest state per question",
+        resumed.progress.answered_count == 1 && resumed.progress.completed_count == 2 &&
+        resumed.progress.skipped.join() == "q2" && Object.keys(resumed.answers).join() == "q1");
+    const other = await call("survey", {token: "different-token"});
+    _check("another token sees neither draft answers nor progress",
+        other.result && !other.progress.completed_count && !Object.keys(other.answers).length);
+    await save("q2", "choice-replace", {value: "b"});
+    const list = await call("list", {tokens: {checkin: "alice-token"}});
+    const card = list.open.find(row => row.survey_code == "checkin");
+    _check("a resumed card reports completion without exposing answer values",
+        card.progress.answered_count == 2 && !card.progress.skipped.length && !card.answers && !card.progress.answers);
+}
+
 /** Q3: save as you go, skip is a first-class answer, editability follows the mode. */
 async function _testQuestionnaire(w) {
     LOG.console("\n the questionnaire\n");
@@ -172,7 +211,18 @@ async function _testQuestionnaire(w) {
     await _checkThrows("submitting with a required question unanswered names the count",
         _ => surveys.submitSurveyAsync(w.org_id, w.alice, {survey_code: "office"}));
 
-    const submitted = await surveys.submitSurveyAsync(w.org_id, w.erin, {survey_code: "office"});
+    const alice = await surveys.surveyForPersonAsync(w.org_id, w.alice, "office");
+    const erin = await surveys.surveyForPersonAsync(w.org_id, w.erin, "office");
+    _check("attributed answers and required state are scoped to the caller",
+        alice.required_remaining == 1 && !alice.answers.day && erin.required_remaining == 0 && erin.answers.day == "tue");
+    const concurrent = await Promise.allSettled([1,2].map(() =>
+        surveys.submitSurveyAsync(w.org_id, w.erin, {survey_code: "office"})));
+    _check("a double submit records one submission", concurrent.filter(result => result.status == "fulfilled").length == 1);
+    const submitted = concurrent.find(result => result.status == "fulfilled").value;
+    _check("confirmation states who sees results and when",
+        submitted.results_visibility.includes("invited") && submitted.results_publish_on == _inDays(15));
+    await _checkThrows("required answers cannot be cleared after submitting", _ =>
+        surveys.saveAnswerAsync(w.org_id, w.erin, {survey_code: "office", question_id: "day", cleared: true}));
     _check("submission states editability follows from the mode",
         submitted.submitted === true && submitted.editable === true, JSON.stringify(submitted));
     const erinLink = (await dblayer.getQueryOrThrow(
@@ -183,6 +233,11 @@ async function _testQuestionnaire(w) {
 
     const confidentialSubmit = await surveys.submitSurveyAsync(w.org_id, w.alice,
         {survey_code: "checkin", token: "alice-token"});
+    await _checkThrows("a final confidential answer cannot be changed", _ =>
+        surveys.saveAnswerAsync(w.org_id, w.alice, {survey_code: "checkin", token: "alice-token",
+            question_id: "q1", value: 1, client_event_id: "late"}));
+    await _checkThrows("a second token cannot resubmit a confidential invitation", _ =>
+        surveys.submitSurveyAsync(w.org_id, w.alice, {survey_code: "checkin", token: "different-token"}));
     _check("a confidential submission is final — no link back, no editing",
         confidentialSubmit.editable === false &&
         (await dblayer.getQueryOrThrow(
@@ -231,6 +286,8 @@ async function _testResults(w) {
 
     const owner = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol,
         survey_code: "checkin"});
+    _check("only the selected final answer is counted and cleared text stays removed",
+        q1.responded == 1 && q1.counts.find(item => item.value == 3).count == 1 && !owner.free_text.length);
     _check("the owner reads free text, and the read is logged",
         Array.isArray(owner.free_text) &&
         (await dblayer.getQueryOrThrow(
@@ -248,6 +305,7 @@ async function _testResults(w) {
         [w.org_id]);
     const anonResults = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol,
         survey_code: "culture"});
+    _check("separate anonymous responses count separately", anonResults.distributions[0].responded == 5);
     _check("anonymous mode reports the response count without invitations",
         anonResults.floor_met === true && anonResults.response_rate.responded == 5 &&
         anonResults.response_rate.invited === null, JSON.stringify(anonResults.response_rate));
