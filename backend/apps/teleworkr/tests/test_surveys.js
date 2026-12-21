@@ -15,6 +15,7 @@ const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const surveys = require(`${TELEWORKR_CONSTANTS.LIBDIR}/surveys.js`);
 const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/surveys.js`);
+const post = require(`${TELEWORKR_CONSTANTS.APIDIR}/surveyspost.js`);
 
 let passed = 0, failed = 0;
 
@@ -25,6 +26,8 @@ const _check = (label, condition, detail) => {
 
 const _today = () => new Date().toISOString().substring(0, 10);
 const _inDays = days => new Date(Date.now() + days*86400000).toISOString().substring(0, 10);
+const _write = (w, op, fields, who="carol") => post.doService({
+    op, org: w.org_id, id: `${who}.${w.stamp}@example.invalid`, ...fields});
 
 const _checkThrows = async (label, fn) => {
     try {await fn(); _check(label, false, "expected a refusal, got success");}
@@ -64,6 +67,7 @@ exports.runTestsAsync = async function(argv) {
         await _testResults(w);
         await _testOwnerActions(w);
         await _testManageList(w);
+        await _testBuilder(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  survey tests threw: ${err}\n`); LOG.error(`Survey tests threw: ${err.stack}`);
     } finally {
@@ -251,12 +255,9 @@ async function _testResults(w) {
     await _checkThrows("results stay hidden while the survey is open",
         _ => surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.alice, survey_code: "checkin"}));
 
-    // the tiny survey is closed with zero responses — the floor refusal is its state
-    await dblayer.runCmdOrThrow(
-        "UPDATE survey_version SET status='closed' WHERE org_id=? AND survey_code='tiny'",
-        [w.org_id]);
+    await _write(w, "close", {survey_code: "tiny", version: 1});
     const refused = await (async _ => {try {
-        await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.bob, survey_code: "tiny"});
+        await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol, survey_code: "tiny"});
         return null;} catch (err) {return err;}})();
     _check("a cohort below the floor refuses with the floor named",
         /below the floor of 5/.test(refused?.message || "") && refused?.floor_met === false,
@@ -267,10 +268,17 @@ async function _testResults(w) {
         ["frank", "frank-token"], ["dave", "dave-token"]])
         await surveys.submitSurveyAsync(w.org_id, w[who], {survey_code: "checkin", token});
 
-    // close the survey — the close run is the runs module's job, this is the state it lands in
-    await dblayer.runCmdOrThrow(
-        "UPDATE survey_version SET status='closed' WHERE org_id=? AND survey_code='checkin'",
-        [w.org_id]);
+    const checkin = {survey_code: "checkin", version: 1};
+    _check("results publication requires closing the survey", !(await _write(w, "publish_results", checkin)).result);
+    _check("an employee cannot close a survey", !(await _write(w, "close", checkin, "alice")).result);
+    _check("the owner can close the current publication", (await _write(w, "close", checkin)).result);
+    await _checkThrows("closing does not release results to invitees", () =>
+        surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.alice, survey_code: "checkin"}));
+    const published = await _write(w, "publish_results", {...checkin,
+        owner_response: "The 08:30 sync lands outside two people's windows. Rotating from next month."});
+    _check("results publish with the owner response",
+        published.result && published.results_published === true && published.owner_response_missing === false,
+        JSON.stringify(published));
 
     const results = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.alice,
         survey_code: "checkin"});
@@ -300,9 +308,7 @@ async function _testResults(w) {
             question_id: "q1", value: 3, client_event_id: `cult-${token}-q1`});
         await surveys.submitSurveyAsync(w.org_id, w.frank, {survey_code: "culture", token});
     }
-    await dblayer.runCmdOrThrow(
-        "UPDATE survey_version SET status='closed' WHERE org_id=? AND survey_code='culture'",
-        [w.org_id]);
+    await _write(w, "close", {survey_code: "culture", version: 1});
     const anonResults = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol,
         survey_code: "culture"});
     _check("separate anonymous responses count separately", anonResults.distributions[0].responded == 5);
@@ -316,20 +322,15 @@ async function _testOwnerActions(w) {
     LOG.console("\n the owner's tools\n");
     await _checkThrows("the close date can only be extended",
         _ => surveys.extendCloseAsync({org_id: w.org_id, actor_person_id: w.carol,
-            survey_code: "checkin", new_closes_on: _inDays(1)}));
+            survey_code: "office", new_closes_on: _inDays(1)}));
     const extended = await surveys.extendCloseAsync({org_id: w.org_id, actor_person_id: w.carol,
-        survey_code: "checkin", new_closes_on: _inDays(7)});
+        survey_code: "office", new_closes_on: _inDays(7)});
     _check("an extension is the one post-publish edit, and it is announced",
         extended.closes_on == _inDays(7) &&
         (await dblayer.getQueryOrThrow(
             "SELECT COUNT(*) AS c FROM audit_event WHERE org_id=? AND action='survey.close_extended'",
             [w.org_id]))[0].c >= 1);
 
-    const published = await surveys.publishResultsAsync({org_id: w.org_id, actor_person_id: w.carol,
-        survey_code: "checkin", owner_response: "The 08:30 sync lands outside two people's windows. Rotating from next month."});
-    _check("results publish with the owner response",
-        published.results_published === true && published.owner_response_missing === false,
-        JSON.stringify(published));
     const version = (await dblayer.getQueryOrThrow(
         "SELECT status, owner_response FROM survey_version WHERE org_id=? AND survey_code='checkin'",
         [w.org_id]))[0];
@@ -381,6 +382,98 @@ async function _testManageList(w) {
         culture?.invited === null && culture.responded == 5, JSON.stringify(culture));
 }
 
+/** Q5: follow a real draft through the same POST calls the builder makes. */
+async function _testBuilder(w) {
+    LOG.console("\n survey builder and version history\n");
+    const board = who => api.doService({op: "manage_list", org: w.org_id, id: `${who}.${w.stamp}@example.invalid`});
+    const survey_code = "workplace";
+    const create = {survey_code, title: "Workplace pulse", mode: "confidential",
+        audience: {contract_types: ["employee"]}, sections: _sections(), results_visible_to: "owner",
+        opens_on: _today(), closes_on: _inDays(5)};
+    const target = draft => ({survey_code, revision: draft.revision});
+    const review = draft => _write(w, "request_review", target(draft));
+    const publish = draft => _write(w, "publish", {...target(draft), acknowledge_warnings: true});
+
+    const template = {name: "Daily blockers", question: create.sections[0].questions[1]};
+    _check("employees cannot access or write builder data", !(await board("alice")).result &&
+        !(await _write(w, "save_template", template, "alice")).result &&
+        !(await _write(w, "save_draft", create, "alice")).result);
+    const saved = await _write(w, "save_template", template, "dave");
+    const reusable = (await board("carol")).templates.find(t => t.name == template.name);
+    _check("an admin's question template is available to HR with its options",
+        saved.result && reusable?.question.options[1].text == "Approvals");
+    for (const [code, invalid] of [
+        ["empty-audience", {audience: {jurisdictions: ["GB"]}}],
+        ["reversed-dates", {opens_on: _inDays(6), closes_on: _inDays(5)}],
+        ["duplicate-options", {sections: [{id: "s", title: "Summary", questions: [
+            {...template.question, options: [{code: "a", text: "One"}, {code: "a", text: "Two"}]}]}]}]
+    ]) {
+        const attempt = await _write(w, "save_draft", {...create, survey_code: code, ...invalid});
+        const reviewAttempt = attempt.result && await _write(w, "request_review",
+            {survey_code: code, revision: attempt.draft.revision});
+        _check(`${code} cannot clear the pre-publication checks`,
+            !reviewAttempt.result || (reviewAttempt.draft.status == "draft" && reviewAttempt.checks.some(c => c.severity == "block")));
+    }
+    const draft = (await _write(w, "save_draft", create)).draft;
+    const stored = (await board("carol")).drafts.find(item => item.survey_code == survey_code);
+    _check("a saved draft retains sections, audience, dates, mode and visibility",
+        stored?.status == "draft" && stored.revision == draft.revision && stored.sections.length == 2 &&
+        stored.sections[0].questions.length == 3 && stored.mode == create.mode &&
+        stored.audience.contract_types[0] == "employee" && stored.opens_on == create.opens_on &&
+        stored.closes_on == create.closes_on && stored.results_visible_to == "owner");
+    _check("draft content is unavailable to respondents and cannot bypass review",
+        !(await _write(w, "survey", {survey_code}, "alice")).result && !(await publish(draft)).result &&
+        !(await _write(w, "publish", create)).result);
+    const named = _sections();
+    named[0].questions[2].text = "Which of your colleagues should we promote?";
+    const unsafe = (await _write(w, "save_draft", {...create, ...target(draft), sections: named})).draft;
+    _check("a stale builder cannot overwrite a newer revision",
+        !(await _write(w, "save_draft", {...create, ...target(draft)})).result);
+    const blocked = await review(unsafe);
+    _check("a question identifying someone blocks review and publication", blocked.draft.status == "draft" &&
+        blocked.checks.some(c => c.severity == "block") && !(await publish(blocked.draft)).result);
+    const small = (await _write(w, "save_draft", {...create, ...target(blocked.draft), audience: {roles: ["lead"]}})).draft;
+    const warned = await review(small);
+    _check("review resolves the audience and presents both cohort and free-text risks",
+        warned.draft.status == "in_review" && warned.audience_count == 1 &&
+        warned.checks.some(c => c.code == "cohort_below_floor") &&
+        warned.checks.some(c => c.code == "free_text_small_cohort"));
+    _check("a warning needs explicit acknowledgement", !(await _write(w, "publish", target(warned.draft))).result);
+    const revised = (await _write(w, "save_draft", {...create, ...target(warned.draft)})).draft;
+    _check("edits invalidate the review", revised.status == "draft" &&
+        !(await publish(warned.draft)).result && !(await publish(revised)).result);
+    const ready = await review(revised);
+    _check("an employee cannot publish a reviewed draft", !(await _write(w, "publish",
+        {...target(ready.draft), acknowledge_warnings: true}, "alice")).result);
+    const live = await publish(ready.draft);
+    _check("publishing once creates only the reviewed invitations", live.result && live.version == 1 &&
+        live.invited == 6 && !(await publish(ready.draft)).result);
+
+    const draft2 = (await _write(w, "save_draft", {...create, title: "Workplace pulse revised"})).draft;
+    const comparison = await board("carol");
+    const v1 = comparison.versions.find(v => v.survey_code == survey_code && v.version == 1);
+    _check("the builder can compare a new draft with the current publication",
+        draft2.title != v1.title && v1.title == create.title && v1.sections[1].questions[0].id == "q4" &&
+        v1.status == "published" && draft2.version == 2);
+    const next = await review(draft2);
+    _check("reviewing the next version does not replace an active survey", !(await publish(next.draft)).result);
+    const receipts = await Promise.all(["alice", "bob", "erin", "frank", "dave"].map(who =>
+        _write(w, "submit", {survey_code, survey_version: 1, token: `workplace-${who}`}, who)));
+    _check("each receipt states that only the owner sees results",
+        receipts.every(receipt => receipt.result && /owner/i.test(receipt.results_visibility)));
+    _check("a stale close request is rejected", !(await _write(w, "close", {survey_code, version: 2})).result);
+    await _write(w, "close", {survey_code, version: 1});
+    const released = await _write(w, "publish_results", {survey_code, owner_response: "We will review feedback this week."});
+    const results = actor_person_id => surveys.resultsAsync({org_id: w.org_id, actor_person_id, survey_code});
+    _check("the owner can access results above the floor", released.result && (await results(w.carol)).floor_met);
+    await _checkThrows("owner-only results stay private even after publication", () => results(w.alice));
+    const updated = await publish(next.draft);
+    const history = (await board("carol")).versions.filter(v => v.survey_code == survey_code);
+    _check("republishing keeps both immutable versions available for comparison", updated.result && updated.version == 2 &&
+        history.length == 2 && history.some(v => v.version == 1 && v.status == "results_published" && v.title == create.title) &&
+        history.some(v => v.version == 2 && v.status == "published" && v.title == draft2.title));
+}
+
 async function _buildWorld() {
     const stamp = Date.now();
     const org = await spine.createOrgAsync({name: `Survey test ${stamp}`, home_jurisdiction: "IN"});
@@ -404,7 +497,8 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["survey_response_event", "survey_invitation", "survey_pointer", "survey_version",
+    for (const table of ["survey_draft", "survey_question_template",
+        "survey_response_event", "survey_invitation", "survey_pointer", "survey_version",
         "course_progress_event", "certificate", "course_assignment", "course_pointer", "course_version"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM time_entry_event WHERE org_id=?", [w.org_id]);

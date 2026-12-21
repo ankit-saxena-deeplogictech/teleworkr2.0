@@ -45,11 +45,11 @@ const MODE_CONTRACT = Object.freeze({
     attributed: {label: "Attributed", promise:
         "Your name is attached to your answers. HR can see what you answered, linked to you."},
     confidential: {label: "Confidential", promise:
-        "Confidential — aggregates only. Nobody sees your individual answers, including whoever wrote this survey."},
+        "Confidential — Nobody sees your individual answers to scale or choice questions. Only the survey owner can read written comments, without your name."},
     anonymous: {label: "Anonymous", promise:
-        "Anonymous — aggregates only, and not even that you responded. Nobody can remind you, and you cannot withdraw your answer afterwards because nothing links it to you."}
+        "Anonymous — your participation is not tracked by name. Scale and choice answers are grouped. Only the survey owner can read written comments. You cannot withdraw a submitted response."}
 });
-const FREE_TEXT_WARNING = "Details that identify you can't be removed after you send this.";
+const FREE_TEXT_WARNING = "The survey owner can read your comment. Avoid details that identify you or other people.";
 
 const _now = _ => Math.floor(Date.now()/1000);
 const _today = _ => new Date().toISOString().substring(0, 10);
@@ -58,6 +58,112 @@ const _uuid = _ => serverutils.generateUUID(false);
 // ---------------------------------------------------------------------------
 // publishing (Q5) — the event that fixes the anonymity mode
 // ---------------------------------------------------------------------------
+
+// Keep draft edits outside the published pointer. Any edit invalidates the
+// submitted revision, including edits made from a second browser tab.
+const _requirePublisher = (org_id, actor_person_id) =>
+    permissions.requireAsync({org_id, actor_person_id, capability: "survey.publish"});
+
+function _draft(row) {
+    return {...JSON.parse(row.definition), status: row.status, version: row.version, revision: row.revision,
+        checks: JSON.parse(row.checks), audience_count: row.audience_count};
+}
+
+async function _currentDraft(request, query=dblayer.getQueryOrThrow) {
+    const [row] = await query("SELECT * FROM survey_draft WHERE org_id=? AND survey_code=?",
+        [request.org_id, request.survey_code]);
+    if (!row || !request.revision || row.revision !== request.revision)
+        throw new Error("The draft has changed. Reopen the current draft before continuing.");
+    return _draft(row);
+}
+
+exports.saveDraftAsync = async function(request) {
+    const {org_id, actor_person_id, survey_code, title, mode, sections, audience, opens_on, closes_on,
+        results_visible_to = "invited"} = request;
+    const definition = {survey_code, title, mode, sections, audience, opens_on, closes_on, results_visible_to};
+    _validateSurvey(definition, true);
+    return audit.performAsync({org_id, actor_person_id, capability: "survey.publish",
+        audit: {action: "survey.draft_saved", object_type: "survey", object_ref: survey_code},
+        action: async exec => {
+            const [prior] = await exec.getQuery("SELECT revision FROM survey_draft WHERE org_id=? AND survey_code=?",
+                [org_id, survey_code]);
+            if ((request.revision ?? null) !== (prior?.revision ?? null))
+                throw new Error("This survey draft has changed. Open the current draft to edit it.");
+            const [last] = await exec.getQuery("SELECT MAX(version) AS latest FROM survey_version WHERE org_id=? AND survey_code=?",
+                [org_id, survey_code]);
+            const revision = _uuid(), version = (last.latest || 0) + 1;
+            await exec.runCmd(`INSERT INTO survey_draft
+                (org_id,survey_code,version,revision,status,definition,updated_by,updated_at) VALUES (?,?,?,?,'draft',?,?,?)
+                ON CONFLICT (org_id,survey_code) DO UPDATE SET version=excluded.version,revision=excluded.revision,
+                    status='draft',definition=excluded.definition,checks='[]',audience_count=NULL,
+                    updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
+                [org_id, survey_code, version, revision, JSON.stringify(definition), actor_person_id, _now()]);
+            return {draft: {...definition, revision, version, status: "draft", checks: [], audience_count: null}};
+        }});
+};
+
+exports.requestReviewAsync = async function(request) {
+    const {org_id, actor_person_id, survey_code} = request;
+    await _requirePublisher(org_id, actor_person_id);
+    const draft = await _currentDraft(request);
+    const survey = _validateSurvey(draft);
+    const {checks, people} = await _prePublishChecksAsync(org_id, survey);
+    const audience_count = people.length;
+    const status = checks.some(c => c.severity == "block") ? "draft" : "in_review";
+    if (draft.status == status && draft.audience_count === audience_count && JSON.stringify(draft.checks) == JSON.stringify(checks))
+        return {draft, checks, audience_count};
+    return audit.performAsync({org_id, actor_person_id, capability: "survey.publish",
+        audit: {action: "survey.review_requested", object_type: "survey", object_ref: survey_code,
+            detail: {status, audience_count, checks: checks.map(c => c.code)}},
+        action: async exec => {
+            await _currentDraft(request, exec.getQuery);
+            const revision = _uuid();
+            await exec.runCmd(`UPDATE survey_draft SET status=?,revision=?,checks=?,audience_count=?,updated_by=?,updated_at=?
+                WHERE org_id=? AND survey_code=?`, [status, revision, JSON.stringify(checks), audience_count, actor_person_id,
+                _now(), org_id, survey_code]);
+            return {draft: {...draft, status, revision, checks, audience_count}, checks, audience_count};
+        }});
+};
+
+exports.publishReviewedAsync = async function(request) {
+    const {org_id, actor_person_id, acknowledge_warnings} = request;
+    await _requirePublisher(org_id, actor_person_id);
+    const draft = await _currentDraft(request);
+    if (draft.status != "in_review") throw new Error("Review this draft before publishing.");
+    if (draft.checks.some(c => c.severity == "warn") && acknowledge_warnings !== true)
+        throw new Error("Acknowledge the review warnings before publishing.");
+    // Accept only the stored definition, never fields supplied at confirmation.
+    return _publishAsync({...draft, org_id, actor_person_id}, draft);
+};
+
+exports.closeSurveyAsync = async function(request) {
+    const {org_id, actor_person_id, survey_code, version} = request;
+    return audit.performAsync({org_id, actor_person_id, capability: "survey.publish",
+        audit: {action: "survey.closed", object_type: "survey", object_ref: survey_code, detail: {version}},
+        action: async exec => {
+            const current = await _pointerVersionAsync(org_id, survey_code, exec.getQuery);
+            if (!current || current.status != "published" || current.version !== Number(version))
+                throw new Error("Only the current published version can be closed.");
+            await exec.runCmd("UPDATE survey_version SET status='closed' WHERE survey_version_id=?", [current.survey_version_id]);
+            return {survey_code, version: current.version, status: "closed"};
+        }});
+};
+
+exports.saveTemplateAsync = async function(request) {
+    const {org_id, actor_person_id, question} = request;
+    const name = typeof request.name == "string" ? request.name.trim() : "";
+    if (!name) throw new Error("Name this question template.");
+    _validateQuestion(question, false);
+    return audit.performAsync({org_id, actor_person_id, capability: "survey.publish",
+        audit: {action: "survey.template_saved", object_type: "survey_question_template", object_ref: name},
+        action: async exec => {
+            if ((await exec.getQuery("SELECT 1 FROM survey_question_template WHERE org_id=? AND name=?", [org_id, name])).length)
+                throw new Error("A template with that name already exists.");
+            await exec.runCmd("INSERT INTO survey_question_template (org_id,name,question,created_by,created_at) VALUES (?,?,?,?,?)",
+                [org_id, name, JSON.stringify(question), actor_person_id, _now()]);
+            return {template: {name, question}};
+        }});
+};
 
 /**
  * Publishes a survey version, resolves its audience into invitations (never in
@@ -71,9 +177,13 @@ const _uuid = _ => serverutils.generateUUID(false);
  *      sections, audience, opens_on, closes_on, results_visible_to}
  * @returns {object} {survey_version_id, version, invited, warnings}
  */
-exports.publishSurveyAsync = async function(request) {
+exports.publishSurveyAsync = request => _publishAsync(request);
+
+async function _publishAsync(request, reviewed) {
     const survey = _validateSurvey(request);
-    const checks = await _prePublishChecksAsync(request.org_id, survey);
+    const {checks, people} = await _prePublishChecksAsync(request.org_id, survey);
+    if (reviewed && (reviewed.audience_count !== people.length || JSON.stringify(reviewed.checks) != JSON.stringify(checks)))
+        throw new Error("The audience or risks have changed. Review the draft again.");
     const blocking = checks.filter(check => check.severity == "block");
     if (blocking.length) throw Object.assign(new Error(
         `The survey cannot be published: ${blocking.map(c => c.message).join(" ")}`),
@@ -82,8 +192,7 @@ exports.publishSurveyAsync = async function(request) {
 
     // Resolved outside the transaction: a publish is a point-in-time event, and
     // the invitation set is captured as it stood at the decision.
-    const invitedPeople = survey.mode == "anonymous" ? [] :
-        await _resolveAudienceAsync(request.org_id, survey.audience);
+    const invitedPeople = survey.mode == "anonymous" ? [] : people;
 
     return await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
@@ -94,13 +203,16 @@ exports.publishSurveyAsync = async function(request) {
                 invited: invitedPeople.length, warnings: warnings.map(w => w.code)}},
 
         action: async exec => {
-            const current = await exec.getQuery(
-                "SELECT * FROM survey_pointer WHERE org_id=? AND survey_code=?",
-                [request.org_id, request.survey_code]);
+            const current = await _pointerVersionAsync(request.org_id, request.survey_code, exec.getQuery);
+            if (reviewed) {
+                await _currentDraft(request, exec.getQuery);
+                if (current?.status == "published") throw new Error("Close the current run before publishing a new version.");
+            }
             const versions = await exec.getQuery(
                 "SELECT MAX(version) AS max FROM survey_version WHERE org_id=? AND survey_code=?",
                 [request.org_id, request.survey_code]);
             const versionNumber = (versions[0].max || 0) + 1;
+            if (reviewed && reviewed.version !== versionNumber) throw new Error("The current survey changed. Save and review the draft again.");
 
             const version = {survey_version_id: _uuid(), org_id: request.org_id,
                 survey_code: request.survey_code, version: versionNumber, status: "published",
@@ -122,9 +234,9 @@ exports.publishSurveyAsync = async function(request) {
                     version.results_visible_to, version.owner_response, version.published_at,
                     version.published_by, version.results_published_at, version.withdrawn_at,
                     version.withdrawn_reason, version.created_at, version.created_by]);
-            if (current.length) await exec.runCmd(
+            if (current) await exec.runCmd(
                 "UPDATE survey_version SET status='closed' WHERE survey_version_id=? AND status='published'",
-                [current[0].survey_version_id]);
+                [current.survey_version_id]);
             await exec.runCmd(
                 `INSERT INTO survey_pointer (org_id, survey_code, survey_version_id, updated_at)
                     VALUES (?,?,?,?)
@@ -139,9 +251,20 @@ exports.publishSurveyAsync = async function(request) {
                     [_uuid(), request.org_id, person.person_id, request.survey_code,
                         version.survey_version_id, "invited", null]);
 
+            if (reviewed) await exec.runCmd("DELETE FROM survey_draft WHERE org_id=? AND survey_code=? AND revision=?",
+                [request.org_id, request.survey_code, reviewed.revision]);
             return {survey_version_id: version.survey_version_id, version: versionNumber,
                 invited: invitedPeople.length, warnings};
         }});
+}
+
+// A follow-up on an earlier publication must never affect a newer run.
+async function _verifyTarget(exec, request, version) {
+    const current = await _pointerVersionAsync(request.org_id, request.survey_code, exec.getQuery);
+    if (current?.survey_version_id != version.survey_version_id || current.status != version.status ||
+            current.closes_on != version.closes_on ||
+            (request.version !== undefined && Number(request.version) !== current.version))
+        throw new Error("The survey has changed. Refresh the list and try again.");
 }
 
 /**
@@ -150,7 +273,7 @@ exports.publishSurveyAsync = async function(request) {
  */
 exports.extendCloseAsync = async function(request) {
     const version = await _pointerVersionAsync(request.org_id, request.survey_code);
-    if (!version) throw new Error(`No published survey ${request.survey_code}.`);
+    if (version?.status != "published") throw new Error(`No published survey ${request.survey_code}.`);
     _assertISODate(request.new_closes_on, "new_closes_on");
     if (request.new_closes_on <= version.closes_on) throw new Error(
         "The close date may only be extended, never brought forward.");
@@ -161,6 +284,7 @@ exports.extendCloseAsync = async function(request) {
             object_ref: request.survey_code,
             detail: {closes_on: request.new_closes_on, from: version.closes_on}},
         action: async exec => {
+            await _verifyTarget(exec, request, version);
             await exec.runCmd("UPDATE survey_version SET closes_on=? WHERE survey_version_id=?",
                 [request.new_closes_on, version.survey_version_id]);
             return {survey_code: request.survey_code, closes_on: request.new_closes_on};
@@ -182,6 +306,7 @@ exports.withdrawSurveyAsync = async function(request) {
         audit: {action: "survey.withdrawn", object_type: "survey",
             object_ref: request.survey_code, detail: {reason: request.reason}},
         action: async exec => {
+            await _verifyTarget(exec, request, version);
             await exec.runCmd(
                 "DELETE FROM survey_response_event WHERE org_id=? AND survey_version_id=?",
                 [request.org_id, version.survey_version_id]);
@@ -211,29 +336,36 @@ exports.withdrawSurveyAsync = async function(request) {
  * @returns {object} {surveys: [...], mode_contracts, cohort_floor}
  */
 exports.manageListAsync = async function(org_id, actor_person_id) {
-    const grants = await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "survey.publish"});
-    if (!grants.length) throw Object.assign(
-        new Error("survey.publish is required to manage surveys."),
-        {decision: {reason: "survey.publish is required to manage surveys."}});
-
-    const versions = await dblayer.getQueryOrThrow(
+    await _requirePublisher(org_id, actor_person_id);
+    const drafts = (await dblayer.getQueryOrThrow(
+        "SELECT * FROM survey_draft WHERE org_id=? ORDER BY updated_at DESC, survey_code", [org_id])).map(_draft);
+    const templates = (await dblayer.getQueryOrThrow(
+        "SELECT name,question FROM survey_question_template WHERE org_id=? ORDER BY name", [org_id]))
+        .map(row => ({name: row.name, question: JSON.parse(row.question)}));
+    const versions = (await dblayer.getQueryOrThrow(
+        `SELECT survey_code,version,title,mode,sections,audience,opens_on,closes_on,results_visible_to,status
+            FROM survey_version WHERE org_id=? AND published_at IS NOT NULL ORDER BY survey_code, version DESC`, [org_id]))
+        .map(row => ({...row, sections: _json(row.sections), audience: _json(row.audience)}));
+    const current = await dblayer.getQueryOrThrow(
         `SELECT v.* FROM survey_pointer p JOIN survey_version v ON v.survey_version_id = p.survey_version_id
             WHERE p.org_id=? ORDER BY v.published_at DESC`, [org_id]);
 
     const surveys = [];
-    for (const version of versions) {
+    for (const version of current) {
         const responded = await _respondedCountAsync(org_id, version);
         const invited = version.mode == "anonymous" ? null :
             (await dblayer.getQueryOrThrow(
                 "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_version_id=?",
                 [org_id, version.survey_version_id]))[0].c;
+        const can_view_results = await _canViewResultsAsync(org_id, actor_person_id, version);
         surveys.push({survey_code: version.survey_code, version: version.version, title: version.title,
             mode: version.mode, status: version.status, opens_on: version.opens_on,
             closes_on: version.closes_on, owner_person_id: version.owner_person_id,
-            owner_response: version.owner_response || null, invited, responded,
+            owner_response: can_view_results ? version.owner_response : null, invited, responded,
+            results_visible_to: version.results_visible_to, can_view_results,
             published_at: version.published_at, withdrawn_reason: version.withdrawn_reason || null});
     }
-    return {surveys, mode_contracts: MODE_CONTRACT, cohort_floor: COHORT_FLOOR};
+    return {surveys, drafts, templates, versions, mode_contracts: MODE_CONTRACT, cohort_floor: COHORT_FLOOR};
 }
 
 // ---------------------------------------------------------------------------
@@ -260,6 +392,7 @@ exports.listForPersonAsync = async function(org_id, person_id, tokens={}) {
     const today = _today();
     const open = [], closed = [];
     for (const version of rows) {
+        if (version.status == "published" && version.opens_on > today) continue;
         const matches = await _personMatchesAsync(org_id, person_id, _json(version.audience));
         const invitation = await _invitationForAsync(org_id, person_id, version);
         // Withdrawal deletes invitation rows, but the notice still belongs on the closed list.
@@ -273,6 +406,8 @@ exports.listForPersonAsync = async function(org_id, person_id, tokens={}) {
             questions: version.sections ? _questionCount(_json(version.sections)) : 0,
             minutes: version.sections ? Math.ceil(_questionCount(_json(version.sections)) * 0.5) : 0,
             progress, brief: _brief(version), ..._resultsPromise(version),
+            results_visible_to: version.results_visible_to,
+            can_view_results: await _canViewResultsAsync(org_id, person_id, version),
             status: version.status, results_published_at: version.results_published_at};
 
         const isOpen = version.status == "published" && version.opens_on <= today && version.closes_on >= today;
@@ -401,11 +536,8 @@ exports.resultsAsync = async function(request) {
             `Survey ${request.survey_code} has no results to show.`);
 
     const isOwner = request.actor_person_id == version.owner_person_id;
-    const holdsPublish = Boolean((await permissions.activeGrantsAsync(request.org_id,
-        request.actor_person_id, {capability: "survey.publish"})).length);
-    if (!isOwner && !holdsPublish && !(await _invitationForAsync(request.org_id,
-        request.actor_person_id, version)))
-        await _assertAskedAsync(request.org_id, request.actor_person_id, version);
+    if (!await _canViewResultsAsync(request.org_id, request.actor_person_id, version))
+        throw new Error("These results are not available to you.");
 
     const responded = await _respondedCountAsync(request.org_id, version);
     if (responded < COHORT_FLOOR) throw Object.assign(new Error(
@@ -463,8 +595,7 @@ exports.resultsAsync = async function(request) {
  */
 exports.publishResultsAsync = async function(request) {
     const version = await _pointerVersionAsync(request.org_id, request.survey_code);
-    if (!version || !["closed", "results_published"].includes(version.status)) throw new Error(
-        `Survey ${request.survey_code} cannot publish results while it is open.`);
+    if (version?.status != "closed") throw new Error("Close the current survey before publishing results.");
 
     return await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
@@ -473,6 +604,7 @@ exports.publishResultsAsync = async function(request) {
             object_ref: request.survey_code, detail: {}},
 
         action: async exec => {
+            await _verifyTarget(exec, request, version);
             const ownerResponse = (request.owner_response || "").trim();
             if (ownerResponse) await exec.runCmd(
                 "UPDATE survey_version SET owner_response=? WHERE survey_version_id=?",
@@ -489,68 +621,82 @@ exports.publishResultsAsync = async function(request) {
 // internals
 // ---------------------------------------------------------------------------
 
-function _validateSurvey(request) {
-    if (!request?.title || typeof request.title != "string") throw new Error("A survey needs a title.");
-    if (!request.survey_code || !/^[a-z0-9-]{2,64}$/.test(request.survey_code)) throw new Error(
-        "survey_code must be lowercase letters, digits and dashes (2-64).");
-    if (!MODES.includes(request.mode)) throw new Error(
-        `mode must be one of ${MODES.join(", ")} — it is fixed at publish and can never change afterwards.`);
-    const sections = request.sections;
-    if (!Array.isArray(sections) || !sections.length) throw new Error("A survey needs at least one section.");
-    const ids = new Set();
-    for (const section of sections) {
-        if (!section?.id || !section?.title) throw new Error("Every section needs an id and a title.");
-        if (!Array.isArray(section.questions) || !section.questions.length) throw new Error(
-            `Section ${section.id} needs at least one question.`);
-        for (const question of section.questions) {
-            if (!question?.id || !question?.text) throw new Error(`Section ${section.id} has a question without id or text.`);
-            if (ids.has(question.id)) throw new Error(`Duplicate question id ${question.id}.`);
-            ids.add(question.id);
-            if (!QUESTION_TYPES.includes(question.type)) throw new Error(
-                `Question ${question.id}: type must be one of ${QUESTION_TYPES.join(", ")}.`);
-            if (question.type != "text" && (!Array.isArray(question.options) || question.options.length < 2))
-                throw new Error(`Question ${question.id} needs at least two options.`);
-            if (question.type == "text") question.free_text = true;   // text IS free text
-        }
+const _text = value => typeof value == "string" && Boolean(value.trim());
+
+function _validateQuestion(question, draft) {
+    if (!QUESTION_TYPES.includes(question?.type)) throw new Error("Choose a question type.");
+    if (typeof question.text != "string" || (!draft && !_text(question.text))) throw new Error("Enter the question text.");
+    if (question.required !== undefined && typeof question.required != "boolean") throw new Error("Invalid required setting.");
+    if (question.type == "text") {question.free_text = true; return;}
+    if (!Array.isArray(question.options) || (!draft && question.options.length < 2))
+        throw new Error("Each choice or scale needs at least two options.");
+    const keys = new Set(), labels = new Set();
+    for (const option of question.options) {
+        const scale = question.type == "scale";
+        const key = scale ? option?.value : option?.code;
+        const label = scale ? (option?.label ?? String(key)) : (option?.text ?? option?.label);
+        if (scale ? !Number.isInteger(key) : !_text(key)) throw new Error("Check the question's option values.");
+        if (typeof label != "string" || (!draft && !_text(label))) throw new Error("Enter the option labels.");
+        const normal = label.trim().toLowerCase();
+        if (!draft && (keys.has(key) || labels.has(normal))) throw new Error("Question options must be distinct.");
+        keys.add(key); labels.add(normal);
     }
-    _assertISODate(request.opens_on, "opens_on"); _assertISODate(request.closes_on, "closes_on");
-    if (request.closes_on <= request.opens_on) throw new Error("closes_on must be after opens_on.");
-    if (!request.audience || typeof request.audience != "object") throw new Error("A survey needs an audience rule.");
-    request.questionCount = sections.reduce((sum, s) => sum + s.questions.length, 0);
-    return request;
 }
 
-/**
- * The Q5 pre-publish checks. A cohort below the floor is warned (their results
- * will never render), free text in a small cohort is warned, and a question
- * that asks a respondent to name another person blocks — that turns a survey
- * into an anonymous reporting channel, which needs a grievance process.
- */
+function _validateSurvey(request, draft=false) {
+    if (!_text(request?.title)) throw new Error("A survey needs a title.");
+    if (!_text(request.survey_code) || !/^[a-z0-9-]{2,64}$/.test(request.survey_code)) throw new Error(
+        "Use lowercase letters, digits and dashes for the survey code (2-64 characters).");
+    if (!MODES.includes(request.mode)) throw new Error("Choose how responses are identified.");
+    if (!["invited", "owner"].includes(request.results_visible_to ?? "invited")) throw new Error("Choose who can see the results.");
+    const sections = request.sections;
+    if (!Array.isArray(sections) || (!draft && !sections.length)) throw new Error("Add at least one section.");
+    const ids = new Set(), sectionIds = new Set();
+    for (const section of sections) {
+        if (!_text(section?.id) || sectionIds.has(section.id) || typeof section.title != "string" || (!draft && !_text(section.title)))
+            throw new Error("Each section needs a unique ID and a title.");
+        sectionIds.add(section.id);
+        if (!Array.isArray(section.questions) || (!draft && !section.questions.length))
+            throw new Error("Each section needs at least one question.");
+        for (const question of section.questions) {
+            if (!_text(question?.id) || ids.has(question.id)) throw new Error("Each question needs a unique ID.");
+            ids.add(question.id);
+            _validateQuestion(question, draft);
+            if (!draft && request.mode != "attributed" && question.required)
+                throw new Error("Only attributed surveys can require answers.");
+        }
+    }
+    for (const key of ["opens_on", "closes_on"]) if (!draft || request[key]) _assertISODate(request[key], key);
+    if (!draft && request.closes_on <= request.opens_on) throw new Error("The survey must close after it opens.");
+    if (!draft && request.closes_on < _today()) throw new Error("Choose a closing date that has not passed.");
+    const {audience} = request;
+    if (!audience || typeof audience != "object" || Array.isArray(audience)) throw new Error("Choose an audience.");
+    for (const [key, value] of Object.entries(audience)) {
+        if (key == "include_contractors" && typeof value == "boolean") continue;
+        if (!["jurisdictions","roles","contract_types"].includes(key) || !Array.isArray(value) || !value.every(_text))
+            throw new Error("Check the selected audience filters.");
+    }
+    return {...request, questionCount: ids.size};
+}
+
+// Check the effective cohort at review and again immediately before publishing.
 async function _prePublishChecksAsync(org_id, survey) {
     const checks = [];
     const questions = survey.sections.flatMap(section => section.questions);
-    const hasFreeText = questions.some(question => question.type == "text" || question.free_text);
+    const asksForName = /\b(?:which of your|who (?:is|was|should|would|did|has)|(?:name|identify|nominate|list|select)\b.{0,36}\b(?:people|person|employee|manager|colleagues?|co-?workers?|teammates?|team members?|individuals?)|(?:colleague|manager|employee|person|co-?worker|teammate)(?:'s|’s)? (?:name|email|id))\b/i;
     for (const question of questions) {
-        if (/which of your|who (is|was)|colleague|co-worker|coworker|another named person|identify (a|the) person/i.test(question.text))
-            checks.push({severity: "block", code: "names_people",
-                message: `Question "${question.text}" asks a respondent to identify another named person. That turns a survey into an anonymous reporting channel — it needs a grievance process, not a form.`});
+        if (asksForName.test(question.text)) checks.push({severity: "block", code: "names_people",
+            message: `Remove the request to identify another person in “${question.text}”.`});
     }
-
-    const audience = survey.audience;
-    const roster = await spine.rosterAsOfAsync(org_id);
-    let matching = 0;
-    for (const person of roster) {
-        const employment = await spine.employmentAsOfAsync(org_id, person.person_id);
-        if (!employment) continue;
-        const roles = new Set((await permissions.activeGrantsAsync(org_id, person.person_id))
-            .map(grant => grant.source_role).filter(Boolean));
-        if (_matchesAudience(employment, roles, audience)) matching++;
-    }
-    if (survey.mode != "anonymous" && matching < COHORT_FLOOR) checks.push({severity: "warn", code: "cohort_below_floor",
-        message: `One audience group has ${matching} people. Their results will never render. Merge the group or accept that it is write-only.`});
-    if (hasFreeText && matching > 0 && matching <= 8) checks.push({severity: "warn", code: "free_text_small_cohort",
-        message: "Free-text questions in cohorts of 6–8 are flagged: respondents will be warned, and you should expect thin answers."});
-    return checks;
+    const people = await _resolveAudienceAsync(org_id, survey.audience);
+    if (!people.length) checks.push({severity: "block", code: "empty_audience",
+        message: "No active employees match this audience. Adjust the audience before publishing."});
+    else if (people.length < COHORT_FLOOR) checks.push({severity: "warn", code: "cohort_below_floor",
+        message: `Only ${people.length} people match. Results stay hidden until at least ${COHORT_FLOOR} respond.`});
+    if (questions.some(q => q.type == "text" || q.free_text)) checks.push({severity: "warn",
+        code: people.length <= 8 ? "free_text_small_cohort" : "free_text",
+        message: "Written answers can identify people, especially in small groups. Only the survey owner can read them."});
+    return {checks, people};
 }
 
 async function _resolveAudienceAsync(org_id, audience) {
@@ -567,7 +713,7 @@ async function _resolveAudienceAsync(org_id, audience) {
 }
 
 function _matchesAudience(employment, roles, audience) {
-    if (!employment) return false;
+    if (!employment || !["active", "probation", "notice"].includes(employment.status)) return false;
     if (audience.jurisdictions?.length && !audience.jurisdictions.includes(employment.jurisdiction)) return false;
     if (audience.contract_types?.length && !audience.contract_types.includes(employment.contract_type)) return false;
     if (!audience.include_contractors && employment.contract_type != "employee") return false;
@@ -748,22 +894,27 @@ function _freeTextAnswers(sections, events) {
         .map(e => ({question_id: e.question_id, value: _json(e.value)}));
 }
 
+async function _canViewResultsAsync(org_id, person_id, version) {
+    if (!["closed", "results_published"].includes(version.status)) return false;
+    if (version.owner_person_id == person_id) return true;
+    if (version.status != "results_published" || version.results_visible_to != "invited") return false;
+    return version.mode == "anonymous" ? _personMatchesAsync(org_id, person_id, _json(version.audience)) :
+        Boolean(await _invitationForAsync(org_id, person_id, version));
+}
+
 function _resultsPromise(version) {
-    return {results_publish_on: _promisedResultsOn(version), results_visibility: "Everyone invited to this survey"};
+    return {results_publish_on: _promisedResultsOn(version),
+        results_visibility: version.results_visible_to == "owner" ? "Survey owner only" : "Everyone invited to this survey"};
 }
 
 function _brief(version) {
     const sections = _json(version.sections);
     return {
-        who_sees: version.mode == "attributed" ?
-            "Your name against your answers — HR sees what you answered." :
-            version.mode == "confidential" ?
-                "Aggregates to your lead and HR. Nobody sees your individual answers, including whoever wrote this survey." :
-                "Aggregates only. Not even that you responded — nobody can remind you.",
+        who_sees: MODE_CONTRACT[version.mode].promise,
         minutes: Math.ceil(_questionCount(_json(version.sections)) * 0.5),
         optional: _requiredQuestions(sections).length ? "Questions marked required must be answered before submission. Others can be skipped." :
             "All questions are optional. You can skip any question.",
-        what_happens_next: `Results are published to everyone who was asked, by ${_promisedResultsOn(version)}, with what's being done about them.`,
+        what_happens_next: `Results are published to ${version.results_visible_to == "owner" ? "the survey owner only" : "everyone invited"} by ${_promisedResultsOn(version)}.`,
         reminders: version.mode == "anonymous" ? "None. In anonymous mode nobody knows who to remind." :
             "At most two, both quiet digest rows, never an interrupt."};
 }
@@ -781,7 +932,8 @@ function _assertOpen(version) {
 }
 
 function _assertISODate(date, label="date") {
-    if ((typeof date != "string") || (!ISO_DATE.test(date))) throw new Error(
+    if (typeof date != "string" || !ISO_DATE.test(date) || !Number.isFinite(Date.parse(date)) ||
+            new Date(date).toISOString().slice(0,10) != date) throw new Error(
         `${label} must be an ISO calendar date (YYYY-MM-DD), got ${JSON.stringify(date)}.`);
     return date;
 }

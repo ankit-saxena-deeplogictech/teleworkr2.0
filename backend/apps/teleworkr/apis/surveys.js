@@ -7,7 +7,8 @@
  *  op - save_answer     - Q3: save as you go; skip is a first-class answer
  *  op - submit          - Q3: named missing count, editability follows the mode
  *  op - results         - Q4: aggregate by construction, floor enforced
- *  op - publish         - Q5: publish a survey; fixes the anonymity mode
+ *  op - save_draft, request_review, publish, close - Q5 lifecycle
+ *  op - save_template   - Q5 reusable questions
  *  op - extend_close    - Q5: the only field that may change after publish
  *  op - publish_results - Q5/Q4: results, with the owner response
  *  op - withdraw        - Q5: responses destroyed, withdrawal logged
@@ -24,6 +25,8 @@ exports.doService = async jsonReq => {
     if (!validateRequest(jsonReq)) {LOG.error("Validation failure."); return CONSTANTS.FALSE_RESULT;}
     try {
         const actor = await _actorAsync(jsonReq);
+        const target = {org_id: jsonReq.org, actor_person_id: actor.person_id,
+            survey_code: jsonReq.survey_code, revision: jsonReq.revision};
         switch (jsonReq.op) {
             case "list": {
                 const result = await surveys.listForPersonAsync(jsonReq.org, actor.person_id, jsonReq.tokens || {});
@@ -51,31 +54,39 @@ exports.doService = async jsonReq => {
                     actor_person_id: actor.person_id, survey_code: jsonReq.survey_code});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
-            case "publish": {
-                const result = await surveys.publishSurveyAsync({
-                    org_id: jsonReq.org, actor_person_id: actor.person_id,
-                    survey_code: jsonReq.survey_code, title: jsonReq.title, mode: jsonReq.mode,
+            case "save_draft": {
+                const result = await surveys.saveDraftAsync({...target, title: jsonReq.title, mode: jsonReq.mode,
                     sections: jsonReq.sections, audience: jsonReq.audience,
                     opens_on: jsonReq.opens_on, closes_on: jsonReq.closes_on,
                     results_visible_to: jsonReq.results_visible_to});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
+            case "request_review":
+                return {...CONSTANTS.TRUE_RESULT, ...await surveys.requestReviewAsync(target)};
+            case "publish":
+                return {...CONSTANTS.TRUE_RESULT, ...await surveys.publishReviewedAsync({...target,
+                    acknowledge_warnings: jsonReq.acknowledge_warnings === true})};
+            case "close":
+                return {...CONSTANTS.TRUE_RESULT, ...await surveys.closeSurveyAsync({...target, version: jsonReq.version})};
+            case "save_template":
+                return {...CONSTANTS.TRUE_RESULT, ...await surveys.saveTemplateAsync({...target,
+                    name: jsonReq.name, question: jsonReq.question})};
             case "extend_close": {
                 const result = await surveys.extendCloseAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, survey_code: jsonReq.survey_code,
-                    new_closes_on: jsonReq.new_closes_on});
+                    version: jsonReq.version, new_closes_on: jsonReq.new_closes_on});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "publish_results": {
                 const result = await surveys.publishResultsAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, survey_code: jsonReq.survey_code,
-                    owner_response: jsonReq.owner_response});
+                    version: jsonReq.version, owner_response: jsonReq.owner_response});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "withdraw": {
                 const result = await surveys.withdrawSurveyAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, survey_code: jsonReq.survey_code,
-                    reason: jsonReq.reason});
+                    version: jsonReq.version, reason: jsonReq.reason});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "manage_list": {
@@ -97,6 +108,6 @@ const _actorAsync = async jsonReq => {
 }
 
 const OPS = ["list", "survey", "save_answer", "submit", "results", "publish",
-    "extend_close", "publish_results", "withdraw", "manage_list"];
+    "save_draft", "request_review", "close", "save_template", "extend_close", "publish_results", "withdraw", "manage_list"];
 
 const validateRequest = jsonReq => jsonReq && OPS.includes(jsonReq.op) && jsonReq.id && jsonReq.org;

@@ -6,8 +6,8 @@
 
 const debug_mode = true;
 
-// Keep the requested Wiki route through the framework's initial redirect.
-if (location.hash == "#wiki") window.teleworkrOpenWiki = true;
+// Retain links to editors through the framework's initial redirect.
+if (["#wiki", "#surveybuild"].includes(location.hash)) window.teleworkrInitialSurface = location.hash.slice(1);
 _init();
 async function _init() {
     const {webbundlesupport} = await import("/framework/js/webbundlesupport.mjs");    // use monkshu web bundles

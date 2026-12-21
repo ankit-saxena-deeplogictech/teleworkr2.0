@@ -133,11 +133,10 @@ const _closedCard = survey => `
         </div>
         <h3>${states.esc(survey.title)}</h3>
         <div class="row">
-            ${survey.status == "results_published" || survey.status == "closed" ?
-                `<span class="t2 sm">Results are visible to everyone who was asked.</span>` : ""}
-            ${survey.status == "results_published" || survey.status == "closed" ?
+            <span class="t2 sm">Results audience · ${states.esc(survey.results_visibility)}</span>
+            ${survey.can_view_results ?
                 `<button class="btn push" data-sv="results" data-code="${states.esc(survey.survey_code)}">See results</button>` :
-                `<span class="t3 sm push">results not published</span>`}
+                `<span class="t3 sm push">${survey.status == "results_published" ? "Restricted results" : "Results not published"}</span>`}
         </div>
     </div>`;
 
@@ -360,242 +359,448 @@ async function _results(root) {
 // ---------------------------------------------------------------------------
 
 async function _manage(root) {
-    root.innerHTML = `<div class="tr-band">${states.loading({rows: 3})}</div>`;
-    const board = await _rest("manage_list");
-    if (!board) return;
-    if (!state.draft) state.draft = _blankDraft();
-    _renderManage(root, board);
+    root.innerHTML = states.loading({rows: 3});
+    try {
+        const board = await _rest("manage_list");
+        if (root.isConnected) _renderManage(root, board);
+    } catch (error) {
+        if (!root.isConnected) return;
+        root.innerHTML = states.error({title: "Couldn't load the survey builder", what: error.message});
+        states.bind(root, {retry: () => _manage(root)});
+    }
 }
+
+const _stage = status => ({draft: "Draft", in_review: "In review", published: "Published", closed: "Closed",
+    results_published: "Results published", withdrawn: "Withdrawn"}[status] || status);
+const _visibility = value => value == "owner" ? "Survey owner" : "Everyone invited";
+const _button = (action, label, style = "") =>
+    `<button type="button" class="btn sm ${style}" data-sv="${action}">${states.esc(label)}</button>`;
 
 function _renderManage(root, board) {
-    root.innerHTML = `
-        <div class="row"><span class="tr-band-title"><span class="code">Surveys you manage</span></span>
-            <button class="btn pri push" data-sv="new">${state.composerOpen ? "Close" : "+ New survey"}</button></div>
-        <div class="tr-card" style="padding:0">
-            ${board.surveys.length ? board.surveys.map(_manageRow).join("") :
-                `<div class="tr-empty">No surveys published yet.</div>`}
+    const {drafts, surveys, versions} = board;
+    const hasDraft = code => drafts.some(row => row.survey_code == code);
+    root.innerHTML = `<div class="sv-band sv-builder">
+        <div class="row wrap"><h2>Survey builder</h2>${_button("new", "+ New survey", "pri push")}</div>
+        <div class="tr-card">
+            <div class="up t3">Drafts and reviews</div>
+            ${drafts.map(draft => `<div class="tr-track-row sv-manage-row" data-manage-row="${states.esc(draft.survey_code)}">
+                <span class="grow"><b>${states.esc(draft.title)}</b> · ${states.esc(draft.survey_code)}</span>
+                <span class="sm t2">${states.esc(_stage(draft.status))}</span>
+                ${_button("edit-draft", draft.status == "in_review" ? "Open review" : "Edit draft")}</div>`).join("") ||
+                '<span class="t2 sm">No drafts yet.</span>'}
         </div>
-        ${state.composerOpen ? _composerHtml(state.draft, board.mode_contracts) : ""}
-        ${state.composerOpen && state.previewOpen ? _previewHtml(state.draft) : ""}`;
-
-    root.querySelector("[data-sv=\"new\"]").addEventListener("click", _ => {
-        state.composerOpen = !state.composerOpen; state.previewOpen = false; _renderManage(root, board);});
-
-    for (const row of root.querySelectorAll("[data-manage-row]")) {
-        const code = row.getAttribute("data-manage-row");
-        row.querySelector("[data-sv=\"extend\"]")?.addEventListener("click", async _ => {
-            const value = row.querySelector("[data-sv-extend]").value;
-            if (!value) {states.toast({message: "Pick a new close date."}); return;}
-            try {await _rest("extend_close", {survey_code: code, new_closes_on: value});} catch {return;}
-            states.toast({message: "Close date extended."}); await _manage(root);
-        });
-        row.querySelector("[data-sv=\"results\"]")?.addEventListener("click", _ => {
-            state.tab = "surveys"; state.view = "results"; state.code = code; _view();});
-        row.querySelector("[data-sv=\"publish-results\"]")?.addEventListener("click", async _ => {
-            const ownerResponse = row.querySelector("[data-sv-response]").value;
-            try {await _rest("publish_results", {survey_code: code, owner_response: ownerResponse});} catch {return;}
-            states.toast({message: "Results published."}); await _manage(root);
-        });
-        row.querySelector("[data-sv=\"withdraw\"]")?.addEventListener("click", async _ => {
+        <div class="tr-card">
+            <div class="up t3">Published surveys</div>
+            ${surveys.map(survey => _manageRow(survey, hasDraft(survey.survey_code))).join("") ||
+                '<span class="t2 sm">No surveys published yet.</span>'}
+        </div>
+    </div>`;
+    _bindBuilder(root, async (action, button) => {
+        if (action == "new") return _composer(root, board, _blankDraft());
+        const row = button.closest("[data-manage-row]");
+        const survey_code = row.dataset.manageRow;
+        const current = surveys.find(s => s.survey_code == survey_code);
+        if (action == "edit-draft") {
+            const draft = drafts.find(d => d.survey_code == survey_code);
+            return _composer(root, board, _copyDraft(draft), draft.status == "in_review" ? draft : null);
+        }
+        if (action == "new-version") {
+            const published = versions.find(v => v.survey_code == survey_code && v.version == current.version);
+            if (!published) throw new Error("This version is unavailable. Refresh the survey list.");
+            const draft = _copyDraft(published);
+            draft.status = "draft"; draft.basedOn = current.version;
+            draft.opens_on = _today(); draft.closes_on = "";
+            return _composer(root, board, draft);
+        }
+        if (action == "results") {
+            state.tab = "surveys"; state.view = "results"; state.code = survey_code;
+            return _view();
+        }
+        const target = {survey_code, version: current.version};
+        if (action == "extend") {
+            const new_closes_on = row.querySelector("[data-sv-extend]").value;
+            if (!new_closes_on || new_closes_on <= current.closes_on) throw new Error("Choose a later closing date.");
+            await _rest("extend_close", {...target, new_closes_on});
+        } else if (action == "close") {
+            if (!await states.confirmAction({title: "Close this survey?", body: "People will no longer be able to answer.",
+                confirmLabel: "Close survey"})) return;
+            await _rest("close", target);
+        } else if (action == "publish-results") {
+            const owner_response = row.querySelector("[data-sv-response]").value.trim();
+            if (!await states.confirmAction({title: "Publish results?", body: _visibility(current.results_visible_to) +
+                " will be able to view the results.", collateral: owner_response ? [] : ["No owner response has been added."],
+                confirmLabel: "Publish results"})) return;
+            await _rest("publish_results", {...target, owner_response});
+        } else if (action == "withdraw") {
             const reason = row.querySelector("[data-sv-reason]").value.trim();
-            if (!reason) {states.toast({message: "A withdrawal needs a reason — it's announced, not silent."}); return;}
-            const confirmed = await states.confirmDestructive({title: "Withdraw this survey?",
-                body: "Responses are destroyed immediately and this cannot be undone.", confirmLabel: "Withdraw"});
-            if (!confirmed) return;
-            try {await _rest("withdraw", {survey_code: code, reason});} catch {return;}
-            states.toast({message: "Withdrawn."}); await _manage(root);
-        });
-    }
-
-    if (state.composerOpen) _wireComposer(root, board);
+            if (!reason) throw new Error("Enter a reason for withdrawing this survey.");
+            if (!await states.confirmDestructive({title: "Withdraw this survey?",
+                body: "Responses will be destroyed immediately.", confirmLabel: "Withdraw"})) return;
+            await _rest("withdraw", {...target, reason});
+        } else return;
+        if (root.isConnected) await _manage(root);
+    });
 }
 
-const _manageRow = survey => `
+function _bindBuilder(root, handler) {
+    const panel = root.querySelector(".sv-builder");
+    panel.onclick = async event => {
+        const button = event.target.closest("[data-sv]");
+        if (!button || panel.inert) return;
+        panel.inert = true;
+        try {await handler(button.dataset.sv, button);}
+        catch (error) {
+            if (!error.handled) states.toast({message: error.message, ms: 8000});
+        } finally {panel.inert = false;}
+    };
+}
+
+const _manageRow = (survey, hasDraft) => `
     <div class="tr-track-row sv-manage-row" data-manage-row="${states.esc(survey.survey_code)}">
-        <span class="grow"><b>${states.esc(survey.title)}</b> ·
-            <span class="sv-mode m-${survey.mode}">${states.esc(survey.mode)}</span> ·
-            <span class="sm t3">${states.esc(survey.status.replace(/_/g, " "))}</span></span>
-        <span class="sm t3">${survey.responded}${survey.invited != null ? ` of ${survey.invited}` : ""} responded ·
-            closes ${states.esc(survey.closes_on)}${survey.withdrawn_reason ?
-                ` · withdrawn: ${states.esc(survey.withdrawn_reason)}` : ""}</span>
-        <span class="sv-manage-actions">
+        <div class="grow"><b>${states.esc(survey.title)}</b> · v${states.esc(survey.version)}
+            <span class="sv-mode m-${states.esc(survey.mode)}">${states.esc(survey.mode)}</span>
+            <div class="sm t2">${states.esc(_stage(survey.status))} · ${states.esc(survey.opens_on)} – ${states.esc(survey.closes_on)}
+            · ${survey.responded}${survey.invited != null ? ` of ${survey.invited}` : ""} responded
+            ${survey.withdrawn_reason ? " · " + states.esc(survey.withdrawn_reason) : ""}</div></div>
+        <div class="sv-manage-actions">
+            ${!hasDraft && survey.status != "withdrawn" ? _button("new-version", "New version") : ""}
             ${survey.status == "published" ? `
-                <input class="inp" type="date" data-sv-extend style="width:145px">
-                <button class="btn sm" data-sv="extend">Extend</button>` : ""}
-            ${(survey.status == "closed" || survey.status == "results_published") ?
-                `<button class="btn sm" data-sv="results">Results</button>` : ""}
+                <input class="inp" type="date" data-sv-extend aria-label="New close date">
+                ${_button("extend", "Extend")}${_button("close", "Close survey")}` : ""}
+            ${survey.can_view_results && ["closed", "results_published"].includes(survey.status) ? _button("results", "Results") : ""}
             ${survey.status == "closed" ? `
                 <input class="inp" data-sv-response placeholder="What we're doing about it">
-                <button class="btn sm pri" data-sv="publish-results">Publish results</button>` : ""}
-            ${survey.status != "withdrawn" ? `
-                <input class="inp" data-sv-reason placeholder="reason" style="width:110px">
-                <button class="btn sm danger" data-sv="withdraw">Withdraw</button>` : ""}
-        </span>
+                ${_button("publish-results", "Publish results", "pri")}` : ""}
+            ${survey.status != "withdrawn" ? `<details><summary>Withdraw</summary>
+                <input class="inp" data-sv-reason placeholder="Reason">${_button("withdraw", "Withdraw", "danger")}</details>` : ""}
+        </div>
     </div>`;
 
-// -- the composer: a fresh survey, in memory until Publish --
-
-function _blankDraft() {
-    return {title: "", code: "", mode: "confidential", opens_on: _today(), closes_on: "",
-        jurisdictions: "", roles: {employee: false, lead: false, hr: false, admin: false},
-        include_contractors: false, sections: [_blankSection()]};
-}
-const _blankSection = _ => ({title: "", questions: [_blankQuestion()]});
-const _blankQuestion = _ => ({type: "scale", text: "", required: false,
+// Keep the editor's local controls separate from the server's versioned question schema.
+const _blankQuestion = () => ({type: "scale", text: "", required: false,
     low: "1 disagree", high: "5 agree", choices: ["", ""]});
+const _blankSection = () => ({title: "", questions: [_blankQuestion()]});
+const _blankDraft = () => ({title: "", code: "", mode: "confidential", opens_on: _today(), closes_on: "",
+    jurisdictions: "", roles: {employee: false, lead: false, hr: false, admin: false},
+    include_contractors: false, results_visible_to: "invited", status: "draft", sections: [_blankSection()]});
 
-function _composerHtml(draft, modeContracts) {
-    return `<div class="tr-card">
-        <div class="tr-card-top">
-            <div class="grow"><h2 style="font-size:16px">New survey</h2>
-                <p class="sm t2">Title, a code, a mode fixed for good, an audience, and at least one question.</p></div>
-            <button class="btn" data-sv="composer-close">Close</button>
-        </div>
+function _copyQuestion(question) {
+    const item = {..._blankQuestion(), text: question.text, type: question.type, required: !!question.required};
+    if (question.type == "choice") {
+        item.choices = question.options.map(option => option.text ?? option.label ?? option.code);
+        while (item.choices.length < 2) item.choices.push("");
+    }
+    if (question.type == "scale") {
+        if (question.options?.length >= 2) {
+            item.scale = question.options;
+            item.low = item.scale[0].label ?? String(item.scale[0].value);
+            item.high = item.scale.at(-1).label ?? String(item.scale.at(-1).value);
+        }
+    }
+    return item;
+}
 
+function _copyDraft(survey) {
+    const draft = _blankDraft();
+    for (const role of survey.audience.roles || []) draft.roles[role] = true;
+    return {...draft, code: survey.survey_code, title: survey.title, mode: survey.mode, revision: survey.revision,
+        status: survey.status, opens_on: survey.opens_on, closes_on: survey.closes_on,
+        results_visible_to: survey.results_visible_to, jurisdictions: (survey.audience.jurisdictions || []).join(", "),
+        include_contractors: !!survey.audience.include_contractors, contract_types: survey.audience.contract_types,
+        sections: survey.sections.map(s => ({title: s.title, questions: s.questions.map(_copyQuestion)}))};
+}
+
+function _questionData(q, id) {
+    const question = {id, text: q.text.trim(), type: q.type, required: !!q.required};
+    if (q.type == "scale") {
+        const options = q.scale || [1, 2, 3, 4, 5].map(value => ({value}));
+        question.options = options.map(({value, label}, i) => ({value,
+            label: (i == 0 ? q.low.trim() : i == options.length - 1 ? q.high.trim() : label) || String(value)}));
+    }
+    if (q.type == "choice") question.options = q.choices.map((choice, i) => ({code: "c" + (i+1), text: choice.trim()}));
+    return question;
+}
+
+function _surveyData(draft) {
+    const audience = {include_contractors: draft.include_contractors,
+        jurisdictions: draft.jurisdictions.split(",").map(j => j.trim().toUpperCase()).filter(Boolean),
+        roles: Object.keys(draft.roles).filter(role => draft.roles[role])};
+    if (draft.contract_types && !draft.include_contractors) audience.contract_types = draft.contract_types;
+    return {title: draft.title.trim(), survey_code: draft.code, mode: draft.mode, revision: draft.revision,
+        audience, opens_on: draft.opens_on, closes_on: draft.closes_on, results_visible_to: draft.results_visible_to,
+        sections: draft.sections.map((section, si) => ({id: `s${si + 1}`, title: section.title.trim() || `Section ${si + 1}`,
+            questions: section.questions.map((q, qi) => _questionData(q, `s${si + 1}q${qi + 1}`))}))};
+}
+
+const _presets = [
+    {name: "Agreement", question: {type: "scale", text: "I have the resources I need to do my work.",
+        options: [1, 2, 3, 4, 5].map(value => ({value,
+            label: value == 1 ? "Strongly disagree" : value == 5 ? "Strongly agree" : String(value)}))}},
+    {name: "Working arrangements", question: {type: "choice", text: "Where do you work most often?",
+        options: [{text: "Home"}, {text: "Office"}, {text: "Elsewhere"}]}},
+    {name: "Open feedback", question: {type: "text", text: "What would you like to see change?"}}
+];
+
+function _composer(root, board, draft, review = null) {
+    const versions = draft.basedOn || draft.revision ? board.versions.filter(v => v.survey_code == draft.code) : [];
+    const templates = [..._presets, ...board.templates];
+    const checks = review?.checks || [];
+    const warned = checks.some(c => c.severity == "warn");
+    const ready = draft.status == "in_review";
+    const priorOpen = board.surveys.some(s => s.survey_code == draft.code && s.status == "published");
+    root.innerHTML = `<div class="tr-card sv-builder">
+        <div class="row wrap"><h2>${draft.revision ? states.esc(draft.title) : versions.length ? "New version" : "New survey"}</h2>
+            <span class="chip" data-stage>${states.esc(_stage(draft.status))}</span>
+            ${_button("composer-close", "Back to surveys", "push")}</div>
         <div class="row wrap">
-            <input class="inp grow" id="sv-b-title" placeholder="Title" value="${states.esc(draft.title)}">
-            <input class="inp" id="sv-b-code" placeholder="survey-code" style="width:180px" value="${states.esc(draft.code)}">
-            <input class="inp" type="date" id="sv-b-opens" style="width:150px" value="${draft.opens_on}">
-            <input class="inp" type="date" id="sv-b-closes" style="width:150px" value="${draft.closes_on}">
+            <label class="grow sm">Title<input class="inp" id="sv-b-title" placeholder="Title" value="${states.esc(draft.title)}"></label>
+            <label class="sm">Survey code<input class="inp" id="sv-b-code" placeholder="survey-code"
+                value="${states.esc(draft.code)}" ${draft.revision || versions.length ? "readonly" : ""}></label>
+            <label class="sm">Opens<input class="inp" type="date" id="sv-b-opens" value="${states.esc(draft.opens_on)}"></label>
+            <label class="sm">Closes<input class="inp" type="date" id="sv-b-closes" value="${states.esc(draft.closes_on)}"></label>
         </div>
-
-        <div class="up t3">Mode — fixed at publish, cannot change afterwards</div>
+        <div class="up t3">Confidentiality · fixed at publication</div>
         <div class="sv-mode-pick">
-            ${Object.entries(modeContracts).map(([key, contract]) => `
+            ${Object.entries(board.mode_contracts).map(([key, contract]) => `
                 <label class="sv-mode-opt${draft.mode == key ? " on" : ""}">
-                    <input type="radio" name="sv-b-mode" value="${key}"${draft.mode == key ? " checked" : ""}>
-                    <span><b>${states.esc(contract.label)}</b><br><span class="sm t3">${states.esc(contract.promise)}</span></span>
+                    <input type="radio" name="sv-b-mode" value="${states.esc(key)}"${draft.mode == key ? " checked" : ""}>
+                    <span><b>${states.esc(contract.label)}</b><br><span class="sm t2">${states.esc(contract.promise)}</span></span>
                 </label>`).join("")}
         </div>
-
-        <div class="up t3">Audience</div>
-        <input class="inp grow" id="sv-b-juris" placeholder="Jurisdictions, comma-separated — blank means everyone" value="${states.esc(draft.jurisdictions)}">
         <div class="row wrap">
+            <label class="grow sm">Audience by jurisdiction<input class="inp" id="sv-b-juris"
+                placeholder="Comma-separated codes, blank for all" value="${states.esc(draft.jurisdictions)}"></label>
+            <label class="sm">Results visible to<select class="inp" id="sv-b-visibility">
+                ${["invited", "owner"].map(value => `<option value="${value}" ${draft.results_visible_to == value ?
+                    "selected" : ""}>${_visibility(value)}</option>`).join("")}</select></label>
+        </div>
+        <div class="row wrap">
+            <span class="sm t2">Roles · leave blank for all</span>
             ${Object.keys(draft.roles).map(role => `<label class="build-check">
-                <input type="checkbox" id="sv-b-role-${role}"${draft.roles[role] ? " checked" : ""}> ${role}</label>`).join("")}
-            <label class="build-check"><input type="checkbox" id="sv-b-contractors"${draft.include_contractors ? " checked" : ""}> include contractors</label>
+                <input type="checkbox" id="sv-b-role-${states.esc(role)}"${draft.roles[role] ? " checked" : ""}> ${states.esc(role)}</label>`).join("")}
+            <label class="build-check"><input type="checkbox" id="sv-b-contractors"${draft.include_contractors ? " checked" : ""}> Include contractors</label>
         </div>
-        <span class="sm t3">Contractors are excluded by default.</span>
-
-        <div class="up t3">Questions</div>
-        ${draft.sections.map((section, si) => _sectionHtml(section, si)).join("")}
-        <button class="btn sm" data-sv="add-section">+ Section</button>
-
-        <div class="row">
-            <button class="btn" data-sv="preview">Preview as respondent</button>
-            <button class="btn pri push" data-sv="publish">Publish…</button>
+        <div class="row wrap"><div class="up t3">Questions</div>
+            ${draft.mode != "attributed" ? '<span class="sm t2">Only attributed surveys can require answers.</span>' : ""}</div>
+        ${draft.sections.map((section, si) => _sectionHtml(section, si, draft.mode, templates)).join("")}
+        <div class="row wrap">${_button("add-section", "+ Section")}</div>
+        <div class="row wrap">
+            ${_button("preview", "Preview as respondent")}
+            ${versions.length ? `<select class="inp" id="sv-b-version" aria-label="Published version">${versions.map((v, i) =>
+                `<option value="${i}">Published v${states.esc(v.version)}</option>`).join("")}</select>${_button("compare", "Compare")}` : ""}
+            ${_button("save-draft", "Save draft", "push")}${_button("review", ready ? "Recheck" : "Request review", "pri")}
         </div>
+        <div data-inspection></div>
+        <div data-validation role="alert"></div>
+        ${review ? `<div class="sv-band sv-brief" data-checks>
+            <b>${states.esc(_stage(draft.status))} · ${states.esc(review.audience_count)} people in scope</b>
+            ${checks.map(c => `<p class="sm"><b>${c.severity == "block" ? "Blocked" : "Warning"}</b> · ${states.esc(c.message)}</p>`).join("") ||
+                '<p class="sm">Audience and privacy checks passed.</p>'}
+            ${ready && priorOpen ? '<p class="sm">Close the previous survey before publishing this version.</p>' : ""}
+            ${ready && !priorOpen ? `<div class="row wrap">
+                ${warned ? '<label class="build-check"><input type="checkbox" id="sv-b-ack"> I have reviewed and accept the warnings.</label>' : ""}
+                ${_button("publish", "Publish", "pri push")}</div>` : ""}
+        </div>` : ""}
     </div>`;
+    _wireComposer(root, board, draft, versions, templates);
 }
 
-function _sectionHtml(section, si) {
+function _sectionHtml(section, si, mode, templates) {
     return `<div class="build-section" data-section="${si}">
-        <div class="row">
+        <div class="row wrap"><span class="up t3">Section ${si + 1}</span>
             <input class="inp grow" placeholder="Section title" data-sec-title value="${states.esc(section.title)}">
-            <button class="btn sm" data-sv="remove-section">Remove section</button>
-        </div>
-        ${section.questions.map((q, qi) => _questionHtml(q, qi)).join("")}
-        <button class="btn sm" data-sv="add-question">+ Question</button>
+            ${_button("remove-section", "Remove section")}</div>
+        ${section.questions.map((q, qi) => _questionHtml(q, qi, mode)).join("")}
+        <div class="row wrap">${_button("add-question", "+ Question")}
+            <select class="inp" data-sv-template aria-label="Question template">
+                ${templates.map(({name}, i) => `<option value="${i}">${states.esc(name)}</option>`).join("")}
+            </select>${_button("use-template", "Use template")}</div>
     </div>`;
 }
 
-function _questionHtml(q, qi) {
+function _questionHtml(q, qi, mode) {
     return `<div class="build-q" data-qi="${qi}">
         <div class="row wrap">
             <input class="inp grow" placeholder="Question text" data-q-text value="${states.esc(q.text)}">
-            <select class="inp" data-q-type>
-                <option value="scale"${q.type == "scale" ? " selected" : ""}>Scale 1–5</option>
+            <select class="inp" data-q-type aria-label="Question type">
+                <option value="scale"${q.type == "scale" ? " selected" : ""}>Scale ${q.scale ? states.esc(q.scale[0].value + "–" + q.scale.at(-1).value) : "1–5"}</option>
                 <option value="choice"${q.type == "choice" ? " selected" : ""}>Choice</option>
                 <option value="text"${q.type == "text" ? " selected" : ""}>Free text</option>
             </select>
-            <label class="build-check"><input type="checkbox" data-q-required${q.required ? " checked" : ""}> required</label>
-            <button class="btn sm" data-sv="remove-question">Remove</button>
+            <label class="build-check"><input type="checkbox" data-q-required${q.required ? " checked" : ""}${mode != "attributed" ?
+                " disabled" : ""}> Required</label>
+            ${_button("remove-question", "Remove")}
         </div>
-        ${q.type == "scale" ? `<div class="row">
-            <input class="inp grow" placeholder="Low label — e.g. 1 disagree" data-q-low value="${states.esc(q.low)}">
-            <input class="inp grow" placeholder="High label — e.g. 5 agree" data-q-high value="${states.esc(q.high)}">
+        ${q.type == "scale" ? `<div class="row wrap">
+            <input class="inp grow" aria-label="Low label" placeholder="Low label" data-q-low value="${states.esc(q.low)}">
+            <input class="inp grow" aria-label="High label" placeholder="High label" data-q-high value="${states.esc(q.high)}">
         </div>` : ""}
         ${q.type == "choice" ? `<div class="build-opts">
             ${q.choices.map((choice, ci) => `<div class="row" data-oi="${ci}">
-                <input class="inp grow" placeholder="Option ${String.fromCharCode(97 + ci)}" data-q-opt value="${states.esc(choice)}">
-                ${q.choices.length > 2 ? `<button class="btn sm" data-sv="remove-option">×</button>` : ""}
+                <input class="inp grow" placeholder="Option ${ci + 1}" data-q-opt value="${states.esc(choice)}">
+                ${q.choices.length > 2 ? _button("remove-option", "Remove option") : ""}
             </div>`).join("")}
-            <button class="btn sm" data-sv="add-option">+ Option</button>
+            ${_button("add-option", "+ Option")}
         </div>` : ""}
-        ${q.type == "text" ? `<span class="sm t3">Free-text answers show the respondent a warning before submission.</span>` : ""}
+        ${q.type == "text" ? '<span class="sm t3">Respondents will see a warning about identifying details.</span>' : ""}
+        <div class="row wrap"><input class="inp" placeholder="Template name" data-template-name value="${states.esc(q.templateName)}">
+            ${_button("save-template", "Save as template")}</div>
     </div>`;
 }
 
-function _previewHtml(draft) {
+function _previewHtml(survey, contract) {
     let index = 0;
-    return `<div class="tr-card">
-        <div class="up t3">Preview — as a respondent would see it</div>
-        <span class="sv-mode m-${draft.mode}">${states.esc(draft.mode)}</span>
-        ${draft.sections.map(section => `<div class="sv-section">
-            <div class="up t3">${states.esc(section.title || "Untitled section")}</div>
-            ${section.questions.map(q => questionCard.render({
-                id: `preview-${++index}`, text: q.text || "(question text)", type: q.type,
-                required: q.required, free_text: q.type == "text",
-                options: q.type == "scale" ? [1, 2, 3, 4, 5].map(v => ({value: v,
-                        label: v == 1 ? (q.low || "1") : v == 5 ? (q.high || "5") : String(v)})) :
-                    q.type == "choice" ? q.choices.filter(c => c.trim()).map((c, ci) =>
-                        ({code: String.fromCharCode(97 + ci), text: c})) : []
-            }, {index, skipAllowed: false})).join("")}
-        </div>`).join("")}
+    return `<div class="sv-band">
+        <div class="up t3">Respondent preview · answers here will not be saved</div>
+        <h3>${states.esc(survey.title)}</h3>
+        <div class="sv-footer sm">${states.esc(contract.promise)}
+            <span>Closes ${states.esc(survey.closes_on)} · Results visible to ${_visibility(survey.results_visible_to)}</span></div>
+        ${survey.sections.map(section => `<div class="sv-section">
+            <div class="up t3">${states.esc(section.title)}</div>
+            ${section.questions.map(q => questionCard.render(q, {index: ++index, skipAllowed: !q.required})).join("")}
+        </div>`).join("")}</div>`;
+}
+
+function _compareHtml(older, draft) {
+    function rows(version) {
+        const {audience} = version;
+        return [version.title, version.mode, version.opens_on + " – " + version.closes_on,
+            (audience.jurisdictions?.join(", ") || "All jurisdictions") + " · " +
+            (audience.roles?.join(", ") || "All roles") + (audience.include_contractors ? " · Contractors included" : ""),
+            "Results · " + _visibility(version.results_visible_to),
+            ...version.sections.flatMap((section, i) => [`Section ${i + 1} · ${section.title}`,
+                ...section.questions.map(q => [q.text, q.type, q.required ? "Required" : "Optional",
+                    ...(q.options || []).map(o => o.label || o.text || o.code || o.value)].join(" · "))])];
+    }
+    const a = rows(older), b = rows(draft);
+    return `<div class="sv-compare sm">
+        <b>Published v${states.esc(older.version)}</b><b>Current draft</b>
+        ${Array.from({length: Math.max(a.length,b.length)}, (_,i) =>
+            `<div>${states.esc(a[i] ?? "—")}</div><div class="${a[i] != b[i] ? "changed" : ""}">${states.esc(b[i] ?? "—")}</div>`).join("")}
     </div>`;
 }
 
-function _wireComposer(root, board) {
-    root.querySelector("[data-sv=\"composer-close\"]").addEventListener("click", _ => {
-        state.composerOpen = false; state.previewOpen = false; _renderManage(root, board);});
+function _wireComposer(root, board, draft, versions, templates) {
+    const editor = root.querySelector(".sv-builder");
+    const inspect = root.querySelector("[data-inspection]");
+    const validation = root.querySelector("[data-validation]");
+    const publish = root.querySelector("[data-sv=publish]");
+    const ack = root.querySelector("#sv-b-ack");
+    if (ack) {
+        publish.disabled = true;
+        ack.onchange = () => {publish.disabled = !ack.checked;};
+    }
+    const redraw = () => _composer(root, board, draft);
+    editor.oninput = event => {
+        if (event.target.closest("[data-inspection], [data-checks], [data-sv-template], [data-template-name], #sv-b-version")) return;
+        draft.dirty = true;
+        draft.status = "draft";
+        editor.querySelector("[data-stage]").textContent = "Unsaved changes";
+        editor.querySelector("[data-checks]")?.remove();
+        inspect.replaceChildren();
+        validation.textContent = "";
+    };
+    editor.onchange = event => {
+        if (!event.target.matches("[name=sv-b-mode], [data-q-type]")) return;
+        _syncDraft(root, draft);
+        redraw();
+    };
+    root.querySelector("#sv-b-version")?.addEventListener("change", () => inspect.replaceChildren());
 
-    for (const input of root.querySelectorAll("input[name=\"sv-b-mode\"]"))
-        input.addEventListener("change", _ => {_syncDraft(root); _renderManage(root, board);});
-    for (const select of root.querySelectorAll("[data-q-type]"))
-        select.addEventListener("change", _ => {_syncDraft(root); _renderManage(root, board);});
-
-    root.querySelector("[data-sv=\"add-section\"]")?.addEventListener("click", _ => {
-        _syncDraft(root); state.draft.sections.push(_blankSection()); _renderManage(root, board);});
-    for (const button of root.querySelectorAll("[data-sv=\"remove-section\"]"))
-        button.addEventListener("click", _ => {
-            const si = Number(button.closest(".build-section").getAttribute("data-section"));
-            _syncDraft(root); state.draft.sections.splice(si, 1); _renderManage(root, board);});
-    for (const button of root.querySelectorAll("[data-sv=\"add-question\"]"))
-        button.addEventListener("click", _ => {
-            const si = Number(button.closest(".build-section").getAttribute("data-section"));
-            _syncDraft(root); state.draft.sections[si].questions.push(_blankQuestion()); _renderManage(root, board);});
-    for (const button of root.querySelectorAll("[data-sv=\"remove-question\"]"))
-        button.addEventListener("click", _ => {
-            const si = Number(button.closest(".build-section").getAttribute("data-section"));
-            const qi = Number(button.closest(".build-q").getAttribute("data-qi"));
-            _syncDraft(root); state.draft.sections[si].questions.splice(qi, 1); _renderManage(root, board);});
-    for (const button of root.querySelectorAll("[data-sv=\"add-option\"]"))
-        button.addEventListener("click", _ => {
-            const si = Number(button.closest(".build-section").getAttribute("data-section"));
-            const qi = Number(button.closest(".build-q").getAttribute("data-qi"));
-            _syncDraft(root); state.draft.sections[si].questions[qi].choices.push(""); _renderManage(root, board);});
-    for (const button of root.querySelectorAll("[data-sv=\"remove-option\"]"))
-        button.addEventListener("click", _ => {
-            const si = Number(button.closest(".build-section").getAttribute("data-section"));
-            const qi = Number(button.closest(".build-q").getAttribute("data-qi"));
-            const ci = Number(button.closest("[data-oi]").getAttribute("data-oi"));
-            _syncDraft(root); state.draft.sections[si].questions[qi].choices.splice(ci, 1); _renderManage(root, board);});
-
-    root.querySelector("[data-sv=\"preview\"]")?.addEventListener("click", _ => {
-        _syncDraft(root); state.previewOpen = !state.previewOpen; _renderManage(root, board);});
-    root.querySelector("[data-sv=\"publish\"]")?.addEventListener("click", _ => _doPublish(root, board));
+    _bindBuilder(root, async (action, button) => {
+        _syncDraft(root, draft);
+        const section = draft.sections[button.closest("[data-section]")?.dataset.section];
+        const qi = button.closest("[data-qi]")?.dataset.qi;
+        const question = section?.questions[qi];
+        const data = _surveyData(draft);
+        const target = {survey_code: draft.code, revision: draft.revision};
+        const fail = message => {validation.textContent = message; validation.scrollIntoView({block: "nearest"});};
+        if (action == "composer-close") {
+            if (draft.dirty && !await states.confirmAction({title: "Discard unsaved changes?", confirmLabel: "Discard"})) return;
+            return _manage(root);
+        }
+        if (action == "preview" || action == "compare") {
+            inspect.innerHTML = action == "preview" ? _previewHtml(data, board.mode_contracts[draft.mode]) :
+                _compareHtml(versions[root.querySelector("#sv-b-version").value], data);
+            for (const card of inspect.querySelectorAll("[data-question]")) questionCard.wire(card);
+            inspect.scrollIntoView({block: "start"});
+            return;
+        }
+        if (action == "publish") {
+            if (!await states.confirmAction({title: "Publish this survey?", body: "The confidentiality setting will be fixed for this version.",
+                collateral: [draft.title, draft.opens_on + " – " + draft.closes_on, _visibility(draft.results_visible_to)],
+                confirmLabel: "Publish"})) return;
+            await _rest("publish", {...target, acknowledge_warnings: !!ack?.checked});
+            states.toast({message: "Survey published."});
+            if (root.isConnected) await _manage(root);
+            return;
+        }
+        if (action == "save-template") {
+            if (!question.templateName || !question.text.trim()) return fail("Enter a template name and a question.");
+            await _rest("save_template", {name: question.templateName, question: _questionData(question, "q1")});
+            const fresh = await _rest("manage_list");
+            if (!root.isConnected) return;
+            question.templateName = "";
+            _composer(root, fresh, draft, draft.status == "in_review" ? fresh.drafts.find(d => d.survey_code == draft.code) : null);
+            states.toast({message: "Template saved."});
+            return;
+        }
+        if (action == "review" || action == "save-draft") {
+            if (!data.title || !/^[a-z0-9-]{2,64}$/.test(data.survey_code))
+                return fail("Enter a title and a code of 2–64 lowercase letters, digits or dashes.");
+            if (!draft.revision && !versions.length && [...board.drafts, ...board.surveys].some(s => s.survey_code == draft.code))
+                return fail("That code already exists. Open its draft or create a new version.");
+            if (action == "review") {
+                if (!data.opens_on || data.closes_on <= data.opens_on) return fail("Set a closing date after the opening date.");
+                if (data.closes_on < _today()) return fail("Choose a closing date that has not passed.");
+                if (!data.sections.length || data.sections.some(s => !s.questions.length || s.questions.some(q => !q.text ||
+                    (q.type == "choice" && (q.options.length < 2 || q.options.some(o => !o.text))))))
+                    return fail("Each section needs a question. Complete all questions and choice options.");
+            }
+            if (!draft.revision || draft.dirty) {
+                const saved = await _rest("save_draft", data);
+                draft.revision = target.revision = saved.draft.revision;
+                draft.status = saved.draft.status;
+                draft.dirty = false;
+            }
+            if (action == "save-draft") {
+                states.toast({message: "Draft saved."});
+                if (root.isConnected) await _manage(root);
+            } else {
+                const review = await _rest("request_review", target);
+                if (!root.isConnected) return;
+                _composer(root, board, _copyDraft(review.draft), review);
+                root.querySelector("[data-checks]").scrollIntoView({block: "nearest"});
+            }
+            return;
+        }
+        if (action == "add-section") draft.sections.push(_blankSection());
+        else if (action == "remove-section") draft.sections.splice(draft.sections.indexOf(section), 1);
+        else if (action == "add-question") section.questions.push(_blankQuestion());
+        else if (action == "remove-question") section.questions.splice(qi, 1);
+        else if (action == "add-option") question.choices.push("");
+        else if (action == "remove-option") question.choices.splice(button.closest("[data-oi]").dataset.oi, 1);
+        else if (action == "use-template") {
+            const select = button.closest("[data-section]").querySelector("[data-sv-template]");
+            const item = _copyQuestion(templates[select.value].question);
+            if (draft.mode != "attributed") item.required = false;
+            if (section.questions.length == 1 && !section.questions[0].text.trim()) section.questions[0] = item;
+            else section.questions.push(item);
+        } else return;
+        draft.dirty = true;
+        draft.status = "draft";
+        redraw();
+    });
 }
 
-// reads the composer's plain DOM inputs back into state.draft — the same
-// read-on-demand shape P6's assign form uses, just for a nested structure
-function _syncDraft(root) {
-    const d = state.draft;
-    const field = id => root.querySelector(`#${id}`);
+function _syncDraft(root, d) {
+    const field = id => root.querySelector(`#${CSS.escape(id)}`);
     if (field("sv-b-title")) d.title = field("sv-b-title").value;
     if (field("sv-b-code")) d.code = field("sv-b-code").value.trim().toLowerCase();
     if (field("sv-b-opens")) d.opens_on = field("sv-b-opens").value;
     if (field("sv-b-closes")) d.closes_on = field("sv-b-closes").value;
     if (field("sv-b-juris")) d.jurisdictions = field("sv-b-juris").value;
+    d.results_visible_to = field("sv-b-visibility").value;
     const modeInput = root.querySelector("input[name=\"sv-b-mode\"]:checked");
     if (modeInput) d.mode = modeInput.value;
     for (const role of Object.keys(d.roles)) if (field(`sv-b-role-${role}`)) d.roles[role] = field(`sv-b-role-${role}`).checked;
@@ -611,7 +816,8 @@ function _syncDraft(root) {
             if (!q) continue;
             q.text = qEl.querySelector("[data-q-text]")?.value ?? q.text;
             q.type = qEl.querySelector("[data-q-type]")?.value ?? q.type;
-            q.required = qEl.querySelector("[data-q-required]")?.checked ?? q.required;
+            q.required = d.mode == "attributed" && qEl.querySelector("[data-q-required]").checked;
+            q.templateName = qEl.querySelector("[data-template-name]").value.trim();
             const low = qEl.querySelector("[data-q-low]"); if (low) q.low = low.value;
             const high = qEl.querySelector("[data-q-high]"); if (high) q.high = high.value;
             for (const optEl of qEl.querySelectorAll("[data-oi]")) {
@@ -620,41 +826,6 @@ function _syncDraft(root) {
             }
         }
     }
-}
-
-async function _doPublish(root, board) {
-    _syncDraft(root);
-    const d = state.draft;
-    if (!d.title.trim()) {states.toast({message: "A survey needs a title."}); return;}
-    if (!/^[a-z0-9-]{2,64}$/.test(d.code)) {
-        states.toast({message: "The code must be lowercase letters, digits and dashes (2-64)."}); return;}
-    if (!d.opens_on || !d.closes_on) {states.toast({message: "Set both the open and close dates."}); return;}
-
-    const sections = d.sections.map((section, si) => ({
-        id: `s${si + 1}`, title: section.title.trim() || `Section ${si + 1}`,
-        questions: section.questions.map((q, qi) => {
-            const question = {id: `s${si + 1}q${qi + 1}`, text: q.text.trim(), type: q.type, required: Boolean(q.required)};
-            if (q.type == "scale") question.options = [1, 2, 3, 4, 5].map(v => ({value: v,
-                label: v == 1 ? (q.low.trim() || "1") : v == 5 ? (q.high.trim() || "5") : String(v)}));
-            else if (q.type == "choice") question.options = q.choices.filter(c => c.trim())
-                .map((c, ci) => ({code: String.fromCharCode(97 + ci), text: c.trim()}));
-            return question;
-        })}));
-
-    const audience = {include_contractors: d.include_contractors};
-    const jurisdictions = d.jurisdictions.split(",").map(j => j.trim()).filter(Boolean);
-    if (jurisdictions.length) audience.jurisdictions = jurisdictions;
-    const roles = Object.entries(d.roles).filter(([, on]) => on).map(([role]) => role);
-    if (roles.length) audience.roles = roles;
-
-    let response;
-    try {response = await _rest("publish", {survey_code: d.code, title: d.title.trim(), mode: d.mode,
-        sections, audience, opens_on: d.opens_on, closes_on: d.closes_on});}
-    catch {return;}
-    states.toast({message: `Published — ${response.invited} invited.${response.warnings?.length ?
-        ` ${response.warnings.map(w => w.message).join(" ")}` : ""}`, ms: 9000});
-    state.draft = _blankDraft(); state.composerOpen = false; state.previewOpen = false;
-    await _manage(root);
 }
 
 // ---------------------------------------------------------------------------
@@ -685,7 +856,7 @@ function _token({survey_code, version}) {
 async function _rest(op, extra={}) {
     let response;
     try {
-        const post = ["list", "survey", "save_answer", "submit"].includes(op);
+        const post = !["manage_list", "results"].includes(op);
         response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/" + API + (post ? "post" : ""),
             type: post ? "POST" : "GET", req: {op, ..._me(), ...extra}, sendToken: true, sendErrResp: true, timeout: 20000});
     } catch (err) {response = null; LOG.error(`Survey op ${op} failed: ${err}`);}
