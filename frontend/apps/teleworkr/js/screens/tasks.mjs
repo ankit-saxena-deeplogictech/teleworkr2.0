@@ -109,7 +109,7 @@ async function _loadList(root) {
         `<div class="tr-empty">${state.filter.q || state.filter.status != "all" ?
             "No tasks match these filters." : "No tasks assigned to you. Work assigned to you shows up here."}</div>`;
     taskRow.wire(list, {
-        open: ref => {state.detail = ref; _openDetail(root, ref);},
+        open: ref => _openDetail(root, ref),
         timer: ref => _bindTimer(ref)});
 }
 
@@ -132,19 +132,57 @@ async function _create(root) {
     await _view();
 }
 
+function _closeDetail(drawer) {
+    state.detail = state.detailData = null;
+    drawer.replaceChildren();
+    drawer.style.display = "none";
+}
+
 async function _openDetail(root, taskRef) {
     const drawer = root.querySelector("#tk-drawer");
-    drawer.style.display = "block";
-    drawer.innerHTML = states.loading({rows: 4});
-    const detail = await _rest("get", {task_ref: taskRef});
-    if (!detail) return;
-    state.detailData = detail;
-    const task = detail.task;
+    if (!drawer) return;
+    const request = Symbol();
+    state.request = request;
+    state.detail = taskRef;
+    state.detailData = null;
+    const active = () => drawer.isConnected && state.request === request && state.detail == taskRef;
+    drawer.style.display = "flex";
+    drawer.innerHTML = `<button class="btn sm" data-tk="close">Close</button>${states.loading({rows: 4})}`;
+    drawer.querySelector("button").onclick = () => _closeDetail(drawer);
+    drawer.scrollTop = 0;
+    let timer;
+    try {
+        const [detail, {shell}] = await Promise.race([
+            Promise.all([apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TASKS}`, "GET",
+                {op: "get", ..._me(), task_ref: taskRef}, true), import("../shell.mjs")]),
+            new Promise((_, reject) => {timer = setTimeout(() => reject(new Error("Task request timed out")), 15000);})
+        ]);
+        if (!active()) return;
+        if (!detail?.result || detail.task?.task_ref !== taskRef) return _detailError(drawer, taskRef, detail);
+        _renderDetail(root, drawer, detail, shell.projection?.capabilities || []);
+        state.detailData = detail;
+    } catch (err) {
+        LOG.error(`Task detail failed: ${err}`);
+        if (active()) _detailError(drawer, taskRef);
+    } finally {clearTimeout(timer);}
+}
 
-    const watching = (detail.watchers || []).some(watcher =>
-        watcher.person_id == session.get(APP_CONSTANTS.USERID)?.toString());
+function _detailError(drawer, taskRef, response) {
+    const close = {id: "close", label: "Close"};
+    if (response?.decision) drawer.innerHTML = states.denied({title: "Access denied",
+        who_can: "Ask your administrator for permission to read tasks.", actions: [close]});
+    else if (response?.code == "not_found") drawer.innerHTML = states.error({title: "Task not found",
+        what: `${taskRef} is no longer available. Refresh the task list.`, actions: [{id: "refresh", label: "Refresh list"}, close]});
+    else drawer.innerHTML = states.error({title: "Couldn’t load task", what: "Check your connection and try again.",
+        actions: [{id: "retry", label: "Retry", primary: true}, close]});
+    states.bind(drawer, {retry: () => _openDetail(state.root, taskRef), close: () => _closeDetail(drawer),
+        refresh: () => {_closeDetail(drawer); _loadList(state.root);}});
+}
+
+function _renderDetail(root, drawer, detail, caps) {
+    const {task, watching} = detail;
+    const editable = caps.includes("task.edit");
     const activeBlockers = (detail.blockers || []).filter(blocker => !blocker.resolved_at);
-    const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
 
     drawer.innerHTML = `
         <div class="tk-drawer-head">
@@ -160,7 +198,8 @@ async function _openDetail(root, taskRef) {
         </div>
         ${task.description ? `<p class="t2 sm">${states.esc(task.description)}</p>` : ""}
         <div class="tk-drawer-actions">
-            <select class="inp" data-tk="status">
+            <select class="inp" aria-label="Status" data-tk="status" ${editable ? "" : "disabled"}>
+                ${task.status == "blocked" ? '<option value="blocked" selected disabled>Blocked</option>' : ""}
                 ${NON_TERMINAL.map(status => `<option value="${status}"${task.status == status ? " selected" : ""}>${
                     STATUS_LABELS[status]}</option>`).join("")}
                 <option value="done"${task.status == "done" ? " selected" : ""}>Done</option>
@@ -168,7 +207,7 @@ async function _openDetail(root, taskRef) {
             <button class="btn pri sm" data-tk="timer">Start timer</button>
             <button class="btn sm" data-tk="comment-btn">Comment</button>
             <button class="btn sm" data-tk="watch">${watching ? "Unwatch" : "Watch"}</button>
-            <button class="btn sm" data-tk="subtask-toggle">+ Subtask</button>
+            ${caps.includes("task.create") ? '<button class="btn sm" data-tk="subtask-toggle">+ Subtask</button>' : ""}
             ${caps.includes("task.delete") ? `<button class="btn danger sm" data-tk="delete">Delete</button>` : ""}
         </div>
 
@@ -177,7 +216,7 @@ async function _openDetail(root, taskRef) {
             ${activeBlockers.map(blocker => `<div class="row">
                 <span class="mono sm">${states.esc(blocker.task?.task_ref || "")}</span>
                 <span class="grow t2 sm">${states.esc(blocker.task?.title || "")} — ${states.esc(blocker.reason || "")}</span>
-                <button class="btn sm" data-tk="unblock" data-blocker="${states.esc(blocker.task?.task_ref || "")}">Unblock</button>
+                <button class="btn sm" data-tk="unblock" ${editable ? "" : "disabled"} data-blocker="${states.esc(blocker.task?.task_ref || "")}">Unblock</button>
             </div>`).join("")}
         </div>` : ""}
 
@@ -218,12 +257,12 @@ async function _openDetail(root, taskRef) {
 
         <div class="tk-drawer-section">
             <div class="up t3">Activity</div>
-            ${(detail.events || []).slice().reverse().slice(0, 8).map(event => `
-                <div class="tk-event sm">${states.esc(event.kind.replace("task.", ""))}
-                    <span class="t3 xs"> · ${_ago(event.created_at)}</span></div>`).join("")}
+            ${(detail.events || []).slice().reverse().map(event => `
+                <div class="tk-event sm">${states.esc((event.action || "Task activity").replace(/^task\./, "").replaceAll("_", " "))}
+                    <span class="t3 xs">${event.display_name ? " · " + states.esc(event.display_name) : ""} · ${_ago(event.created_at)}</span></div>`).join("") || "No activity yet."}
         </div>
 
-        <div class="tk-drawer-section">
+        <div class="tk-drawer-section" ${editable ? "" : "hidden"}>
             <div class="up t3">Block this task on another</div>
             <div class="row" style="margin-top:6px">
                 <input class="inp" id="tk-blocker" placeholder="TASK- that blocks this one" style="width:210px">
@@ -231,9 +270,9 @@ async function _openDetail(root, taskRef) {
                 <button class="btn sm" data-tk="block">Block</button>
             </div>
         </div>
-    </div>`;   // note: the drawer's own wrapper stays in tk-drawer; content above is its html
+    `;
 
-    drawer.querySelector("[data-tk=\"close\"]").addEventListener("click", _ => {drawer.style.display = "none"; state.detail = null;});
+    drawer.querySelector("[data-tk=\"close\"]").addEventListener("click", () => _closeDetail(drawer));
     drawer.querySelector("[data-tk=\"status\"]").addEventListener("change", event => _updateStatus(event.target.value));
     drawer.querySelector("[data-tk=\"timer\"]").addEventListener("click", _ => _bindTimer(task.task_ref));
     drawer.querySelector("[data-tk=\"comment-btn\"]").addEventListener("click",
@@ -246,7 +285,7 @@ async function _openDetail(root, taskRef) {
     drawer.querySelector("[data-tk=\"watch\"]").addEventListener("click", async _ => {
         if (await _rest("watch", {task_ref: task.task_ref, watch: !watching})) _reopenDetail(root, task.task_ref);
     });
-    drawer.querySelector("[data-tk=\"subtask-toggle\"]").addEventListener("click", _ => {
+    drawer.querySelector("[data-tk=\"subtask-toggle\"]")?.addEventListener("click", _ => {
         const form = drawer.querySelector("#tk-subtask-form");
         form.style.display = form.style.display == "none" ? "flex" : "none";
         form.querySelector("input").focus();
@@ -260,9 +299,12 @@ async function _openDetail(root, taskRef) {
     });
     drawer.querySelector("[data-tk=\"delete\"]")?.addEventListener("click", async _ => {
         const confirmed = await states.confirmDestructive({title: `Delete ${task.task_ref}?`,
-            body: "The task is archived, its history stays in the record."});
+            body: "This deletes the task, its comments, activity, watchers and links."});
         if (!confirmed) return;
-        if (await _rest("delete", {task_ref: task.task_ref})) {drawer.style.display = "none"; state.detail = null; await _loadList(root);}
+        if (await _rest("delete", {task_ref: task.task_ref})) {
+            if (state.detail == task.task_ref) _closeDetail(drawer);
+            if (drawer.isConnected) await _loadList(root);
+        }
     });
     for (const button of drawer.querySelectorAll("[data-tk=\"unblock\"]"))
         button.addEventListener("click", async _ => {
@@ -279,8 +321,9 @@ async function _openDetail(root, taskRef) {
 }
 
 async function _reopenDetail(root, taskRef) {
+    if (!root.querySelector("#tk-list")) return;
     await _loadList(root);
-    await _openDetail(root, taskRef);
+    if (state.detail == taskRef) await _openDetail(root, taskRef);
 }
 
 async function _updateStatus(status) {
@@ -288,7 +331,7 @@ async function _updateStatus(status) {
     if (!taskRef) return;
     const updated = await _rest("update", {task_ref: taskRef, changes: {status}});
     if (updated) states.toast({message: `${taskRef} → ${STATUS_LABELS[status]}.`});
-    await _loadList(state.root);
+    await _reopenDetail(state.root, taskRef);
 }
 
 async function _bindTimer(taskRef) {
@@ -301,10 +344,10 @@ function _timeLog(entries) {
         .map(e => e.supersedes_entry_event_id));
     const current = (entries || []).filter(e => !superseded.has(e.entry_event_id)).slice().reverse();
     if (!current.length) return `<p class="t3 sm">No time logged on this task yet.</p>`;
-    return current.slice(0, 5).map(entry => `<div class="row sm">
-        <span class="mono">${_hms(entry.ended_at ? entry.duration_seconds : Math.max(0, Date.now()/1000 - entry.started_at))}</span>
-        <span class="grow t2">${states.esc(entry.note || entry.source)}${entry.category ? ` · ${states.esc(entry.category)}` : ""}</span>
-        <span class="t3 xs">${entry.started_at ? new Date(entry.started_at*1000).toLocaleString(undefined, {hour:"2-digit", minute:"2-digit"}) : ""}</span>
+    return current.map(entry => `<div class="row sm">
+        <span class="mono">${_hms(entry.duration_seconds ?? 0)}</span>
+        <span class="grow t2">${states.esc(entry.source)}${entry.note ? " · " + states.esc(entry.note) : ""}${entry.category ? ` · ${states.esc(entry.category)}` : ""}</span>
+        <span class="t3 xs">${states.esc(entry.entry_date)} ${entry.started_at ? new Date(entry.started_at*1000).toLocaleString(undefined, {hour:"2-digit", minute:"2-digit"}) : ""}</span>
     </div>`).join("");
 }
 

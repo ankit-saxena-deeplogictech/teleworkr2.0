@@ -201,6 +201,8 @@ async function _testSubtasksAndWatchersAndComments(w) {
     const watched = await tasks.taskDetailAsync({org_id: w.org_id, actor_person_id: w.alice, task_ref: "TASK-1"});
     _check("watching is a relation with the watcher's name",
         watched.watchers.some(watcher => watcher.person_id == w.bob && watcher.display_name == "bob"));
+    const bob = await tasks.taskDetailAsync({org_id: w.org_id, actor_person_id: w.bob, task_ref: "TASK-1"});
+    _check("the drawer's watch action reflects the signed-in person", bob.watching === true && watched.watching === false);
     await tasks.removeWatcherAsync({org_id: w.org_id, actor_person_id: w.bob, task_ref: "TASK-1"});
     const unwatched = await tasks.taskDetailAsync({org_id: w.org_id, actor_person_id: w.alice, task_ref: "TASK-1"});
     _check("unwatching removes the relation", !unwatched.watchers.some(watcher => watcher.person_id == w.bob));
@@ -284,6 +286,16 @@ async function _testAPI(w) {
     const got = await tasksapi.doService({op: "get", id: w.aliceEmail, org: w.org_id,
         task_ref: created.task.task_ref});
     _check("op get returns the drawer shape", got.result === true && "events" in got && "time_log" in got);
+    _check("the drawer identifies its assignee and activity with the actor's display name",
+        got.task.assignee_name == "alice" && got.watching === false &&
+        got.events.some(event => event.action == "task.created" && event.display_name == "alice"));
+    const missing = await tasksapi.doService({op: "get", id: w.aliceEmail, org: w.org_id, task_ref: "TASK-99999"});
+    _check("the drawer can distinguish a missing task", !missing.result && missing.code == "not_found" && !missing.task);
+    for (const task_ref of [created.task.task_ref, "TASK-99999"]) {
+        const denied = await tasksapi.doService({op: "get", id: w.erinEmail, org: w.org_id, task_ref});
+        _check("a denied drawer reveals neither task data nor existence",
+            !denied.result && denied.decision == "no_grant" && !denied.code && !denied.task);
+    }
 
     const blocked = await tasksapi.doService({op: "block", id: w.aliceEmail, org: w.org_id,
         blocker_task_ref: "TASK-1", blocked_task_ref: created.task.task_ref});

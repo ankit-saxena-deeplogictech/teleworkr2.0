@@ -222,7 +222,7 @@ exports.taskSummaryAsync = async function(request) {
 exports.taskDetailAsync = async function(request) {
     await _requireAsync(request.org_id, request.actor_person_id, "task.read");
     const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref);
-    if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
+    if (!task) throw Object.assign(new Error(`Task ${request.task_ref} was not found.`), {code: "not_found"});
 
     const relations = await dblayer.getQueryOrThrow(
         "SELECT * FROM task_relation WHERE org_id=? AND (from_task_id=? OR to_task_id=?) ORDER BY created_at DESC",
@@ -249,7 +249,8 @@ exports.taskDetailAsync = async function(request) {
         `SELECT c.*, p.display_name FROM task_comment c LEFT JOIN person p ON p.person_id=c.person_id
             WHERE c.task_id=? ORDER BY c.created_at ASC`, [task.task_id]);
     const events = await dblayer.getQueryOrThrow(
-        "SELECT * FROM task_event WHERE task_id=? ORDER BY created_at ASC", [task.task_id]);
+        `SELECT e.*, p.display_name FROM task_event e LEFT JOIN person p ON p.person_id=e.actor_person_id
+            WHERE e.task_id=? ORDER BY e.created_at ASC`, [task.task_id]);
 
     const timeLog = await time.eventsForTaskAsync(request.org_id, task.task_ref);
 
@@ -262,7 +263,8 @@ exports.taskDetailAsync = async function(request) {
     return {task: {...task, assignee_name: nameOf(task.assignee_person_id),
             created_by_name: nameOf(task.created_by)},
         blockers: await Promise.all(blockers.map(enrich)), blocks: await Promise.all(blocks.map(enrich)),
-        subtasks, watchers, comments, events, time_log: timeLog,
+        subtasks, watchers, watching: watchers.some(watcher => watcher.person_id == request.actor_person_id),
+        comments, events, time_log: timeLog,
         logged_seconds: _currentLoggedSeconds(timeLog, _now())};
 }
 

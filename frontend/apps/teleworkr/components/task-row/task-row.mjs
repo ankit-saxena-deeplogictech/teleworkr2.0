@@ -52,8 +52,10 @@ function render(row, context={}) {
 
 /** Wires a rendered list. @param {object} handlers {open, timer} */
 function wire(root, handlers={}) {
-    for (const button of root.querySelectorAll("[data-tk=\"open\"]"))
-        button.addEventListener("click", _ => handlers.open?.(button.getAttribute("data-task")));
+    for (const row of root.querySelectorAll(".tk-row"))
+        row.addEventListener("click", event => {
+            if (!event.target.closest('[data-tk="timer"]')) handlers.open?.(row.dataset.task);
+        });
     for (const button of root.querySelectorAll("[data-tk=\"timer\"]"))
         button.addEventListener("click", _ => handlers.timer?.(button.getAttribute("data-task")));
 }
