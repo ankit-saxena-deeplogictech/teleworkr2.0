@@ -15,6 +15,7 @@
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {revealResult} from "./findresult.mjs";
 
 const API = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
@@ -23,24 +24,25 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
+export async function render(root, item) {
     state = {root, date: new Date().toISOString().substring(0, 10)};
-    await _view();
+    await _view(item);
 }
 
-async function _view() {
+async function _view(item) {
     const root = state.root;
     root.innerHTML = `<div class="page tm">${states.loading({rows: 6})}</div>`;
+    const loading = root.firstElementChild;
 
     const [rosterResponse, board] = await Promise.all([
         _rest("roster", {date: state.date}),
         null]);
-    if (!rosterResponse) return;
+    if (!rosterResponse || !loading.isConnected) return;
     const roster = rosterResponse.roster || [];
     const names = Object.fromEntries(roster.map(person => [person.person_id,
         person.display_name || person.person_id]));
     const boardResponse = await _rest("board", {person_ids: roster.map(p => p.person_id), date: state.date});
-    if (!boardResponse) return;
+    if (!boardResponse || !loading.isConnected) return;
 
     const shared = boardResponse.shared_minutes ? _hm(boardResponse.shared_minutes) : null;
     const spanLabel = boardResponse.span ? `${_clock(state.date, boardResponse.span.from)} – ${
@@ -85,6 +87,8 @@ async function _view() {
 
     root.querySelector("[data-tm=\"prev\"]").addEventListener("click", _ => _shift(-1));
     root.querySelector("[data-tm=\"next\"]").addEventListener("click", _ => _shift(1));
+    if (item?.type == "person") revealResult(root.querySelector(`[data-person="${CSS.escape(item.id)}"]`),
+        "This person is no longer on the roster.");
 }
 
 function _personRow(person, board, names) {
@@ -99,7 +103,7 @@ function _personRow(person, board, names) {
     else if (stateRow?.reason == "off_day") {chip = `<span class="tm-chip off">off day</span>`; detail = "not a working day for them";}
     else if (stateRow?.reason == "undeclared") {chip = `<span class="tm-chip undeclared">undeclared</span>`; detail = "no window declared — named, not guessed";}
     else {chip = `<span class="tm-chip undeclared">unavailable</span>`; detail = stateRow?.reason || "";}
-    return `<div class="tm-row">
+    return `<div class="tm-row" data-person="${states.esc(person.person_id)}">
         <span class="grow"><b>${states.esc(names[person.person_id] || person.person_id)}</b></span>
         <span class="t2 sm">${detail}</span>
         ${chip}

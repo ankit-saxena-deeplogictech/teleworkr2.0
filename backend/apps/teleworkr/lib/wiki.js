@@ -400,9 +400,54 @@ exports.pageAsync = async function(org_id, actor_person_id, page_id) {
     const shown = published || latest;
     if (!shown) return {page, space, watching, sections: [], linked_page_ids: [], latest_version_id: null, latest_version_number: null};
     return {page, space, watching, sections: JSON.parse(shown.sections), linked_page_ids: JSON.parse(shown.linked_page_ids),
+        embedded_file_names: _fileNames(shown.embedded_file_refs),
         version: shown.version, author_person_id: shown.author_person_id,
         latest_version_id: latest.wiki_page_version_id, latest_version_number: latest.version,
         published_version_id: published?.wiki_page_version_id || null};
+}
+
+// References on a Wiki version are URL or text strings. The bar and page
+// display file names only. A readable page does not grant a file download.
+function _fileNames(json) {
+    if (!json) return [];
+    const names = [];
+    for (const ref of JSON.parse(json)) {
+        if (typeof ref != "string") continue;
+        let path = ref.trim().split(/[?#]/, 1)[0];
+        if (/^[a-z]+:\/\//i.test(path)) {
+            try {path = new URL(path).pathname;} catch (_) {continue;}
+        }
+        try {path = decodeURIComponent(path);} catch (_) {} // plain text may contain a literal %
+        const name = path.split(/[?#]/, 1)[0].split(/[\\/]/).pop().trim();
+        if (name && !name.includes(":")) names.push(name);
+    }
+    return names;
+}
+
+/** A3 uses the same visibility and shown version as pageAsync, without
+ * loading page bodies or recording a visit for each potential result. */
+exports.searchDocumentsAsync = async function(org_id, actor_person_id) {
+    await _requireAsync(org_id, actor_person_id, "wiki.read", "search the wiki");
+    const rows = await dblayer.getQueryOrThrow(
+        `SELECT p.page_id, p.title, p.space_id, p.visibility, p.owner_person_id,
+                s.default_visibility, s.owner_person_id AS space_owner, m.person_id AS member,
+                v.embedded_file_refs
+            FROM wiki_page p JOIN wiki_space s ON s.org_id=p.org_id AND s.space_id=p.space_id
+            LEFT JOIN wiki_space_member m ON m.org_id=s.org_id AND m.space_id=s.space_id AND m.person_id=?
+            LEFT JOIN wiki_page_pointer ptr ON ptr.org_id=p.org_id AND ptr.page_id=p.page_id
+            LEFT JOIN wiki_page_version v ON v.org_id=p.org_id AND v.page_id=p.page_id
+                AND v.wiki_page_version_id=COALESCE(ptr.wiki_page_version_id, (
+                    SELECT d.wiki_page_version_id FROM wiki_page_version d WHERE d.page_id=p.page_id AND d.org_id=p.org_id
+                    ORDER BY d.version DESC LIMIT 1))
+                AND p.source_type IS NOT 'leave_policy'
+            WHERE p.org_id=? AND p.status!='archived' ORDER BY p.title`, [actor_person_id, org_id]);
+    const documents = [];
+    for (const page of rows) {
+        const space = {owner_person_id: page.space_owner, default_visibility: page.default_visibility, space_id: page.space_id};
+        if (await _canReadPageAsync(org_id, actor_person_id, page, space, !!page.member))
+            documents.push({page_id: page.page_id, title: page.title, space_id: page.space_id, names: _fileNames(page.embedded_file_refs)});
+    }
+    return documents;
 }
 
 async function _renderLeavePolicyAsync(org_id, jurisdiction) {
@@ -835,18 +880,19 @@ async function _latestVersionRowAsync(org_id, page_id) {
     return rows[0] || null;
 }
 
-async function _canWriteSpaceAsync(org_id, person_id, space) {
+async function _canWriteSpaceAsync(org_id, person_id, space, membership) {
     if (space.owner_person_id == person_id) return true;
+    if (membership !== undefined) return membership;
     const member = await dblayer.getQueryOrThrow(
         "SELECT 1 FROM wiki_space_member WHERE org_id=? AND space_id=? AND person_id=?", [org_id, space.space_id, person_id]);
     return member.length > 0;
 }
 
-async function _canReadPageAsync(org_id, person_id, page, space) {
+async function _canReadPageAsync(org_id, person_id, page, space, membership) {
     if (page.owner_person_id == person_id) return true;
     const level = page.visibility || space.default_visibility;
     if (level == "private") return false;
-    if (level == "space") return await _canWriteSpaceAsync(org_id, person_id, space);
+    if (level == "space") return await _canWriteSpaceAsync(org_id, person_id, space, membership);
     return true;   // org or public — reachable by anyone holding wiki.read, already checked by the caller
 }
 

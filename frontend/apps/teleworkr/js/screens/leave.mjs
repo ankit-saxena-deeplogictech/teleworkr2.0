@@ -27,9 +27,11 @@ const STATUS_LABELS = {draft: "Draft", pending: "Pending", approved: "Approved",
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
-    state = {root, tab: "balances", policy: null, form: {leave_type: null,
-        from_date: null, to_date: null, reason: ""}, preview: null};
+export async function render(root, item) {
+    const request = item?.type == "command" && item.action == "leave";
+    const date = request ? item.date || null : null;
+    state = {root, tab: request ? "request" : "balances", policy: null, form: {leave_type: null,
+        from_date: date, to_date: date, reason: ""}, preview: null};
     await _view();
 }
 

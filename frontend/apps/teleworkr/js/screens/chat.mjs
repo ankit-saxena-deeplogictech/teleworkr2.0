@@ -17,6 +17,7 @@
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {revealResult} from "./findresult.mjs";
 
 const API = "chat", API_CALENDAR = "calendar";
 const THREAD_POLL_MS = 3000, LIST_POLL_MS = 12000;
@@ -35,7 +36,7 @@ const _initial = name => (name||"?").trim()[0]?.toUpperCase() || "?";
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
+export async function render(root, item) {
     _stop();
     const shell = (await import("../shell.mjs")).shell;
     const caps = shell.projection?.capabilities || [];
@@ -64,6 +65,11 @@ export async function render(root) {
     if (!current.view.isConnected) return;
     _renderThreadShell();
     state.timer = setInterval(_tick, THREAD_POLL_MS);
+    if (item?.type == "message") {
+        if (state.conversations.some(c => c.conversation_id == item.conversation_id))
+            await _open(item.conversation_id, item);
+        else states.toast({message: "This conversation is no longer available."});
+    }
 }
 
 function _stop() {if (state?.timer) clearInterval(state.timer); if (state) state.timer = null;}
@@ -226,20 +232,31 @@ function _renderThreadShell() {
     back.addEventListener("click", _ => {state.activeId = null; _renderList(); _renderThreadShell();});
 }
 
-async function _open(conversation_id) {
+async function _open(conversation_id, item) {
     state.activeId = conversation_id; state.messages = []; state.latestSeq = 0; state.editingId = null;
     _renderList(); _renderThreadShell();
     const thread = state.root.querySelector("#ch-msgs");
     state.loading = true;
     const response = await _call(API, "messages", {conversation_id, live_only: true});
     if (!thread?.isConnected) return;
+    // Keep the live page and its poll cursor. For an older result, fetch just
+    // that row under the same membership check and track deletions for it too.
+    if (item && response && item.seq < response.messages[0]?.seq) {
+        const older = await _call(API, "messages", {conversation_id, before_seq: item.seq + 1, limit: 1});
+        if (!thread.isConnected) return;
+        const match = older?.messages[0];
+        if (match && !match.deleted && match.message_id == item.id)
+            response.messages.unshift({...match, olderResult: true});
+    }
     state.loading = false;
     if (!response) return;
     state.messages = response.messages.filter(m => !m.deleted);
     state.latestSeq = Math.max(response.latest_seq, response.messages.at(-1)?.seq || 0);
     _renderMessages(true);
+    if (item) revealResult(thread.querySelector(`[data-message="${CSS.escape(item.id)}"]`),
+        "This message is no longer available.");
     await _markRead();
-    if (thread.isConnected) state.root.querySelector("#ch-input")?.focus();
+    if (!item && thread.isConnected) state.root.querySelector("#ch-input")?.focus();
 }
 
 // The read cursor includes removed messages. Keep it independent of the last
@@ -305,12 +322,14 @@ function _renderMessages(stickToBottom) {
     const draft = host.querySelector("#ch-edit-input");
     const canModerate = state.conversations.find(c => c.conversation_id == state.activeId)?.can_moderate;
     let lastDay = null;
-    host.innerHTML = state.messages.length ? state.messages.map(message => {
+    host.innerHTML = state.messages.length ? state.messages.map((message, index) => {
         const day = _dayLabel(message.created_at);
-        const separator = day != lastDay ? `<div class="ch-day">${states.esc(day)}</div>` : "";
+        const prefix = message.olderResult ? "Earlier result · " :
+            index == 1 && state.messages[0].olderResult ? "Latest messages · " : "";
+        const separator = prefix || day != lastDay ? `<div class="ch-day">${prefix}${states.esc(day)}</div>` : "";
         lastDay = day;
         const editing = state.editingId == message.message_id;
-        return `${separator}<div class="ch-msg${message.is_mine ? " mine" : ""}${message.mentions_me ? " mention" : ""}">
+        return `${separator}<div data-message="${states.esc(message.message_id)}" class="ch-msg${message.is_mine ? " mine" : ""}${message.mentions_me ? " mention" : ""}">
             <span class="av">${states.esc(_initial(message.sender_name))}</span>
             <div class="ch-body-col" style="flex:1">
                 <div class="ch-who">${states.esc(message.sender_name)}<span class="ch-when">${_time(message.created_at)}${message.edited ? " · edited" : ""}</span>

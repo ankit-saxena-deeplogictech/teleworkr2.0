@@ -20,6 +20,7 @@
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {revealResult} from "./findresult.mjs";
 
 const API = "apps", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
@@ -43,21 +44,22 @@ const _hoursText = seconds => seconds < 3600 ? `${Math.max(1, Math.round(seconds
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
+export async function render(root, item) {
     const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
     state = {root, q: "", filter: "all", canApprove: caps.includes("app.access.approve"),
         canAdmin: caps.includes("app.catalogue.manage"), openRequest: null, openLink: null,
         openDecision: null, showLinks: false, showAdminForm: false, editingAppId: ""};
-    await _view();
+    await _view(item);
 }
 
-async function _view() {
+async function _view(item) {
     const root = state.root;
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 5})}</div>`;
+    const loading = root.firstElementChild;
     try {
         const [catalogue, roster] = await Promise.all([
             _rest("catalogue", {}), _call(API_CALENDAR, "roster", {date: _today()})]);
-        if (!catalogue) return;
+        if (!catalogue || !loading.isConnected) return;
         state.catalogue = catalogue;
         state.roster = roster?.roster || [];
 
@@ -65,8 +67,12 @@ async function _view() {
         state.usageReport = state.canAdmin ? (await _rest("usage_report", {}))?.apps || [] : [];
         if (state.showLinks) state.myLinks = (await _rest("my_links", {}))?.links || [];
 
+        if (!loading.isConnected) return;
         _render(root);
+        if (item?.type == "app") revealResult(root.querySelector(`[data-app="${CSS.escape(item.id)}"]`),
+            "This app is no longer in your catalogue.");
     } catch (err) {
+        if (!loading.isConnected) return;
         root.innerHTML = states.error({title: "Couldn't load the app catalogue", what: err.message,
             safe: "Nothing was changed.", reference: `G1-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(root, {retry: _ => _view()});
@@ -151,7 +157,7 @@ function _appRowHtml(a) {
         actionCol = `<button class="btn sm" data-ap="open" data-id="${states.esc(a.app_id)}">${states.esc(a.launch_label)}</button>`;
     }
 
-    return `<div class="tr-track-row">
+    return `<div class="tr-track-row" data-app="${states.esc(a.app_id)}">
         <span class="grow"><b>${states.esc(a.name)}</b><span class="t3 xs" style="display:block">${states.esc(a.category||"")}</span></span>
         <span style="flex:1.4">${openCol}</span>
         <span class="t3 sm" style="flex:.8">${_rel(a.last_used)}</span>

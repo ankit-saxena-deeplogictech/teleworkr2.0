@@ -21,6 +21,7 @@
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {revealResult} from "./findresult.mjs";
 import {locale} from "../locale.mjs";
 import {renderMeetingScheduler} from "./meetingplan.mjs";
 
@@ -41,7 +42,7 @@ let state = null;    // the screen
 let rtc = null;      // the live call, if any
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(surface) {
+export async function render(surface, item) {
     // The shell reuses its surface. Scope polling and call teardown to this visit.
     const root = document.createElement("div");
     surface.replaceChildren(root);
@@ -55,6 +56,10 @@ export async function render(surface) {
     if (!root.isConnected) return;
     if (pending) return await _enter(pending);
     await _lobby();
+    // Only Join asks for camera or microphone access.
+    if (item?.type == "room" && root.querySelector("#tmt-open")?.isConnected)
+        revealResult(root.querySelector(`[data-join="${CSS.escape(item.id)}"]`)?.closest(".tmt-listing"),
+            "This call is no longer available.");
 }
 
 const _nameOf = id => state.roster.find(p => p.person_id == id)?.display_name || "Former colleague";

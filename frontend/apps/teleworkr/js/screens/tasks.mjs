@@ -34,12 +34,12 @@ const NON_TERMINAL = ["to_do", "in_progress", "in_review"];
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
-    state = {root, filter: {status: "all", q: ""}, detail: null, detailData: null};
-    await _view();
+export async function render(root, item) {
+    state = {root, filter: {status: "all", q: ""}, detail: item?.type == "task" ? item.id : null, detailData: null};
+    await _view(item);
 }
 
-async function _view() {
+async function _view(item) {
     const root = state.root;
     root.innerHTML = `<div class="page tk">
         <div class="tk-head">
@@ -93,8 +93,19 @@ async function _view() {
     });
     root.querySelector("[data-tk=\"create\"]").addEventListener("click", _ => _create(root));
 
+    if (item?.type == "draft") {
+        root.querySelector('[data-tk="create-toggle"]').click();
+        const title = root.querySelector("#tk-c-title");
+        title.value = item.label;
+        title.focus();
+    }
+    const drawer = root.querySelector("#tk-drawer");
     await _loadList(root);
-    if (state.detail) await _openDetail(root, state.detail);
+    if (drawer.isConnected && state.detail) {
+        await _openDetail(root, state.detail);
+        if (drawer.isConnected && item?.type == "task" && state.detail == item.id)
+            drawer.scrollIntoView({block: "start"});
+    }
 }
 
 async function _loadList(root) {

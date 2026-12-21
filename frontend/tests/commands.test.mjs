@@ -1,0 +1,38 @@
+/** A3 — node --test frontend/tests/commands.test.mjs */
+import test from "node:test";
+import assert from "node:assert/strict";
+import {actions, localDate, matchesTarget, parseCommand, suggest} from "../apps/teleworkr/components/omni-bar/commands.mjs";
+
+const all = Object.keys(actions);
+const commands = (text, allowed=all) => suggest(text, parseCommand(text), allowed);
+
+test("unmatched text never resolves to a creation command", () => {
+    assert.deepEqual(commands("buy some stationery"), []);
+    assert.deepEqual(commands("Create task from this"), []);
+    assert.deepEqual(commands("TASK-1"), []);
+});
+
+test("suggestions and recent commands respect access", () => {
+    for (const [query, key] of [["clo", "clock"], ["focus", "focus"], ["request l", "leave"],
+        ["log ti", "log"], ["submit", "submit"]]) {
+        assert.equal(commands(query)[0], key);
+        assert.deepEqual(commands(query, []), []);
+    }
+    assert.deepEqual(suggest("", {}, ["focus"], ["leave", "clock"]), ["focus"]);
+});
+
+test("task numbers cannot dispatch a command to another task sharing a prefix", () => {
+    assert.equal(parseCommand("clock in on 1042").fragment, "1042");
+    for (const query of ["1", "task-1", "TASK 1"]) {
+        assert(matchesTarget(query, {id: "TASK-1"}));
+        assert(!matchesTarget(query, {id: "TASK-10"}));
+    }
+});
+
+test("focus and log prefills use local dates and minute units", () => {
+    assert.deepEqual(parseCommand("block focus time 1.5h tomorrow on TASK-42"),
+        {action: "focus", minutes: 90, date: localDate(1), fragment: "TASK-42"});
+    assert.deepEqual(parseCommand("log 30m to 1038"),
+        {action: "log", minutes: 30, date: localDate(), fragment: "1038"});
+    assert.equal(parseCommand("who's free at 3").free[1], "3");
+});

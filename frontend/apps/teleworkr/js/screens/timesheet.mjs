@@ -34,19 +34,23 @@ const STATUS_LABELS = {open: "Open", submitted: "Submitted", returned: "Returned
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
-    state = {root, weekStart: _mondayOf(new Date().toISOString().substring(0, 10)), editing: null};
-    await _view();
+export async function render(root, item) {
+    const log = item?.type == "command" && item.action == "log" ? item : null;
+    const now = new Date();
+    const date = log?.date || new Date(now.getTime() - (log ? now.getTimezoneOffset()*60000 : 0)).toISOString().slice(0, 10);
+    state = {root, weekStart: _mondayOf(date), editing: null};
+    await _view(log && {...log, date});
 }
 
-async function _view() {
+async function _view(log) {
     const root = state.root;
     root.innerHTML = `<div class="page ts">${states.loading({rows: 6})}</div>`;
+    const loading = root.querySelector(".ts");
 
     const [week, target] = await Promise.all([
         _rest(API_TIME, "week", {week_start: state.weekStart}),
         _rest(API_CALENDAR, "week_target", {week_start: state.weekStart})]);
-    if (!week) return;
+    if (!week || !loading.isConnected) return;
 
     const sheet = week.timesheet;
     const events = _currentEvents(week.events || []);
@@ -105,10 +109,65 @@ async function _view() {
     root.querySelector("[data-ts=\"next\"]").addEventListener("click", _ => _shift(7));
     root.querySelector("[data-ts=\"submit\"]")?.addEventListener("click", _ => _submit(root));
     _wireEdits(root, events);
+    if (log) _logForm(root, log, editable);
     for (const button of root.querySelectorAll("[data-ts=\"reconstruct\"]")) button.addEventListener("click", async _ => {
         const changed = await gapFiller.open({date: button.getAttribute("data-date")});
         if (changed) await _view();
     });
+}
+
+/** Manual entries are separate from reconstructing a gap or editing a pinned week. */
+function _logForm(root, draft, editable) {
+    const totals = root.querySelector(".ts-totals");
+    if (!editable(draft.date)) {
+        totals.insertAdjacentHTML("afterend", '<div class="ts-card" role="alert">This date is locked. Ask your manager to return it before logging more time.</div>');
+        return;
+    }
+    totals.insertAdjacentHTML("afterend", `<form class="ts-card">
+        <div class="up t3">Log time</div>
+        <div class="row wrap">
+            <label class="col sm">Date<input class="inp" id="log-date" type="date" required
+                min="${state.weekStart}" max="${_dateFor(state.weekStart, 6)}" value="${states.esc(draft.date)}"></label>
+            <label class="col sm">Minutes<input class="inp" id="log-minutes" type="number" min="1" max="1440"
+                required value="${states.esc(draft.minutes ?? "")}"></label>
+            <label class="col sm">Task ID (optional)<input class="inp" id="log-task" placeholder="TASK-…" value="${states.esc(draft.task_ref)}"></label>
+            <label class="sm"><input type="checkbox" id="log-billable" checked> Billable</label>
+        </div>
+        <div class="row wrap">
+            <button class="btn pri" type="submit">Log time</button>
+            <button class="btn" type="button">Cancel</button>
+            <span class="sm" role="alert"></span>
+        </div>
+    </form>`);
+    const form = totals.nextElementSibling, error = form.querySelector('[role="alert"]');
+    const minutes = form.querySelector("#log-minutes");
+    let client_event_id = crypto.randomUUID();
+    form.querySelector('[type="button"]').onclick = () => form.remove();
+    form.oninput = () => {error.textContent = ""; client_event_id = crypto.randomUUID();};
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (form.inert) return;
+        const entry_date = form.querySelector("#log-date").value;
+        if (!editable(entry_date)) {error.textContent = "Choose an unlocked date."; return;}
+        const ref = form.querySelector("#log-task").value.trim().toUpperCase();
+        const task_ref = /^\d+$/.test(ref) ? `TASK-${ref}` : ref;
+        form.inert = true;
+        try {
+            if (task_ref) {
+                const result = await _rest("tasks", "get", {task_ref});
+                if (!result?.task || result.task.archived_at) {
+                    error.textContent = "Couldn’t open that task. Check the ID or leave it blank."; return;
+                }
+            }
+            if (!form.isConnected) return;
+            const entry = await _rest(API_TIME, "record", {client_event_id, entry_date, source: "manual",
+                ...(task_ref ? {task_ref} : {}), duration_seconds: Number(minutes.value)*60,
+                billable: form.querySelector("#log-billable").checked});
+            if (!entry) {error.textContent = "Couldn’t log time. Try again."; return;}
+            if (form.isConnected) await _view();
+        } finally {form.inert = false;}
+    };
+    minutes.focus();
 }
 
 function _daySection(label, date, events, editable) {

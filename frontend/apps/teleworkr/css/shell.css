@@ -95,11 +95,19 @@
 .omnibar { width: min(560px, 92vw); max-height: 70vh; background: var(--panel); border: 1px solid var(--stroke-2);
     border-radius: var(--r-lg); box-shadow: var(--drop); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
 .omni-input { width: 100%; font-size: 14px; height: 38px; }
-.omni-free { padding: 8px 10px; border-radius: 8px; background: var(--raise); }
-.omni-results { overflow-y: auto; max-height: 50vh; display: flex; flex-direction: column; gap: 2px; }
+.omni-status:not(:empty) { display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 10px; gap: 8px; border-radius: 8px; background: var(--raise); overflow-wrap: anywhere; }
+.omni-status button { flex: none; }
+.omni-status:empty { display: none; }
+.omni-results { overflow-y: auto; max-height: 54vh; display: flex; flex-direction: column; gap: 2px; }
 .omni-sec { padding: 8px 4px 2px; text-transform: uppercase; letter-spacing: .08em; }
-.omni-row { padding: 8px 9px; border-radius: 8px; cursor: pointer; }
-.omni-row:hover, .omni-row.on { background: var(--raise); }
+.omni-sec:first-child, .omni-sec:has(+ .omni-sec) { color: var(--brand); font-weight: 700; }
+.omni-row { padding: 8px 9px; border-radius: 8px; cursor: pointer; font-size: 13px; flex: none; }
+.omni-row .grow { min-width: 0; }
+.omni-row .grow span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.omni-row:hover { background: var(--raise); }
+.omni-row.on { background: var(--brand-w); }
+#surface .omni-target { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 6px; background: var(--brand-w); }
 .omni-hint { padding: 2px 2px 0; }
 
 /* the clock — persistent, states what it is bound to, one contextual button */

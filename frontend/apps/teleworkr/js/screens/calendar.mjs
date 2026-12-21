@@ -26,11 +26,14 @@ let state = null;
 
 const _localDate = d => new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0, 10);
 
-export async function render(root) {
+export async function render(root, item) {
     const {shell} = await import("../shell.mjs");
-    state = {root, view: "week", selected: _localDate(new Date()), canRead: shell.projection.capabilities.includes("task.read"),
+    const focus = item?.type == "command" && item.action == "focus" ? item : null;
+    const today = _localDate(new Date());
+    state = {root, view: focus ? "day" : "week", selected: focus ? focus.date || _dateFor(today, 1) : today,
+        canRead: shell.projection.capabilities.includes("task.read"),
         canJoin: shell.projection.capabilities.includes("telemeet.join")};
-    await _view();
+    await _view(focus);
 }
 
 function _period() {
@@ -45,7 +48,7 @@ function _period() {
         label: new Date(first).toLocaleDateString(undefined, {month: "long", year: "numeric", timeZone: "UTC"})};
 }
 
-async function _view() {
+async function _view(focus) {
     const {root, view, selected} = state;
     state.weekStart = _mondayOf(selected);
     const {from_date, to_date, label} = _period();
@@ -84,7 +87,7 @@ async function _view() {
     page.querySelector('[data-cal="prev"]').onclick = () => _shift(-1);
     page.querySelector('[data-cal="next"]').onclick = () => _shift(1);
     page.querySelector('[data-cal="today"]').onclick = () => {state.selected = _localDate(new Date()); _view();};
-    page.querySelector('[data-cal="retry"]')?.addEventListener("click", _view);
+    page.querySelector('[data-cal="retry"]')?.addEventListener("click", () => _view(focus));
     for (const button of page.querySelectorAll("[data-view]"))
         button.onclick = () => {state.view = button.dataset.view; _view();};
     for (const card of page.querySelectorAll("[data-date]"))
@@ -106,7 +109,7 @@ async function _view() {
         if (!page.isConnected) clearInterval(timer);
         else if (!document.hidden) refresh();
     }, MEETING_POLL_MS);
-    await _paintDay(root);
+    await _paintDay(root, focus);
 }
 
 async function _loadMeetings(page, from_date, to_date) {
@@ -187,7 +190,7 @@ function _dayCard(date, day) {
     </button>`;
 }
 
-async function _paintDay(root) {
+async function _paintDay(root, focus) {
     const panel = root.querySelector("#cal-day");
     if (!panel) return;
     const date = state.selected;
@@ -196,7 +199,7 @@ async function _paintDay(root) {
         card.setAttribute("aria-pressed", card.dataset.date == date);
     }
     panel.innerHTML = states.loading({rows: 2});
-    const [facts, roster] = await Promise.all([_rest("day_facts", {date}), _rest("roster", {date})]);
+    const [facts, roster] = await Promise.all([_rest("day_facts", {date}), focus ? null : _rest("roster", {date})]);
     if (!panel.isConnected || state.selected != date) return;
     state.roster = roster?.roster || [];
     const tasks = state.tasks?.filter(t => t.due_date == date);
@@ -207,8 +210,9 @@ async function _paintDay(root) {
         ${facts?.public_holiday ? `<p class="sm">Public holiday · ${states.esc(facts.public_holiday)}</p>` : ""}
         ${tasks ? `<div class="up t3">Tasks due</div>${tasks.map(_dueChip).join("") || '<div class="sm t3">No tasks due.</div>'}` : ""}
         <div class="row"><div class="up t3 grow">Meetings</div><button class="btn sm" data-meet="refresh">Refresh</button></div>
-        <div id="cal-meetings">${_meetingRows(date)}</div>
-        <div class="up t3">New meeting</div>
+        <div id="cal-meetings">${_meetingRows(date)}</div>`;
+    if (focus) return _focusForm(panel, focus);
+    panel.insertAdjacentHTML("beforeend", `<div class="up t3">New meeting</div>
         <div class="row wrap">
             <input class="inp" id="meet-title" placeholder="Title" style="width:200px">
             <input class="inp" id="meet-start" type="time" style="width:110px" value="10:00">
@@ -231,10 +235,64 @@ async function _paintDay(root) {
             <button class="btn sm" data-meet="suggest">Suggest times</button>
         </div>
         <div id="meet-suggest"></div>
-        <div id="meet-preview"></div>`;
+        <div id="meet-preview"></div>`);
 
     panel.querySelector("[data-meet=\"create\"]").addEventListener("click", _ => _createMeeting(root));
     wireMeetingPlan(panel, date, (day, minutes) => _pickSuggestion(root, day, minutes));
+}
+
+/** Focus is a personal Calendar event. No invitations, meeting room or time entry. */
+function _focusForm(panel, draft) {
+    const title = draft.task_ref ? `Focus time · ${draft.task_ref}` : "Focus time";
+    panel.insertAdjacentHTML("beforeend", `<form class="col">
+        <div class="up t3">${states.esc(title)} · Only you</div>
+        <div class="row wrap">
+            <label class="col sm">Date<input class="inp" type="date" id="focus-date" required
+                min="${_localDate(new Date())}" value="${state.selected}"></label>
+            <label class="col sm">Start · ${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}
+                <input class="inp" type="time" id="focus-start" required value="10:00"></label>
+            <label class="col sm">Minutes<input class="inp" type="number" min="1" max="1440" required
+                id="focus-duration" value="${states.esc(draft.minutes ?? 120)}"></label>
+        </div>
+        <div class="row wrap">
+            <button class="btn pri" type="submit">Block focus time</button>
+            <button class="btn" type="button">Cancel</button>
+            <span class="sm meet-warning" role="alert"></span>
+        </div>
+    </form>`);
+    const form = panel.querySelector("form"), error = form.querySelector('[role="alert"]');
+    const start = form.querySelector("#focus-start");
+    if (state.selected == _localDate(new Date())) {
+        const next = new Date();
+        next.setMinutes(15*(Math.floor(next.getMinutes()/15) + 1), 0, 0);
+        start.value = _localDate(next) == state.selected ? next.toTimeString().slice(0,5) : "";
+    }
+    form.querySelector('[type="button"]').onclick = () => _view();
+    form.oninput = () => {error.textContent = "";};
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (form.inert) return;
+        const date = form.querySelector("#focus-date").value;
+        const instant = new Date(`${date}T${start.value}:00`);
+        if (!(instant.getTime() > Date.now()) || _localDate(instant) != date || instant.toTimeString().slice(0,5) != start.value) {
+            error.textContent = "Choose a future date and time in your time zone."; return;
+        }
+        const starts_at = instant.getTime()/1000, ends_at = starts_at + Number(form.querySelector("#focus-duration").value)*60;
+        form.inert = true;
+        try {
+            const check = await apiman.rest(`${APP_CONSTANTS.API_PATH}/meetingpost`, "POST",
+                {op: "preview", ..._me(), starts_at, ends_at}, true);
+            if (!form.isConnected) return;
+            const self = check?.participants?.[0];
+            if (!check?.result || !self) {error.textContent = check?.reason || "Couldn’t check availability. Try again."; return;}
+            if (self.busy || self.on_leave) {error.textContent = "Choose a time without meetings or approved leave."; return;}
+            const saved = await _restMeetings("create", {title, starts_at, ends_at});
+            if (!saved) {error.textContent = "Couldn’t save the focus block. Try again."; return;}
+            if (form.isConnected) {state.selected = date; return _view();}
+        } catch (err) {error.textContent = "Couldn’t check availability. Try again.";}
+        finally {form.inert = false;}
+    };
+    start.focus();
 }
 
 async function _createMeeting(root) {

@@ -13,6 +13,7 @@
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {revealResult} from "./findresult.mjs";
 
 const API = "wiki";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
@@ -22,10 +23,11 @@ const _myId = _ => session.get(APP_CONSTANTS.USERID)?.toString();
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
+export async function render(root, item) {
     const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
+    const file = item?.type == "file" ? item : null;
     state = {root, tab: "browse", canPublishPublic: caps.includes("wiki.publish_public"),
-        spaces: null, selectedSpaceId: null, selectedPageId: null, pageData: null,
+        spaces: null, selectedSpaceId: file?.space_id, selectedPageId: file?.id, pageData: null, file,
         editMode: false, draftSections: null, searchQuery: "", newSpaceOpen: false, newPageOpen: false,
         shareOpen: false, publicRequestOpen: false};
     await _view();
@@ -63,12 +65,12 @@ async function _view() {
 async function _browse(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 3})}</div>`;
     const spacesResponse = await _rest("spaces");
-    if (!spacesResponse) return;
+    if (!spacesResponse || !root.isConnected) return;
     state.spaces = spacesResponse.spaces; state.templates = spacesResponse.templates;
     if (!state.selectedSpaceId && state.spaces.length) state.selectedSpaceId = state.spaces[0].space_id;
 
     const search = await _rest("search", {space_id: state.selectedSpaceId || undefined, q: state.searchQuery || undefined});
-    _renderBrowse(root, search?.pages || []);
+    if (root.isConnected) _renderBrowse(root, search?.pages || []);
 }
 
 function _renderBrowse(root, pages) {
@@ -164,13 +166,24 @@ function _wireNewPage(root, pages) {
 async function _renderDrawer(root) {
     const drawer = root.querySelector("#wk-drawer");
     drawer.innerHTML = states.loading({rows: 3});
-    const data = await _rest("page", {page_id: state.selectedPageId});
+    const page_id = state.selectedPageId, file = state.file;
+    state.file = null;
+    const data = await _rest("page", {page_id});
+    if (!drawer.isConnected || page_id != state.selectedPageId) return;
     if (!data) {drawer.innerHTML = ""; return;}
     state.pageData = data;
     const [tasks, shares] = await Promise.all([
-        _rest("tasks_for_page", {page_id: state.selectedPageId}),
-        data.page.owner_person_id == _myId() ? _rest("share_links", {page_id: state.selectedPageId}) : null]);
+        _rest("tasks_for_page", {page_id}),
+        data.page.owner_person_id == _myId() ? _rest("share_links", {page_id}) : null]);
+    if (!drawer.isConnected || page_id != state.selectedPageId) return;
     _paintDrawer(drawer, data, tasks?.task_refs || [], shares?.links || []);
+    if (file?.id == page_id) {
+        if (Number.isInteger(file.file_index)) {
+            const target = data.embedded_file_names?.[file.file_index] === file.label ?
+                drawer.querySelector(`[data-file-index="${file.file_index}"]`) : null;
+            revealResult(target, "This file reference has changed or is no longer available.");
+        } else revealResult(drawer);
+    }
 }
 
 function _paintDrawer(drawer, data, taskRefs, shares) {
@@ -217,7 +230,9 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
 const _viewerHtml = data => `<div style="margin-top:8px">
     ${data.sections.map(s => `<div class="up t3" style="margin-top:8px">${states.esc(s.heading)}</div>
         <div class="sm" style="white-space:pre-wrap">${states.esc(s.body)}</div>`).join("")}
-    ${!data.sections.length ? `<div class="tr-empty">No content yet.</div>` : ""}
+    ${data.embedded_file_names?.length ? `<div class="up t3" style="margin-top:8px">Referenced files</div>
+        ${data.embedded_file_names.map((name, index) => `<div class="sm" data-file-index="${index}">${states.esc(name)}</div>`).join("")}` :
+        !data.sections.length ? `<div class="tr-empty">No content yet.</div>` : ""}
 </div>`;
 
 function _editorHtml(data) {
