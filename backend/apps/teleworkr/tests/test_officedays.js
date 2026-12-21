@@ -1,8 +1,6 @@
 /**
- * Tests E5 (narrowed) — office-day status: home/office/elsewhere per day,
- * the peer cohort (and its no-manager fallback), and the co-location note.
- * No desk/office entity exists anywhere in this app, so there is nothing
- * here about booking, capacity or auto-release — status only.
+ * E5 — weekly office plans, team totals, desk configuration, reservations
+ * and automatic release of unused desks.
  *
  * Run: <monkshu>/backend/server/testing/runTests.sh.bat <app>/tests officedays
  *
@@ -44,6 +42,7 @@ exports.runTestsAsync = async function(argv) {
         await _testWeekAndCohort(w);
         await _testCohortFallback(w);
         await _testCoLocation(w);
+        await _testDesks(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  officedays tests threw: ${err}\n`); LOG.error(`Officedays tests threw: ${err.stack}`);
     } finally {
@@ -89,6 +88,8 @@ async function _testWeekAndCohort(w) {
         week.people.find(p => p.person_id == w.carol).statuses[TUESDAY]?.location == "SF");
     _check("a day nobody declared is simply absent, not a fabricated default",
         week.people[0].statuses[FRIDAY] === null, JSON.stringify(week.people[0].statuses[FRIDAY]));
+    _check("the average includes the caller and counts only office days", week.my_days == 1 && week.team_average == 0.5);
+    _check("the schedule works without a configured office", week.office === null && !week.can_configure);
 }
 
 async function _testCohortFallback(w) {
@@ -111,6 +112,79 @@ async function _testCoLocation(w) {
         !week.co_location.some(c => c.date == MONDAY), JSON.stringify(week.co_location));
 }
 
+async function _testDesks(w) {
+    LOG.console("\n office setup, capacity and competing bookings\n");
+    const {org_id, alice, bob, carol, dave} = w;
+    const config = {org_id, person_id: bob, name: "Waterloo", timezone: "UTC", release_time: "10:30",
+        desks: [{label: "A", facilities: "Monitor"}, {label: "B", facilities: "Standing desk"}]};
+    await _checkThrows("staff cannot configure the office", () =>
+        officedays.configureOfficeAsync({...config, person_id: alice}));
+    await _checkThrows("invalid time zones are refused", () =>
+        officedays.configureOfficeAsync({...config, timezone: "No/Such_Zone"}));
+    await _checkThrows("two desks cannot share a label", () =>
+        officedays.configureOfficeAsync({...config, desks: [config.desks[0], config.desks[0]]}));
+    await officedays.configureOfficeAsync(config);
+
+    // Reserve on a future Monday even if the suite runs on a weekend.
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + 15 - (date.getUTCDay() || 7));
+    const monday = date.toISOString().slice(0, 10);
+    const week = person => officedays.weekStatusAsync(org_id, person, monday);
+    const setup = await week(bob);
+    const {desks, capacity} = setup.office;
+    const a = desks.find(d => d.label == "A"), b = desks.find(d => d.label == "B");
+    _check("only the administrator can manage the configured desks", setup.can_configure && !(await week(alice)).can_configure);
+    _check("facilities and availability are returned for each desk",
+        a.facilities == "Monitor" && b.facilities == "Standing desk" && a.available.includes(monday));
+    _check("capacity is computed from configured desks", capacity[monday].total == 2 && capacity[monday].available == 2);
+
+    const request = person_id => ({org_id, person_id, status_date: monday});
+    const book = (person, desk, extra) => officedays.bookDeskAsync({...request(person), desk_id: desk.desk_id, ...extra});
+    const results = await Promise.allSettled([book(alice, a), book(carol, a)]);
+    _check("two simultaneous bookings yield one reservation", results.filter(r => r.status == "fulfilled").length == 1);
+    const [winner, other] = results[0].status == "fulfilled" ? [alice, carol] : [carol, alice];
+    const taken = await week(winner), lost = await week(other);
+    _check("booking assigns Office and marks the desk taken", taken.office.bookings[monday]?.desk_id == a.desk_id &&
+        taken.people[0].statuses[monday]?.status == "office" && taken.my_days == 1 && taken.office.capacity[monday].available == 1);
+    _check("a failed booking leaves the caller's plan unchanged and keeps the other booking private",
+        !lost.office.bookings[monday] && !lost.people[0].statuses[monday] &&
+        !lost.office.desks.find(d => d.desk_id == a.desk_id).available.includes(monday));
+    await _checkThrows("cannot remove an occupied desk", () =>
+        officedays.configureOfficeAsync({...config, name: "Changed", desks: [config.desks[1]]}));
+    const preserved = (await week(winner)).office;
+    _check("failed reconfiguration preserves office, desks and reservations", preserved.name == config.name &&
+        preserved.desks.length == 2 && preserved.bookings[monday]?.desk_id == a.desk_id);
+    await book(other, b);
+    const full = await week(dave);
+    _check("a full day leaves other weekdays available", !full.office.capacity[monday].available &&
+        full.office.capacity[full.days[1]].available == 2);
+    await _checkThrows("a full desk cannot be booked again", () => book(dave, b));
+    await officedays.cancelDeskAsync(request(other));
+    _check("cancelling restores capacity", (await week(other)).office.capacity[monday].available == 1);
+    await book(other, b);
+    await officedays.setStatusAsync({...request(other), status: "home"});
+    const home = await week(other);
+    _check("switching to Home frees the desk", home.people[0].statuses[monday].status == "home" &&
+        home.office.capacity[monday].available == 1);
+    await book(other, b);
+    await _checkThrows("future reservations cannot be checked in", () => officedays.checkInAsync(request(winner)));
+
+    const originalNow = Date.now;
+    try {
+        Date.now = () => Date.parse(`${monday}T09:00:00Z`);
+        await officedays.checkInAsync(request(winner));
+        _check("a reservation is held until the office deadline", (await week(other)).office.bookings[monday]?.status == "reserved");
+        Date.now = () => Date.parse(`${monday}T10:31:00Z`);
+        const released = (await week(other)).office;
+        _check("a missed check-in releases only the unused desk", released.bookings[monday]?.status == "released" &&
+            released.capacity[monday].available == 1 && (await week(winner)).office.bookings[monday]?.status == "checked_in");
+        await _checkThrows("late bookings need explicit check-in", () => book(dave, b));
+        await book(dave, b, {check_in: true});
+        _check("the released desk can be reused with immediate check-in",
+            (await week(dave)).office.bookings[monday]?.status == "checked_in");
+    } finally { Date.now = originalNow; }
+}
+
 async function _buildWorld() {
     const stamp = Date.now();
     const org = await spine.createOrgAsync({name: `Office days test ${stamp}`, home_jurisdiction: "GB"});
@@ -127,13 +201,15 @@ async function _buildWorld() {
     await permissions.ensureBuiltinRolesAsync(org.org_id);
     const from = {granted_by: "system", valid_from: "2026-01-01"};
     for (const who of Object.keys(people)) await permissions.assignRoleAsync(org.org_id, people[who].person_id, "employee", from);
+    await permissions.assignRoleAsync(org.org_id, people.bob.person_id, "admin", from);
 
     return {org_id: org.org_id, stamp, ...Object.fromEntries(Object.entries(people).map(([k, v]) => [k, v.person_id]))};
 }
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["office_day_status", "role_capability", "role", "capability_grant", "employment"])
+    for (const table of ["office_booking", "office_desk", "office_config", "office_day_status",
+            "role_capability", "role", "capability_grant", "employment"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
     for (const who of ["alice", "bob", "carol", "dave"])

@@ -21,3 +21,22 @@
 .od-chip.home { color: var(--t2); background: var(--raise); }
 .od-chip.office { color: var(--mint); background: var(--mint-w); }
 .od-chip.elsewhere { color: var(--iris); background: var(--iris-w); }
+
+.od-stats, .od-desks, .od-dates { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(145px,100%),1fr)); }
+.od-stats b { display: block; font-size: 19px; margin-top: 4px; }
+.od-schedule { overflow: auto; }
+.od-schedule .od-grid { min-width: 650px; }
+.od-schedule .od-chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.od-dates { grid-template-columns: repeat(5,minmax(0,1fr)); margin: 12px 0; }
+.od-dates .btn { height: auto; min-height: 54px; padding: 6px; display: flex; flex-direction: column; white-space: normal; gap: 5px; }
+.od-dates .btn[aria-pressed="true"] { color: var(--mint); background: var(--mint-w); border-color: currentColor; }
+.od-desks { grid-template-columns: repeat(auto-fit, minmax(min(270px,100%),1fr)); margin-top: 8px; }
+.od-desk { display: flex; gap: 6px; align-items: center; border: 1px solid var(--stroke); padding: 10px;
+    border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.od-inputs, .od-booking { gap: 8px; margin: 10px 0; font-size: 13px; }
+.od-inputs label { display: grid; gap: 5px; }
+.od summary { cursor: pointer; }
+@media (max-width: 620px) {
+    .od-dates { grid-template-columns: repeat(auto-fit,minmax(92px,1fr)); }
+    .od-desk { flex-wrap: wrap; }
+}

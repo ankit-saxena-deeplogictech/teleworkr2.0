@@ -1,15 +1,5 @@
 /**
- * E5 — office days, narrowed to status only. No desk/office entity exists
- * anywhere in this app, so desk booking, capacity, proximity and
- * auto-release aren't here — just home/office/elsewhere, per day, for you
- * and your cohort, and the co-location note when it's worth knowing.
- *
- * Structurally mirrors two existing screens rather than inventing a third
- * layout: calendar.mjs's week-grid/_mondayOf/±7-day paging for the date
- * axis, and team.mjs's per-person-row/status-chip idiom for the people
- * axis — neither alone is the person × day grid this needs, so it's a
- * composite of both, not a new pattern either leaves out.
- *
+ * E5 — weekly locations, office capacity and personal desk reservations.
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
  */
@@ -28,30 +18,48 @@ let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
-    state = {root, weekStart: _mondayOf(new Date().toISOString().substring(0, 10)), editingDate: null};
+    const now = new Date();
+    const today = new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+    state = {root, weekStart: _mondayOf(today), today, editingDate: null};
     await _view();
 }
 
 async function _view() {
     const root = state.root;
     root.innerHTML = `<div class="page od">${states.loading({rows: 5})}</div>`;
-    const data = await _rest("week_status", {week_start: state.weekStart});
-    if (!data) return;
-    _render(root, data);
+    const loading = root.firstElementChild;
+    try {
+        const data = await _rest("week_status", {week_start: state.weekStart});
+        if (!loading.isConnected) return;
+        const today = data.office?.today || state.today;
+        if (!data.days.includes(state.date)) state.date = data.days.includes(today) ? today : data.days[0];
+        _render(root, data);
+    } catch (err) {
+        if (!root.isConnected || !root.querySelector(".od")) return;
+        root.innerHTML = states.error({title: "Couldn't load Office days", what: err.message});
+        states.bind(root, {retry: _view});
+    }
 }
 
 function _render(root, data) {
     root.innerHTML = `<div class="page od">
         <div class="od-head">
-            <button class="btn sm" data-od="prev">‹</button>
+            <button class="btn sm" aria-label="Previous week" data-od="prev">‹</button>
             <div class="grow od-week">
                 <div class="up t3">Office days</div>
                 <div class="sm t2">${_dateRange(state.weekStart)}</div>
             </div>
-            <button class="btn sm" data-od="next">›</button>
+            <button class="btn sm" aria-label="Next week" data-od="next">›</button>
         </div>
 
-        <div class="tr-card">
+        <div class="od-stats">
+            <div class="tr-card"><span class="up t3">Your office days</span><b>${data.my_days} / ${data.days.length}</b></div>
+            <div class="tr-card"><span class="up t3">Team average</span><b>${Number(data.team_average).toFixed(1)} days</b></div>
+            <div class="tr-card"><span class="up t3">Desks free · ${_shortDate(state.date)}</span>
+                <b>${data.office ? data.office.capacity[state.date].available + " / " + data.office.capacity[state.date].total : "—"}</b></div>
+        </div>
+        <div class="tr-card od-schedule">
+            <div class="sm t2">Select a day in your row to set your work location.</div>
             <div class="od-grid od-header">
                 <span></span>
                 ${data.days.map(d => `<span class="t3 xs up">${_shortDate(d)}</span>`).join("")}
@@ -61,12 +69,15 @@ function _render(root, data) {
 
         ${state.editingDate ? _editPanelHtml(data) : ""}
 
+        ${_deskPanel(data)}
+        ${data.can_configure ? _officeSetup(data.office) : ""}
         ${data.co_location.length ? `<div class="tr-panel" style="margin-top:10px">
-            ${data.co_location.map(c => `<p class="sm">You and ${states.esc(c.with.join(", "))} are both in the
+            ${data.co_location.map(c => `<p class="sm">You and ${states.esc(c.with.join(", "))} are in the
                 office on ${states.esc(_shortDate(c.date))}.</p>`).join("")}
         </div>` : ""}
     </div>`;
     _wire(root, data);
+    _wireDesks(root, data);
 }
 
 function _personRowHtml(person, days) {
@@ -81,13 +92,15 @@ function _cellHtml(person, date) {
     const chip = entry ? `<span class="od-chip ${entry.status}">${STATUS_LABELS[entry.status]}${
         entry.location ? ` · ${states.esc(entry.location)}` : ""}</span>` : `<span class="t3 xs">—</span>`;
     if (!person.is_self) return `<span class="od-cell">${chip}</span>`;
-    return `<button class="od-cell od-cell-self" data-od="cell" data-date="${states.esc(date)}">${chip}</button>`;
+    return `<button class="od-cell od-cell-self" data-od="cell" aria-label="Edit ${_shortDate(date)}" data-date="${states.esc(date)}">${chip}</button>`;
 }
 
 function _editPanelHtml(data) {
     const entry = data.people[0].statuses[state.editingDate];
+    const booking = data.office?.bookings[state.editingDate];
     return `<div class="tr-panel" style="margin-top:10px">
         <div class="up t3">${states.esc(_shortDate(state.editingDate))}</div>
+        ${booking && booking.status != "released" ? '<p class="sm">Changing to Home or Elsewhere releases your desk.</p>' : ""}
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <select class="inp" id="od-status">
                 ${["home", "office", "elsewhere"].map(s => `<option value="${s}"${entry?.status == s ? " selected" : ""}>${STATUS_LABELS[s]}</option>`).join("")}
@@ -99,20 +112,126 @@ function _editPanelHtml(data) {
     </div>`;
 }
 
+function _deskPanel(data) {
+    const office = data.office;
+    if (!office) return `<div class="tr-card"><b>No office configured</b>
+        <p class="sm t2">You can still set your location for each day. Desk booking needs an office and desk list.</p></div>`;
+    const date = state.date;
+    const capacity = office.capacity[date], mine = office.bookings[date];
+    const active = mine && mine.status != "released";
+    return `<div class="tr-card">
+        <div class="row wrap"><b>${states.esc(office.name)}</b>
+            <span class="sm t2">${states.esc(office.timezone)}${office.release_time ?
+                " · Check in by " + states.esc(office.release_time) + " or your desk will be released." : ""}</span></div>
+        <div class="od-dates">${data.days.map(d => {
+            const day = office.capacity[d];
+            return `<button class="btn" data-od="date" data-date="${d}" aria-pressed="${date == d}">
+                ${_shortDate(d)}<b>${day.available ? day.available + " / " + day.total + " free" : "At capacity"}</b></button>`;
+        }).join("")}</div>
+        ${mine ? `<div class="row wrap od-booking"><b>Desk ${states.esc(mine.label)}</b>
+            ${mine.status == "released" ? "Automatically released" : mine.status == "checked_in" ? "Checked in" : "Reserved"}
+            ${active && capacity.bookable ? `
+                ${capacity.can_check_in && mine.status == "reserved" ? '<button class="btn pri" data-od="check_in">Check in</button>' : ""}
+                <button class="btn" data-od="cancel_desk">Cancel booking</button>` : ""}</div>` : ""}
+        <div class="row wrap"><strong class="sm">${_shortDate(date)} · Desks</strong>
+            <span class="sm t2">${!capacity.bookable ? "Past date" : !capacity.available ?
+                "Office at capacity" : capacity.requires_check_in ? "Book only if you are at the office now." :
+                "Booking sets your location to Office."}</span></div>
+        <div class="od-desks">${office.desks.map(desk => {
+            const free = desk.available.includes(date);
+            return `<div class="od-desk"><div class="grow"><b>${states.esc(desk.label)}</b>
+                <div class="sm t2">${states.esc(desk.facilities || "No facilities listed")}</div></div>
+                ${free && capacity.bookable && !active ?
+                    `<button class="btn pri" data-od="book_desk" data-id="${states.esc(desk.desk_id)}">
+                        ${capacity.requires_check_in ? "Book and check in" : "Book desk"}</button>` :
+                    `<span class="sm">${free ? "Available" : active && desk.desk_id == mine.desk_id ? "Your desk" : "Booked"}</span>`}
+            </div>`;
+        }).join("")}</div>
+    </div>`;
+}
+
+function _deskInputs(desk = {}) {
+    return `<div class="row wrap od-inputs">
+        <input class="inp" required placeholder="Desk label" aria-label="Desk label" value="${states.esc(desk.label || "")}">
+        <input class="inp grow" placeholder="Facilities" aria-label="Facilities" value="${states.esc(desk.facilities || "")}">
+        <button type="button" class="btn" data-od="remove">Remove</button></div>`;
+}
+
+function _officeSetup(office) {
+    return `<details class="tr-card"><summary>Configure office</summary><form id="od-setup">
+        <div class="row wrap od-inputs">
+            <label>Office name <input class="inp" name="office" required value="${states.esc(office?.name || "")}"></label>
+            <label>Time zone <input class="inp" name="timezone" required value="${states.esc(office?.timezone ||
+                Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label>
+            <label>Release unclaimed desks at <input class="inp" type="time" name="release" value="${states.esc(office?.release_time || "")}"></label>
+        </div>
+        <p class="sm t2">Leave the time blank to disable automatic release. Keep existing desk labels to preserve reservations.</p>
+        <div id="od-desks">${(office?.desks || [{}]).map(_deskInputs).join("")}</div>
+        <div class="row od-inputs"><button type="button" class="btn" data-od="add">Add desk</button>
+            <button class="btn pri" type="submit">Save office</button></div></form></details>`;
+}
+
+function _wireDesks(root, data) {
+    const form = root.querySelector("#od-setup");
+    form?.addEventListener("click", event => {
+        const action = event.target.dataset.od;
+        if (action == "add") form.querySelector("#od-desks").insertAdjacentHTML("beforeend", _deskInputs());
+        if (action == "remove") event.target.parentElement.remove();
+    });
+    form?.addEventListener("submit", async event => {
+        event.preventDefault();
+        const desks = [...form.querySelectorAll("#od-desks .od-inputs")].map(row => {
+            const [label, facilities] = row.querySelectorAll("input");
+            return {label: label.value.trim(), facilities: facilities.value.trim()};
+        });
+        if (!desks.length) return states.toast({message: "Add at least one desk."});
+        await _save(root, "configure_office", {name: form.elements.office.value.trim(), timezone: form.elements.timezone.value.trim(),
+            release_time: form.elements.release.value || null, desks});
+    });
+    for (const button of root.querySelectorAll('[data-od="date"]')) button.onclick = () => {
+        state.date = button.dataset.date;
+        _render(root, data);
+    };
+    for (const button of root.querySelectorAll('[data-od="book_desk"],[data-od="cancel_desk"],[data-od="check_in"]'))
+        button.onclick = () => _save(root, button.dataset.od, {status_date: state.date, desk_id: button.dataset.id,
+            check_in: data.office.capacity[state.date].requires_check_in});
+}
+
+async function _save(root, op, payload) {
+    const screen = root.querySelector(".od");
+    if (screen.inert) return;
+    screen.inert = true;
+    try {
+        await _rest(op, payload);
+        if (!screen.isConnected) return;
+        states.toast({message: "Saved."});
+        state.editingDate = null;
+        await _view();
+    } catch (err) {
+        if (!screen.isConnected) return;
+        screen.inert = false;
+        states.toast({message: err.message, ms: 8000});
+        if (op == "book_desk" || op == "check_in") await _view();
+    }
+}
+
 function _wire(root, data) {
     root.querySelector("[data-od=\"prev\"]").addEventListener("click", _ => _shift(-7));
     root.querySelector("[data-od=\"next\"]").addEventListener("click", _ => _shift(7));
     for (const cell of root.querySelectorAll("[data-od=\"cell\"]")) cell.addEventListener("click", _ => {
-        state.editingDate = cell.getAttribute("data-date"); _render(root, data);
+        state.date = state.editingDate = cell.getAttribute("data-date"); _render(root, data);
     });
     root.querySelector("[data-od=\"cancel-edit\"]")?.addEventListener("click", _ => {
         state.editingDate = null; _render(root, data);
     });
+    root.querySelector("#od-status")?.addEventListener("change", () => {
+        const location = root.querySelector("#od-location");
+        if (location.value == data.office?.name) location.value = "";
+    });
     root.querySelector("[data-od=\"save\"]")?.addEventListener("click", async _ => {
         const status = root.querySelector("#od-status").value;
-        const location = root.querySelector("#od-location").value.trim() || undefined;
-        const result = await _rest("set_status", {status_date: state.editingDate, status, location});
-        if (result) {states.toast({message: "Saved."}); state.editingDate = null; await _view();}
+        const location = root.querySelector("#od-location").value.trim() || null;
+        await _save(root, "set_status", {status_date: state.editingDate, status, location});
     });
 }
 
@@ -135,19 +254,15 @@ const _dateFor = (weekStart, i) => {
     return d.toISOString().substring(0, 10);
 };
 const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {day: "numeric", month: "short"});
+    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {timeZone: "UTC", day: "numeric", month: "short"});
     return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 4))}`;
 };
-const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {weekday: "short", day: "numeric"});
+const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {timeZone: "UTC", weekday: "short", day: "numeric"});
 
 async function _rest(op, extra = {}) {
-    let response;
-    try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API}`, "GET", {op, ..._me(), ...extra}, true);
-    } catch (err) {response = null; LOG.error(`Office days op ${op} failed: ${err}`);}
-    if (!response?.result) {
-        states.toast({message: response?.reason || "The office-days service did not respond.", ms: 8000});
-        return null;
-    }
+    const read = op == "week_status";
+    const response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/" + API + (read ? "" : "post"),
+        type: read ? "GET" : "POST", req: {op, ..._me(), ...extra}, sendToken: true, sendErrResp: true, timeout: 20000});
+    if (!response?.result) throw new Error(response?.reason || "The office service did not respond. Please try again.");
     return response;
 }
