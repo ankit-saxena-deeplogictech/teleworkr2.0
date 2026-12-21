@@ -78,6 +78,11 @@ async function _notifyAsync(meeting, recipient_person_id, category) {
     } catch (err) {LOG.error(`Could not raise ${category} for ${meeting_id}: ${err}`);}
 }
 
+// Only the meeting attendees receive a conference URL. Keep it out of
+// meeting titles, public availability projections and push payloads.
+const CALENDAR_EVENTS = `SELECT m.*, p.meeting_url FROM meeting m LEFT JOIN panel_assignment p
+    ON p.org_id=m.org_id AND p.meeting_id=m.meeting_id WHERE m.org_id=?`;
+
 /**
  * Cancels a meeting. Only the owner may cancel it.
  * @param {object} request {org_id, meeting_id, actor_person_id}
@@ -85,8 +90,9 @@ async function _notifyAsync(meeting, recipient_person_id, category) {
 exports.cancelAsync = async function(request) {
     const {org_id, meeting_id, actor_person_id} = request;
     const rows = await dblayer.getQueryOrThrow(
-        "SELECT * FROM meeting WHERE org_id=? AND meeting_id=?", [org_id, meeting_id]);
+        CALENDAR_EVENTS + " AND m.meeting_id=?", [org_id, meeting_id]);
     if (!rows.length) throw new Error("No such meeting.");
+    if (rows[0].meeting_url) throw new Error("Cancel this interview from Recruitment.");
     if (rows[0].owner_person_id != actor_person_id) throw new Error("Only the owner can cancel this meeting.");
 
     await dblayer.runCmdOrThrow(
@@ -98,7 +104,7 @@ exports.cancelAsync = async function(request) {
 /** Telemeet includes meetings in progress, even when they began on the previous day. */
 exports.upcomingAsync = async function(org_id, person_id) {
     const rows = await dblayer.getQueryOrThrow(
-        "SELECT * FROM meeting WHERE org_id=? AND status=? AND ends_at>? ORDER BY starts_at",
+        CALENDAR_EVENTS + " AND m.status=? AND ends_at>? ORDER BY starts_at",
         [org_id, STATUSES.SCHEDULED, _now()]);
     return _forParticipant(rows, person_id);
 }
@@ -120,7 +126,7 @@ exports.upcomingAsync = async function(org_id, person_id) {
 exports.forRangeAsync = async function(org_id, person_id, from_date, to_date) {
     const from = _dayBounds(from_date).from, to = _dayBounds(to_date).to;
     const rows = await dblayer.getQueryOrThrow(
-        `SELECT * FROM meeting WHERE org_id=? AND status=? AND starts_at >= ? AND starts_at < ?
+        CALENDAR_EVENTS + ` AND m.status=? AND starts_at >= ? AND starts_at < ?
             ORDER BY starts_at ASC`,
         [org_id, STATUSES.SCHEDULED, from, to]);
     return _forParticipant(rows, person_id);

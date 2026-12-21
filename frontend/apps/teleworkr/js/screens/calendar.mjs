@@ -160,9 +160,10 @@ function _meetingRows(date) {
             <div class="sm grow"><b>${states.esc(m.title)}</b> · ${time}
                 ${m.agenda ? `<div class="sm t2 meet-agenda">Agenda · ${states.esc(m.agenda)}</div>` : ""}
                 ${m.room ? `<span class="cal-chip cal-live">Open · ${m.room.live_count} in the call now</span>` : ""}</div>
-            ${canJoin ? `<button class="btn sm" data-meet="join" ${m.room ? `data-room="${states.esc(m.room.room_id)}"` :
+            ${m.meeting_url ? `<a class="btn sm" href="${states.esc(m.meeting_url)}" target="_blank" rel="noopener noreferrer">Join interview</a>` :
+                canJoin ? `<button class="btn sm" data-meet="join" ${m.room ? `data-room="${states.esc(m.room.room_id)}"` :
                 `data-id="${states.esc(m.meeting_id)}"`}>Join call</button>` : ""}
-            ${m.is_owner ? `<button class="btn sm" data-meet="cancel" data-id="${states.esc(m.meeting_id)}">Cancel</button>` : ""}
+            ${m.is_owner && !m.meeting_url ? `<button class="btn sm" data-meet="cancel" data-id="${states.esc(m.meeting_id)}">Cancel</button>` : ""}
         </div>`;
     }).join("");
     return error + rows || '<div class="sm t3">No meetings scheduled.</div>';

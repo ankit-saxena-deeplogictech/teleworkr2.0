@@ -1,3 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<meta name="referrer" content="no-referrer">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+
+	<link href="./img/favicon.svg" rel="icon" type="image/svg+xml">
+	<link rel="stylesheet" href="./css/tokens.css">
+	<link rel="stylesheet" href="./css/states.css">
+	<link rel="stylesheet" href="./css/training.css">
+
 <style>
 /*
  * K9 — the candidate portal. A standalone page outside the login-gated
@@ -27,35 +39,24 @@ div.portal-wrap {
 
 div.portal-hero .mark { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 div.portal-hero .mark img { height: 28px; }
-div.portal-hero .mark span { font-family: var(--f-display); font-weight: 600; font-size: 13px; }
 div.portal-hero h1 {
 	font-family: var(--f-display); font-size: clamp(22px, 4vw, 30px);
 	font-weight: 600; letter-spacing: -.02em; margin: 0 0 4px;
 }
+
+#portal-root { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
+#portal-root > * { min-width: 0; margin: 0; }
+#portal-root .inp { max-width: 100%; }
+#portal-root a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+@media (max-width: 560px) {
+    div.portal-wrap { padding: 1.6em 1em 3em; }
+    #portal-root .row { flex-wrap: wrap; }
+    #portal-root :is(#pt-tz, #pt-avail) { width: 100%; }
+}
 </style>
-{{{APP_CONSTANTS.MOBILE_MEDIA_QUERY_PORTRAIT_START}}}
-	div.portal-wrap { padding: 1.6em 1em 3em; }
-{{{APP_CONSTANTS.MOBILE_MEDIA_QUERY_PORTRAIT_END}}}
-
-<!doctype html>
-<html>
-<head>
-	<meta charset="UTF-8">
-	<meta name="viewport" content="width=device-width, initial-scale=1">
-
-	<link href="./img/favicon.svg" rel="icon" type="image/svg+xml">
-	<link rel="preconnect" href="https://fonts.googleapis.com">
-	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="./css/tokens.css">
-	<link rel="stylesheet" href="./css/states.css">
-	<link rel="stylesheet" href="./css/training.css">
-
 	<title>Your application</title>
 
 	<script type="module">
-	import {APP_CONSTANTS as RAW_CONSTANTS} from "./js/constants.mjs";
-	window.APP_CONSTANTS = window.APP_CONSTANTS || RAW_CONSTANTS;
 	import {render} from "./js/portal.mjs";
 	render(document.getElementById("portal-root"));
 	</script>
@@ -64,7 +65,7 @@ div.portal-hero h1 {
 <body>
 <div class="portal-wrap">
 	<div class="portal-hero">
-		<div class="mark"><img src="./img/logo.svg" alt=""><span>TeleWorkr <span class="t3">by Tekmonks</span></span></div>
+		<div class="mark"><img src="./img/logo.svg" alt="Teleworkr"></div>
 	</div>
 	<div id="portal-root"></div>
 </div>

@@ -178,7 +178,8 @@ function _lobbyRow(meeting, room) {
         const start = _meetingDate.format(meeting.starts_at*1000), end = _meetingDate.format(meeting.ends_at*1000);
         time = `${start} · ${locale.formatTime(meeting.starts_at)} – ${start == end ? "" : end + " · "}${locale.formatTime(meeting.ends_at)}`;
     } else time = `Started by ${states.esc(room.owner_name)} · ${locale.formatTime(room.created_at)}`;
-    const action = room ? `<button class="btn pri" data-join="${states.esc(room.room_id)}">${room.in_it ? "Rejoin" : "Join"}</button>` :
+    const action = meeting?.meeting_url ? `<a class="btn pri" href="${states.esc(meeting.meeting_url)}"
+        target="_blank" rel="noopener noreferrer">Join interview</a>` : room ? `<button class="btn pri" data-join="${states.esc(room.room_id)}">${room.in_it ? "Rejoin" : "Join"}</button>` :
         ids.length >= 2 && ids.length <= 6 ? `<button class="btn" data-start-meeting="${states.esc(meeting.meeting_id)}">Join call</button>` :
         '<span class="sm t3">Calls support 2–6 people</span>';
     return `<div class="tr-track-row tmt-listing"${meeting ? ` data-meeting="${states.esc(meeting.meeting_id)}"` : ""}>

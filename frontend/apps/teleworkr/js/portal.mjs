@@ -4,20 +4,18 @@
  * other screen uses, since this page sits outside the login-gated shell
  * entirely and loads them standalone (see portal.html).
  *
- * Sign-out and containment aside, this is the one other place in the app
- * where "the record it left" is the whole story — reschedule/withdraw/
- * availability/consent here are recorded, never dispatched anywhere;
- * this app sends no email, so the recruiter still copies and sends the
- * link, and a rejection message is read here, never emailed out.
+ * Scheduling uses only the application bound to the portal token. The
+ * employee roster and internal availability details stay in the pipeline.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
  */
 
-import {apiman} from "./apiclient.mjs";
+import {APP_CONSTANTS} from "./constants.mjs";
 import {states} from "./states.mjs";
+import {joinLink, localZone, meetingUrl, safeZone, slotEpoch, slotText} from "./interview.mjs";
 
-const API = "portal";
+const API = "portalpost";
 const token = new URL(window.location.href).searchParams.get("token");
 
 let state = null;
@@ -38,17 +36,21 @@ async function _view() {
     root.innerHTML = states.loading({rows: 4});
     const [status, myRecord, accessLog, diversityData] = await Promise.all(
         [_rest("status"), _rest("my_record"), _rest("access_log"), _rest("diversity")]);
-    if (!status || !myRecord || !accessLog || !diversityData) return;
+    if (!status || !myRecord || !accessLog || !diversityData) {
+        root.innerHTML = states.error({title: "Couldn’t open this application",
+            what: "Check your connection and try again. If the link has been revoked, ask your recruiter for a new one."});
+        states.bind(root, {retry: _view});
+        return;
+    }
     _render(root, status, myRecord, accessLog, diversityData);
 }
 
 function _render(root, status, myRecord, accessLog, diversityData) {
-    const {candidate, requisition, pipeline, next_round, terminal, consent_retain, deletion_status} = status;
+    const {candidate, requisition, pipeline, slot_offers, terminal, consent_retain, deletion_status} = status;
     root.innerHTML = `
         <div class="portal-hero">
             <h1>${states.esc(requisition?.title || "Your application")}</h1>
-            <p class="sm t3">Hi ${states.esc(candidate.full_name)} — here's where things stand. The whole process, up
-                front, no waiting to hear back.</p>
+            <p class="sm t3">Applicant · ${states.esc(candidate.full_name)}</p>
         </div>
 
         <div class="tr-card">
@@ -64,7 +66,8 @@ function _render(root, status, myRecord, accessLog, diversityData) {
         </div>
 
         ${terminal ? _terminalHtml(terminal, consent_retain) : ""}
-        ${!terminal && next_round ? _nextRoundHtml(next_round) : ""}
+        ${!terminal ? (slot_offers || []).map(offer => _offerHtml(offer, candidate)).join("") : ""}
+        ${!terminal ? _interviews(status).map(round => _nextRoundHtml(round, candidate)).join("") : ""}
         ${!terminal ? _availabilityHtml(candidate) : ""}
         ${!terminal ? `<div class="tr-card">
             <div class="up t3">Withdraw</div>
@@ -109,32 +112,130 @@ function _terminalHtml(terminal, consent_retain) {
     </div>`;
 }
 
-function _nextRoundHtml(round) {
-    const start = new Date(round.scheduled_start*1000), end = new Date(round.scheduled_end*1000);
-    return `<div class="tr-card">
-        <div class="up t3">Next — ${states.esc(round.round_title)}</div>
-        <p class="sm">${start.toLocaleDateString()} · ${start.toLocaleTimeString()} – ${end.toLocaleTimeString()}
-            ${round.timezone_base ? ` (${states.esc(round.timezone_base)})` : ""}</p>
-        <p class="sm t3">With ${round.interviewers.map(i => states.esc(i.name)).join(", ") || "the panel"}</p>
-        <div class="row wrap" style="gap:6px;margin-top:6px">
+function _zone(candidate, row) {
+    return safeZone(candidate.timezone) || safeZone(row.timezone_base) || localZone();
+}
+
+function _offerHtml(offer, candidate) {
+    const zone = _zone(candidate, offer);
+    const slots = offer.slots.filter(slot => slot.scheduled_start > Date.now()/1000);
+    return `<fieldset class="tr-card" data-offer="${states.esc(offer.offer_id)}">
+        <h3>Choose an interview time · ${states.esc(offer.round_title)}</h3>
+        ${slots.length ? `<p class="sm t2">Times in ${states.esc(zone)}. Choose one to confirm your interview.</p>
+            ${slots.map(s => `<label class="sm row"><input type="radio" name="${states.esc(offer.offer_id)}"
+                value="${s.scheduled_start}">${states.esc(slotText(s, zone))}</label>`).join("")}
+            <div><button class="btn pri" data-pt="choose-slot" disabled>Confirm interview</button></div>` :
+            '<p class="sm t2">These times have passed. Ask your recruiter for new options.</p>'}
+        <div class="sm" data-pt-status role="status"></div>
+    </fieldset>`;
+}
+
+function _interviews(status) {
+    return status.scheduled_rounds || (status.next_round ? [status.next_round] : []);
+}
+
+function _nextRoundHtml(round, candidate) {
+    const zone = _zone(candidate, round);
+    const future = round.scheduled_start > Date.now()/1000;
+    const minutes = (round.scheduled_end - round.scheduled_start)/60;
+    return `<fieldset class="tr-card" data-interview="${states.esc(round.panel_assignment_id)}">
+        <h3>${states.esc(round.round_title)}</h3>
+        <b class="sm">${states.esc(slotText(round, zone))}</b>
+        <p class="sm t2">With ${round.interviewers.map(i => states.esc(i.name)).join(", ") || "the panel"}</p>
+        <div class="row wrap">
+            ${joinLink(round.meeting_url)}
             <button class="btn sm" data-pt="ics">Add to calendar</button>
-            ${round.candidate_reschedule_count < 2 ? `<button class="btn sm" data-pt="reschedule-open">Reschedule</button>` :
-                `<span class="sm t3">Already rescheduled twice through this link — contact your recruiter to move it again.</span>`}
         </div>
-        <div id="pt-reschedule-form" style="display:none;margin-top:8px" class="row wrap">
-            <input class="inp" type="datetime-local" id="pt-resched-start">
-            <input class="inp" type="datetime-local" id="pt-resched-end">
+        ${future ? `<div class="row wrap">
+            ${!round.meeting_url ? '<span class="sm t2">Contact your recruiter for a meeting link or a new time.</span>' :
+                round.candidate_reschedule_count < 2 ? '<button class="btn sm" data-pt="reschedule-open">Reschedule</button>' :
+                '<span class="sm t2">Already rescheduled twice. Contact your recruiter to move it again.</span>'}
+            <button class="btn sm" data-pt="cancel-open">Cancel interview</button>
+        </div>
+        <div data-pt-reschedule hidden>
+            <label class="sm">New start · ${states.esc(zone)} · ${minutes} min
+                <input class="inp" type="datetime-local" data-pt-start required></label>
             <button class="btn sm pri" data-pt="do-reschedule">Confirm new time</button>
         </div>
-    </div>`;
+        <div data-pt-cancel hidden>
+            <label class="sm">Reason for cancellation<input class="inp" data-pt-reason required></label>
+            <button class="btn sm danger" data-pt="cancel-panel">Cancel this interview</button>
+        </div>` : ""}
+        <div class="sm" data-pt-status role="status"></div>
+    </fieldset>`;
+}
+
+function _wireInterviews(root, status) {
+    async function send(card, op, payload, message) {
+        if (!card.isConnected || card.disabled) return;
+        card.disabled = true;
+        const info = card.querySelector("[data-pt-status]");
+        info.textContent = "Checking…";
+        const result = await _rest(op, payload);
+        if (!card.isConnected) return;
+        if (!result) {
+            card.disabled = false;
+            info.innerHTML = 'The change could not be confirmed. <button class="btn sm">Refresh interviews</button>';
+            info.querySelector("button").onclick = _view;
+            return;
+        }
+        states.toast({message});
+        await _view();
+    }
+    for (const card of root.querySelectorAll("[data-offer]")) {
+        const button = card.querySelector('[data-pt="choose-slot"]');
+        if (!button) continue;
+        card.onchange = () => {button.disabled = !card.querySelector("input:checked");};
+        button.onclick = () => {
+            const scheduled_start = Number(card.querySelector("input:checked")?.value);
+            if (scheduled_start) send(card, "choose_slot", {offer_id: card.dataset.offer, scheduled_start},
+                "Interview confirmed. Add it to your calendar below.");
+        };
+    }
+    const rounds = _interviews(status);
+    for (const card of root.querySelectorAll("[data-interview]")) {
+        const panel_assignment_id = card.dataset.interview;
+        const round = rounds.find(r => r.panel_assignment_id == panel_assignment_id);
+        const $ = selector => card.querySelector(selector);
+        $('[data-pt="ics"]').onclick = () => _downloadIcs(round);
+        if (!$("[data-pt-reschedule]")) continue;
+        const move = $("[data-pt-reschedule]"), cancel = $("[data-pt-cancel]");
+        $('[data-pt="reschedule-open"]')?.addEventListener("click", () => {
+            move.hidden = !move.hidden;
+            cancel.hidden = true;
+        });
+        $('[data-pt="cancel-open"]').onclick = () => {
+            cancel.hidden = !cancel.hidden;
+            move.hidden = true;
+        };
+        $('[data-pt="do-reschedule"]').onclick = () => {
+            const field = $("[data-pt-start]");
+            if (!field.reportValidity()) return;
+            const [date, time] = field.value.split("T");
+            const scheduled_start = slotEpoch(date, time, _zone(status.candidate, round));
+            if (!scheduled_start || scheduled_start <= Date.now()/1000 || scheduled_start == round.scheduled_start) {
+                $("[data-pt-status]").textContent = "Choose a different future time outside the daylight-saving change.";
+                return;
+            }
+            const scheduled_end = scheduled_start + (round.scheduled_end - round.scheduled_start);
+            send(card, "reschedule", {panel_assignment_id, scheduled_start, scheduled_end}, "Interview rescheduled.");
+        };
+        $('[data-pt="cancel-panel"]').onclick = async () => {
+            const field = $("[data-pt-reason]"), reason = field.value.trim();
+            if (!reason) {field.value = ""; field.reportValidity(); return;}
+            if (await states.confirmAction({title: "Cancel this interview?", body: "Your application will stay active.",
+                cancelLabel: "Keep interview", confirmLabel: "Cancel interview"}))
+                await send(card, "cancel_panel", {panel_assignment_id, reason}, "Interview cancelled. Your application is still active.");
+        };
+    }
 }
 
 function _availabilityHtml(candidate) {
     return `<div class="tr-card">
         <div class="up t3">Your availability</div>
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="pt-tz" placeholder="Timezone, e.g. Asia/Kolkata" value="${states.esc(candidate.timezone || "")}">
-            <input class="inp grow" id="pt-avail" placeholder="When you're generally free" value="${states.esc(candidate.availability_notes || "")}">
+            <input class="inp" id="pt-tz" aria-label="Time zone" placeholder="Timezone, e.g. Asia/Kolkata" value="${states.esc(candidate.timezone || "")}">
+            <input class="inp grow" id="pt-avail" aria-label="Availability" placeholder="When you're generally free" value="${states.esc(candidate.availability_notes || "")}">
             <button class="btn sm" data-pt="save-availability">Save</button>
         </div>
     </div>`;
@@ -248,17 +349,7 @@ function _wire(root, status, myRecord, accessLog, diversityData) {
         const result = await _rest("withdraw", {});
         if (result) {states.toast({message: "Withdrawn."}); await _view();}
     });
-    root.querySelector("[data-pt=\"ics\"]")?.addEventListener("click", _ => _downloadIcs(status.next_round));
-    root.querySelector("[data-pt=\"reschedule-open\"]")?.addEventListener("click", _ => {
-        root.querySelector("#pt-reschedule-form").style.display = "";
-    });
-    root.querySelector("[data-pt=\"do-reschedule\"]")?.addEventListener("click", async _ => {
-        const startVal = root.querySelector("#pt-resched-start").value, endVal = root.querySelector("#pt-resched-end").value;
-        if (!startVal || !endVal) {states.toast({message: "Pick both a start and an end time."}); return;}
-        const scheduled_start = Math.floor(new Date(startVal).getTime()/1000), scheduled_end = Math.floor(new Date(endVal).getTime()/1000);
-        const result = await _rest("reschedule", {panel_assignment_id: status.next_round.panel_assignment_id, scheduled_start, scheduled_end});
-        if (result) {states.toast({message: "Rescheduled."}); await _view();}
-    });
+    _wireInterviews(root, status);
 
     root.querySelector("[data-pt=\"edit-record-open\"]")?.addEventListener("click", _ => {
         state.editingRecord = true; _render(root, status, myRecord, accessLog, diversityData);
@@ -305,13 +396,29 @@ function _wire(root, status, myRecord, accessLog, diversityData) {
     });
 }
 
-/** No calendar/meeting integration exists anywhere in this app — a plain client-built .ics is the honest substitute. */
+/** Build a local calendar event. Never put the private portal URL in the file. */
 function _downloadIcs(round) {
-    const fmt = epochSeconds => new Date(epochSeconds*1000).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+    const fmt = seconds => new Date(seconds*1000).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
+    const escape = text => String(text).replace(/([\\;,])/g, "\\$1").replace(/\r\n?|\n/g, "\\n");
+    const encoder = new TextEncoder();
+    const fold = line => {
+        let text = "", bytes = 0;
+        for (const char of line) {
+            const size = encoder.encode(char).length;
+            if (bytes + size > 75) {text += "\r\n "; bytes = 1;}
+            text += char;
+            bytes += size;
+        }
+        return text;
+    };
+    const url = meetingUrl(round.meeting_url);
     const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//TeleWorkr//Candidate Portal//EN", "BEGIN:VEVENT",
-        `UID:${round.panel_assignment_id}@teleworkr`, `DTSTAMP:${fmt(Math.floor(Date.now()/1000))}`,
+        `UID:${escape(round.panel_assignment_id)}`, `DTSTAMP:${fmt(Date.now()/1000)}`,
         `DTSTART:${fmt(round.scheduled_start)}`, `DTEND:${fmt(round.scheduled_end)}`,
-        `SUMMARY:${round.round_title}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+        `SEQUENCE:${Number(round.calendar_sequence || 0)}`, `SUMMARY:${escape(round.round_title)}`,
+        ...(url ? [`URL:${url}`, `LOCATION:${escape(url)}`] : []),
+        "BEGIN:VALARM", "TRIGGER:-PT10M", "ACTION:DISPLAY", "DESCRIPTION:Interview reminder", "END:VALARM",
+        "END:VEVENT", "END:VCALENDAR", ""].map(fold).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([ics], {type: "text/calendar"}));
     link.download = "interview.ics"; link.click();
@@ -323,8 +430,13 @@ const _rest = (op, extra = {}) => _call(op, extra);
 async function _call(op, extra = {}) {
     let response;
     try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API}`, "GET", {op, token, ...extra}, false);
-    } catch (err) {response = null; LOG?.error?.(`portal op ${op} failed: ${err}`);}
+        // Public magic links have no employee boot, session, router or error logger.
+        const result = await fetch(`${APP_CONSTANTS.API_PATH}/${API}`, {method: "POST", credentials: "omit",
+            referrerPolicy: "no-referrer", cache: "no-store", signal: AbortSignal.timeout(30000),
+            headers: {"Content-Type": "application/json", [APP_CONSTANTS.KEY_HEADER]: APP_CONSTANTS.API_KEYS["*"]},
+            body: JSON.stringify({op, token, ...extra})});
+        if (result.ok) response = await result.json();
+    } catch {response = null;}
     if (!response?.result) {
         states.toast({message: response?.reason || "The portal service did not respond.", ms: 8000});
         return null;

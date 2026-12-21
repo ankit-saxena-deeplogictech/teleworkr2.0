@@ -41,12 +41,8 @@ exports.doService = async jsonReq => {
                     timezone: jsonReq.timezone, availability_notes: jsonReq.availability_notes});
                 return {...CONSTANTS.TRUE_RESULT, result};
             }
-            case "reschedule": {
-                const result = await recruitment.portalRescheduleAsync({token: jsonReq.token,
-                    panel_assignment_id: jsonReq.panel_assignment_id,
-                    scheduled_start: jsonReq.scheduled_start, scheduled_end: jsonReq.scheduled_end});
-                return {...CONSTANTS.TRUE_RESULT, ...result};
-            }
+            case "reschedule":
+                return require(`${TELEWORKR_CONSTANTS.APIDIR}/portalpost.js`).doService(jsonReq);
             case "set_consent": {
                 const result = await recruitment.portalSetConsentAsync({token: jsonReq.token, consent_retain: jsonReq.consent_retain});
                 return {...CONSTANTS.TRUE_RESULT, result};

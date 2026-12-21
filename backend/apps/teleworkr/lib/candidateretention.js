@@ -250,6 +250,13 @@ async function _eraseCandidateRowsAsync(exec, org_id, candidate_id, applicationI
             [org_id, org_id, ...applicationIds]);
         await exec.runCmd(`DELETE FROM offer_version WHERE org_id=? AND application_id IN (${placeholders})`,
             [org_id, ...applicationIds]);
+        await exec.runCmd(`DELETE FROM interview_delivery WHERE org_id=? AND application_id IN (${placeholders})`,
+            [org_id, ...applicationIds]);
+        await exec.runCmd(`DELETE FROM interview_slot_offer WHERE org_id=? AND application_id IN (${placeholders})`,
+            [org_id, ...applicationIds]);
+        await exec.runCmd(`DELETE FROM meeting WHERE org_id=? AND meeting_id IN
+            (SELECT meeting_id FROM panel_assignment WHERE org_id=? AND application_id IN (${placeholders}))`,
+            [org_id, org_id, ...applicationIds]);
         await exec.runCmd(`DELETE FROM panel_assignment WHERE org_id=? AND application_id IN (${placeholders})`,
             [org_id, ...applicationIds]);
         await exec.runCmd(`DELETE FROM scorecard WHERE org_id=? AND application_id IN (${placeholders})`,

@@ -1,5 +1,6 @@
 /** Meeting alerts shared by the shell, the bell and the opt-in push worker. */
 export const meetingCategories = {
+    interview_cancelled: {label: "Interview cancelled", mutable: true},
     meeting_scheduled: {label: "Meeting scheduled", mutable: true},
     meeting_starting: {label: "Meeting starting soon", mutable: true},
     meeting_started: {label: "Call started", mutable: true}

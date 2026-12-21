@@ -124,6 +124,8 @@ exports.createRoomAsync = async function(request) {
         const attendees = JSON.parse(meeting.attendees);
         if (!attendees.includes(actor_person_id)) throw new Error("You aren't an attendee of that meeting.");
 
+        if ((await dblayer.getQueryOrThrow("SELECT 1 FROM panel_assignment WHERE org_id=? AND meeting_id=?",
+            [org_id, request.meeting_id])).length) throw new Error("Use the interview link to join the candidate.");
         attendees.forEach(id => invitees.add(id));
         title = title || meeting.title;
     }

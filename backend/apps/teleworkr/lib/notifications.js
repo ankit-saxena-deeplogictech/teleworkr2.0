@@ -41,6 +41,8 @@ const CATALOGUE = Object.freeze({
         channels: ["in_app"], timing: "window_open", breaks_window: false, mutable: true},
     leave_decision: {label: "Leave decision on your request", reaches: "requester",
         channels: ["in_app", "email"], timing: "window_open", breaks_window: false, mutable: false},
+    interview_cancelled: {label: "Interview cancelled", reaches: "interviewers and scheduler",
+        channels: ["in_app", "digest"], timing: "immediate", breaks_window: false, mutable: true},
     meeting_scheduled: {label: "Meeting scheduled", reaches: "invitees", meeting: true,
         channels: ["push", "digest"], timing: "immediate", breaks_window: false, mutable: true},
     meeting_starting: {label: "Meeting starting soon", reaches: "attendees", meeting: true,

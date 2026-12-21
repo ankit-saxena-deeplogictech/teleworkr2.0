@@ -9,11 +9,8 @@
  * so a disabled control always carries the engine's own reason (K4/K7's
  * "never a greyed control with no explanation").
  *
- * K6 panel scheduling lives in the candidate drawer, per open round. The
- * availability strip is the calendar API's own E3 board (leave wired in),
- * drawn in the candidate's timezone by default — they are the one person
- * who can't see anyone else's calendar. The strip is a guide; the server
- * re-checks every slot against the same board and names each misfit.
+ * K6 scheduling is scoped to the open round of the selected application.
+ * See panels.mjs for the availability search, offers and booking controls.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
@@ -22,8 +19,9 @@
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {panelsHtml, wirePanels} from "./panels.mjs";
 
-const API = "recruitment", API_CALENDAR = "calendar";   // availability is the calendar API's E3 board, not ours
+const API = "recruitment", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 const _draftId = _ => Math.random().toString(36).slice(2, 10);
@@ -458,8 +456,9 @@ async function _doPublishWorkflow(root) {
 // ---------------------------------------------------------------------------
 
 async function _pipeline(root) {
+    const current = state.pipelineRequest = {};
     const requisitions = await _rest("requisitions");
-    if (!requisitions) return;
+    if (!requisitions || !root.isConnected || state.pipelineRequest != current) return;
     const approved = requisitions.requisitions.filter(r => r.status == "approved");
     if (!state.selectedRequisitionId && approved.length) state.selectedRequisitionId = approved[0].requisition_id;
 
@@ -472,7 +471,12 @@ async function _pipeline(root) {
     const [from_date, to_date] = _thisWeek();
     const [board, load] = await Promise.all([_rest("board", {requisition_id: state.selectedRequisitionId}),
         _rest("interviewer_load", {from_date, to_date})]);
-    if (!board) return;
+    if (!root.isConnected || state.pipelineRequest != current) return;
+    if (!board) {
+        root.innerHTML = states.error({title: "Couldn’t load the pipeline", what: "Refresh to try again."});
+        states.bind(root, {retry: () => _pipeline(root)});
+        return;
+    }
     _renderPipeline(root, board, approved, load);
 }
 
@@ -492,8 +496,9 @@ function _renderPipeline(root, board, approved, load) {
             ${board.columns.map(column => `<div class="tr-panel" style="flex:1;min-width:150px">
                 <div class="sm"><b>${states.esc(column.title)}</b></div>
                 <div class="sm t3">${column.cards.length}</div>
-                ${column.cards.map(card => `<div class="sm" style="padding:6px 0;cursor:pointer;border-top:1px solid var(--stroke)" data-card="${states.esc(card.application_id)}">
-                    ${states.esc(card.candidate_name)}</div>`).join("")}
+                ${column.cards.map(card => `<button class="sm rc-candidate" data-card="${states.esc(card.application_id)}">
+                    ${states.esc(card.candidate_name)}
+                    ${state.canSchedule ? '<span>Schedule interview</span>' : ""}</button>`).join("")}
             </div>`).join("")}
         </div>
 
@@ -525,7 +530,7 @@ function _renderPipeline(root, board, approved, load) {
     for (const card of root.querySelectorAll("[data-card]"))
         card.addEventListener("click", _ => {
             state.selectedApplicationId = card.getAttribute("data-card"); state.reschedulingPanelId = null;
-            state.offerComposerOpen = false; _renderDrawer(root);
+            state.offerComposerOpen = false; _renderDrawer(root, true);
         });
 
     if (state.selectedApplicationId) _renderDrawer(root);
@@ -574,17 +579,26 @@ function _wireAddCandidate(root) {
     });
 }
 
-async function _renderDrawer(root) {
+async function _renderDrawer(root, focus=false) {
     const holder = root.querySelector("#rc-drawer");
+    if (!holder) return;
+    const application_id = state.selectedApplicationId;
     holder.innerHTML = `<div class="tr-card mt2">${states.loading({rows: 3})}</div>`;
-    const [record, legal, portalLinks] = await Promise.all([
-        _rest("candidate", {application_id: state.selectedApplicationId}),
-        _rest("legal_actions", {application_id: state.selectedApplicationId}),
-        state.canManagePortal ? _rest("portal_links", {application_id: state.selectedApplicationId}) : Promise.resolve({links: []})]);
-    if (!record || !legal) return;
-    if (state.canSchedule && !state.roster)
-        state.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
-
+    // Ignore late responses when the recruiter has already selected someone else.
+    const pending = holder.firstElementChild;
+    const [record, legal, portalLinks, staff] = await Promise.all([
+        _rest("candidate", {application_id}), _rest("legal_actions", {application_id}),
+        state.canManagePortal ? _rest("portal_links", {application_id}) : null,
+        state.canSchedule && !state.roster ? _call(API_CALENDAR, "roster", {date: _today()}) : null]);
+    if (!pending.isConnected || state.selectedApplicationId != application_id) return;
+    if (!record || !legal || record.application.application_id != application_id) {
+        holder.innerHTML = states.error({title: "Couldn’t load this application", what: "Reopen the candidate to try again."});
+        states.bind(holder, {retry: () => _renderDrawer(root, focus)});
+        return;
+    }
+    if (staff) state.roster = staff.roster;
+    const notice = state.panelNotice?.application_id == application_id ? state.panelNotice : null;
+    state.panelNotice = null;
     const candidate = record.candidate;
     holder.innerHTML = `<div class="tr-card mt2">
         <div class="tr-card-top">
@@ -621,7 +635,8 @@ async function _renderDrawer(root) {
             `Withdrew${record.terminal.reason ? ` — ${states.esc(record.terminal.reason)}` : ""}` :
             `Rejected at ${states.esc(record.workflow.find(r => r.id == record.terminal.round_id)?.title || record.terminal.round_id)} — ${states.esc(record.terminal.reason)}`}</div>` : ""}
         ${_offerSectionHtml(record)}
-        ${state.canManagePortal ? _portalLinkHtml(portalLinks.links) : ""}
+        ${notice ? `<p class="tr-note" role="status">${states.esc(notice.message)}</p>` : ""}
+        ${state.canManagePortal ? _portalLinkHtml(portalLinks?.links || [], notice?.token) : ""}
 
         ${legal.current_rounds.map(round => _currentRoundHtml(round, record)).join("")}
 
@@ -640,6 +655,8 @@ async function _renderDrawer(root) {
         </div>
     </div>`;
 
+    if (focus) (holder.querySelector(state.reschedulingPanelId ? '[data-rc="panel-move-cancel"]' : ".rc-interviews") ||
+        holder).scrollIntoView({block: "start"});
     holder.querySelector("[data-rc=\"close-drawer\"]").addEventListener("click", _ => {
         state.selectedApplicationId = null; state.reschedulingPanelId = null;
         state.offerComposerOpen = false; holder.innerHTML = "";});
@@ -660,7 +677,7 @@ async function _renderDrawer(root) {
     });
     holder.querySelector("[data-rc=\"revoke-portal-link\"]")?.addEventListener("click", async _ => {
         const result = await _rest("revoke_portal_link", {link_id: holder.querySelector("[data-rc=\"revoke-portal-link\"]").getAttribute("data-id")});
-        if (result) {states.toast({message: "Revoked."}); _renderDrawer(root);}
+        if (result) {state.panelNotice = null; states.toast({message: "Revoked."}); _renderDrawer(root);}
     });
 }
 
@@ -696,95 +713,10 @@ function _currentRoundHtml(round, record) {
             <button class="btn" data-rc="hold">Hold</button>
             <button class="btn" data-rc="skip"${skip.legal ? "" : " disabled"} title="${states.esc(skip.why_not || "")}">Skip${
                 skip.legal ? "" : ` — ${states.esc(skip.why_not)}`}</button>
-            <button class="btn" data-rc="reschedule" title="Keeps the round and resets its SLA">Reschedule round</button>
+            <button class="btn" data-rc="reschedule" title="Keep this round open and restart its deadline without moving an interview">Restart round SLA</button>
             <button class="btn" data-rc="cancel" title="Removes this round from the candidate's process">Cancel round</button>
         </div>
-        ${_panelsHtml(round, record)}
-    </div>`;
-}
-
-// -- K6: the panels for one open round, and the composer that schedules or moves one --
-
-function _panelsHtml(round, record) {
-    const panels = record.panels.filter(panel => panel.round_id == round.round_id);
-    const zone = _defaultZone(record);
-    const moving = panels.find(panel => panel.panel_assignment_id == state.reschedulingPanelId);
-    return `<div class="up t3">Panels</div>
-        ${panels.length ? panels.map(panel => `<div class="tr-track-row sv-manage-row" data-panel="${states.esc(panel.panel_assignment_id)}">
-            <span class="grow"><b>${states.esc(_slotText(panel.scheduled_start, panel.scheduled_end, zone))}</b> ·
-                ${panel.interviewers.map(person => states.esc(person.name)).join(", ")}</span>
-            <span class="sm t3">${states.esc(panel.status.replace(/_/g, " "))}${panel.reason ? ` — ${states.esc(panel.reason)}` : ""}</span>
-            ${panel.status == "scheduled" && state.canSchedule ? `<span class="sv-manage-actions">
-                <button class="btn sm" data-rc="panel-move">Move</button>
-                <button class="btn sm pri" data-rc="panel-held">Held · log time</button>
-                <input class="inp" data-panel-reason placeholder="reason" style="width:120px">
-                <button class="btn sm" data-rc="panel-cancel">Cancel meeting</button>
-                <button class="btn sm" data-rc="panel-noshow">No-show</button>
-            </span>` : ""}
-        </div>`).join("") : `<div class="sm t3">No panel scheduled for this round.</div>`}
-        ${state.canSchedule ? _panelComposerHtml(record, moving) : ""}`;
-}
-
-function _panelComposerHtml(record, moving) {
-    const candidateZone = _safeZone(record.candidate.timezone);
-    const zones = [...new Set([candidateZone, _myZone(), "UTC"].filter(Boolean))];
-    const date = moving ? _dateIn(moving.scheduled_start, zones[0]) : _tomorrow();
-    const start = moving ? _timeIn(moving.scheduled_start, zones[0]) : "10:00";
-    const minutes = moving ? Math.round((moving.scheduled_end - moving.scheduled_start)/60) : 60;
-    const chosen = new Set(moving ? moving.interviewer_person_ids : []);
-    const zoneLabel = zone => zone == candidateZone ? `Candidate's time (${zone})` :
-        zone == "UTC" ? "UTC" : `My time (${zone})`;
-    return `<div class="build-q" data-panel-composer>
-        <div class="row"><span class="sm"><b>${moving ? "Move this panel" : "Schedule a panel"}</b></span>
-            ${moving ? `<button class="btn sm push" data-rc="panel-move-cancel">Keep it where it is</button>` : ""}</div>
-        <div class="row wrap">${(state.roster || []).map(person => `<label class="build-check">
-            <input type="checkbox" data-pc-person="${states.esc(person.person_id)}"${chosen.has(person.person_id) ? " checked" : ""}${
-                moving ? " disabled" : ""}> ${states.esc(person.display_name || person.person_id)}</label>`).join("") ||
-            `<span class="sm t3">No one is in force in this organisation today.</span>`}</div>
-        <div class="row wrap">
-            <input class="inp" type="date" data-pc-date style="width:160px" value="${date}">
-            <select class="inp" data-pc-zone data-prev="${states.esc(zones[0])}">${zones.map(zone =>
-                `<option value="${states.esc(zone)}">${states.esc(zoneLabel(zone))}</option>`).join("")}</select>
-            <button class="btn sm" data-rc="panel-check">Check availability</button>
-        </div>
-        <div data-pc-timeline></div>
-        <div class="row wrap">
-            <input class="inp" type="time" data-pc-start style="width:120px" value="${start}">
-            <input class="inp" type="number" min="15" step="15" data-pc-minutes style="width:90px" value="${minutes}">
-            <span class="sm t3">min</span>
-            ${moving ? `<input class="inp grow" data-pc-reason placeholder="Why it's moving (optional)">` : ""}
-            <button class="btn pri" data-rc="panel-submit">${moving ? "Move panel" : "Schedule"}</button>
-        </div>
-    </div>`;
-}
-
-/**
- * The E3 board drawn on the chosen zone's day. Each interviewer's working span,
- * or the reason they have none (leave, off day, no window); the band everyone
- * shares; and the slot being proposed. A guide — the server re-checks the slot.
- */
-function _timelineHtml(board, date, zone, slot) {
-    const dayStart = _dayStartMinutes(date, zone);
-    const pct = minute => Math.max(0, Math.min(100, (minute - dayStart)/14.4));
-    const bar = (span, color) => span ? `<span style="position:absolute;top:0;bottom:0;left:${pct(span.from)}%;width:${
-        Math.max(0, pct(span.to) - pct(span.from))}%;background:${color};border-radius:3px"></span>` : "";
-    const row = (label, inner, note = "") => `<div class="row" style="gap:8px">
-        <span class="sm" style="width:130px;flex:none">${label}</span>
-        <div style="position:relative;height:10px;flex:1;background:var(--raise);border-radius:3px">${inner}</div>
-        <span class="sm t3" style="width:150px;flex:none">${note}</span></div>`;
-    const names = Object.fromEntries((state.roster || []).map(person => [person.person_id, person.display_name]));
-    const slotSpan = slot ? {from: slot.from/60, to: slot.to/60} : null;
-    return `<div class="col" style="gap:5px">
-        ${board.per_person.map(person => row(states.esc(names[person.person_id] || person.person_id),
-            person.workday ? bar(person.span, "var(--mint)") : "",
-            person.workday ? "" : states.esc(REASON_TEXT[person.reason] || person.reason))).join("")}
-        ${row("<b>Everyone free</b>", bar(board.span, "var(--brand)"),
-            board.shared_minutes ? _hm(board.shared_minutes*60) : "no shared time")}
-        ${slotSpan ? row("Proposed slot", bar(slotSpan, "var(--dawn)")) : ""}
-        <div class="row" style="gap:8px"><span style="width:130px;flex:none"></span>
-            <div class="row mono sm t3" style="flex:1;justify-content:space-between">
-                <span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
-            <span style="width:150px;flex:none"></span></div>
+        ${panelsHtml(round, record, state)}
     </div>`;
 }
 
@@ -793,7 +725,7 @@ function _wireCurrentRound(block, root, record) {
     block.querySelector("[data-rc=\"submit-score\"]")?.addEventListener("click", async _ => {
         const criteria_ratings = [...block.querySelectorAll("[data-crit]")].map(row => ({
             criterion_id: row.getAttribute("data-crit"), rating: Number(row.querySelector("[data-sc-rating]").value)}));
-        const result = await _rest("scorecard", {application_id: state.selectedApplicationId, round_id: roundId,
+        const result = await _rest("scorecard", {application_id: record.application.application_id, round_id: roundId,
             criteria_ratings, evidence: block.querySelector("[data-sc-evidence]").value,
             recommendation: block.querySelector("[data-sc-recommendation]").value});
         if (!result) return;
@@ -806,7 +738,7 @@ function _wireCurrentRound(block, root, record) {
         if (["rejected", "held", "cancelled"].includes(kind) && !reason) {
             states.toast({message: `${kind} needs a reason.`}); return;}
         if (kind == "held" && !review_date) {states.toast({message: "A hold needs a review date."}); return;}
-        const result = await _rest("transition", {application_id: state.selectedApplicationId, round_id: roundId,
+        const result = await _rest("transition", {application_id: record.application.application_id, round_id: roundId,
             kind, reason: reason || undefined, review_date: review_date || undefined,
             client_event_id: crypto.randomUUID()});
         if (!result) return;
@@ -819,107 +751,36 @@ function _wireCurrentRound(block, root, record) {
     block.querySelector("[data-rc=\"reschedule\"]")?.addEventListener("click", _ => doTransition("rescheduled"));
     block.querySelector("[data-rc=\"cancel\"]")?.addEventListener("click", _ => doTransition("cancelled"));
 
-    // K6 — the panels already on this round
-    for (const row of block.querySelectorAll("[data-panel]")) {
-        const panelId = row.getAttribute("data-panel");
-        const outcome = async (kind, needsReason) => {
-            const reason = row.querySelector("[data-panel-reason]")?.value.trim();
-            if (needsReason && !reason) {states.toast({message: "Give a reason — it's recorded with the panel."}); return;}
-            const result = await _rest("panel_outcome", {panel_assignment_id: panelId, outcome: kind,
-                reason: reason || undefined});
-            if (!result) return;
-            states.toast({message: kind == "completed" ? `Logged — ${result.time_entries.length} interviewer${
-                result.time_entries.length == 1 ? "'s" : "s'"} time is on their timesheet.` : `Recorded — ${kind.replace("_", "-")}.`});
+    wirePanels(block, record, state, {
+        post: (op, request) => _call("recruitmentpost", op, request),
+        move: id => {state.reschedulingPanelId = id; _renderDrawer(root, !!id);},
+        refresh: async (result, message) => {
+            const delivery = result.delivery == "queued" ? " Candidate email queued." :
+                result.delivery == "portal_only" ? (state.canManagePortal ? " Email unavailable. Share the candidate portal link." :
+                    " Email unavailable. Contact the recruiter to notify the candidate.") : "";
+            state.panelNotice = {application_id: record.application.application_id, message: message + delivery,
+                token: state.canManagePortal ? result.portal_token : null};
+            states.toast({message: message + delivery});
+            state.reschedulingPanelId = null;
             await _pipeline(root);
-        };
-        row.querySelector("[data-rc=\"panel-move\"]")?.addEventListener("click", _ => {
-            state.reschedulingPanelId = panelId; _renderDrawer(root);});
-        row.querySelector("[data-rc=\"panel-held\"]")?.addEventListener("click", async _ => {
-            const confirmed = await states.confirmAction({title: "Mark this panel as held?",
-                body: "Each interviewer gets the panel's length logged as interview time on their timesheet.",
-                confirmLabel: "Log it"});
-            if (confirmed) await outcome("completed", false);
-        });
-        row.querySelector("[data-rc=\"panel-cancel\"]")?.addEventListener("click", _ => outcome("cancelled", true));
-        row.querySelector("[data-rc=\"panel-noshow\"]")?.addEventListener("click", _ => outcome("no_show", true));
-    }
-
-    // K6 — the composer
-    const composer = block.querySelector("[data-panel-composer]");
-    if (!composer) return;
-    const field = name => composer.querySelector(`[data-pc-${name}]`);
-    const read = _ => ({zone: field("zone").value, date: field("date").value, start: field("start").value,
-        minutes: Number(field("minutes").value),
-        people: [...composer.querySelectorAll("[data-pc-person]:checked")].map(input => input.getAttribute("data-pc-person"))});
-    let lastBoard = null;
-    const paint = _ => {
-        if (!lastBoard) return;
-        const {zone, date, start, minutes} = read();
-        const from = date && start ? _slotEpoch(date, start, zone) : null;
-        field("timeline").innerHTML = _timelineHtml(lastBoard, date, zone,
-            from != null && minutes > 0 ? {from, to: from + minutes*60} : null);
-    };
-
-    composer.querySelector("[data-rc=\"panel-check\"]").addEventListener("click", async _ => {
-        const {date, people} = read();
-        if (!people.length) {states.toast({message: "Pick at least one interviewer."}); return;}
-        if (!date) {states.toast({message: "Pick a date."}); return;}
-        lastBoard = await _call(API_CALENDAR, "board", {person_ids: people, date});
-        paint();
-    });
-    field("start").addEventListener("input", paint);
-    field("minutes").addEventListener("input", paint);
-    field("date").addEventListener("change", _ => {lastBoard = null; field("timeline").innerHTML = "";});
-    // changing the zone keeps the same instant and re-reads it in the new zone, rather than
-    // silently moving the panel by the difference between the two
-    field("zone").addEventListener("change", _ => {
-        const {date, start, zone} = read();
-        if (date && start) {
-            const epoch = _slotEpoch(date, start, field("zone").getAttribute("data-prev"));
-            field("date").value = _dateIn(epoch, zone); field("start").value = _timeIn(epoch, zone);
         }
-        field("zone").setAttribute("data-prev", zone); paint();
-    });
-    composer.querySelector("[data-rc=\"panel-move-cancel\"]")?.addEventListener("click", _ => {
-        state.reschedulingPanelId = null; _renderDrawer(root);});
-
-    composer.querySelector("[data-rc=\"panel-submit\"]").addEventListener("click", async event => {
-        const {zone, date, start, minutes, people} = read();
-        if (!people.length) {states.toast({message: "Pick at least one interviewer."}); return;}
-        if (!date || !start) {states.toast({message: "Pick a date and a start time."}); return;}
-        if (!(minutes > 0)) {states.toast({message: "A panel needs a length."}); return;}
-        const scheduled_start = _slotEpoch(date, start, zone), scheduled_end = scheduled_start + minutes*60;
-        const moving = record.panels.find(panel => panel.panel_assignment_id == state.reschedulingPanelId &&
-            panel.round_id == roundId);
-
-        event.target.disabled = true;     // one click, one panel
-        const result = moving ?
-            await _rest("reschedule_panel", {panel_assignment_id: moving.panel_assignment_id, scheduled_start,
-                scheduled_end, reason: field("reason")?.value.trim() || undefined}) :
-            await _rest("schedule_panel", {application_id: state.selectedApplicationId, round_id: roundId,
-                interviewer_person_ids: people, scheduled_start, scheduled_end, timezone_base: zone,
-                client_event_id: crypto.randomUUID()});
-        if (!result) {event.target.disabled = false; return;}
-        states.toast({message: `${moving ? "Moved" : "Scheduled"} — ${_slotText(scheduled_start, scheduled_end, zone)}.${
-            _warningsText(result.warnings)}`, ms: result.warnings.length ? 12000 : 5000});
-        state.reschedulingPanelId = null; await _pipeline(root);
     });
 }
 
 // -- K8: the offer, once the candidate has passed every round --
 
-/** K9: the candidate's magic link — a recruiter copies and sends it themselves; this app sends no email. */
-function _portalLinkHtml(links) {
+/** K9: a private portal link for the candidate, also used when email is unavailable. */
+function _portalLinkHtml(links, suppliedToken) {
     const active = links.find(link => !link.revoked_at);
     return `<div class="up t3">Candidate portal</div>
         <div class="tr-panel">
-            ${active ? `<div class="sm">Active${active.last_used_at ?
+            ${active || suppliedToken ? `<div class="sm">Active${active?.last_used_at ?
                     ` · last opened ${new Date(active.last_used_at*1000).toLocaleDateString()}` : " · not opened yet"}</div>
                 <div class="row wrap" style="gap:6px">
-                    <input class="inp grow" readonly value="${states.esc(_portalUrl(active.token))}" onclick="this.select()">
-                    <button class="btn sm" data-rc="revoke-portal-link" data-id="${states.esc(active.link_id)}">Revoke</button>
+                    <input class="inp grow" aria-label="Candidate portal link" readonly value="${states.esc(_portalUrl(active?.token || suppliedToken))}" onclick="this.select()">
+                    ${active ? `<button class="btn sm" data-rc="revoke-portal-link" data-id="${states.esc(active.link_id)}">Revoke</button>` : ""}
                 </div>` :
-                `<div class="sm t3">No active link. This app sends no email — copy the generated link and send it to the candidate yourself.</div>
+                `<div class="sm t3">No active link. Generate a link to share with the candidate.</div>
                 <button class="btn sm" data-rc="generate-portal-link">Generate link</button>`}
         </div>`;
 }
@@ -1427,64 +1288,6 @@ function _wireFairness(root, workflows) {
 }
 
 // ---------------------------------------------------------------------------
-// time, read in a zone — the same noon probe windows.js uses, so the strip and
-// the server agree about what a local time on a date means
-// ---------------------------------------------------------------------------
-
-const REASON_TEXT = {outside_window: "outside working hours", on_leave: "on leave",
-    off_day: "not a working day", undeclared: "no working window declared", unavailable: "unavailable"};
-
-function _warningsText(warnings = []) {
-    if (!warnings.length) return "";
-    const names = Object.fromEntries((state.roster || []).map(person => [person.person_id, person.display_name]));
-    return ` Heads up — ${warnings.map(warning => `${names[warning.person_id] || "an interviewer"}: ${
-        REASON_TEXT[warning.reason] || warning.reason}`).join("; ")}.`;
-}
-
-const _myZone = _ => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-const _defaultZone = record => _safeZone(record.candidate.timezone) || _myZone();
-
-function _safeZone(zone) {
-    if (!zone) return null;
-    try {new Intl.DateTimeFormat("en-US", {timeZone: zone}); return zone;} catch {return null;}
-}
-
-function _parts(epochSeconds, zone, options) {
-    return Object.fromEntries(new Intl.DateTimeFormat("en-US", {timeZone: zone, ...options})
-        .formatToParts(new Date(epochSeconds*1000)).map(part => [part.type, part.value]));
-}
-
-/** local − UTC, in minutes, for a zone on a date */
-function _offsetMinutes(dateISO, zone) {
-    const noon = Date.parse(`${dateISO}T12:00:00Z`)/1000;
-    const p = _parts(noon, zone, {hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
-        hour: "2-digit", minute: "2-digit"});
-    return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute)/1000 - noon)/60);
-}
-
-const _dayStartMinutes = (dateISO, zone) => Date.parse(`${dateISO}T00:00:00Z`)/60000 - _offsetMinutes(dateISO, zone);
-
-function _slotEpoch(dateISO, hhmm, zone) {
-    const [hour, minute] = hhmm.split(":").map(Number);
-    return (_dayStartMinutes(dateISO, zone) + hour*60 + minute)*60;
-}
-
-function _dateIn(epochSeconds, zone) {
-    const p = _parts(epochSeconds, zone, {year: "numeric", month: "2-digit", day: "2-digit"});
-    return `${p.year}-${p.month}-${p.day}`;
-}
-
-function _timeIn(epochSeconds, zone) {
-    const p = _parts(epochSeconds, zone, {hourCycle: "h23", hour: "2-digit", minute: "2-digit"});
-    return `${p.hour}:${p.minute}`;
-}
-
-function _slotText(start, end, zone) {
-    const day = new Date(start*1000).toLocaleDateString(undefined, {timeZone: zone, weekday: "short",
-        day: "numeric", month: "short"});
-    return `${day} · ${_timeIn(start, zone)}–${_timeIn(end, zone)} ${zone}`;
-}
-
 const _hm = seconds => `${Math.floor(seconds/3600)}h ${String(Math.floor(seconds%3600/60)).padStart(2, "0")}m`;
 const _today = _ => new Date().toISOString().substring(0, 10);
 const _tomorrow = _ => new Date(Date.now() + 86400000).toISOString().substring(0, 10);
@@ -1504,7 +1307,10 @@ const _rest = (op, extra = {}) => _call(API, op, extra);
 async function _call(api, op, extra = {}) {
     let response;
     try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
+        const url = `${APP_CONSTANTS.API_PATH}/${api}`, req = {op, ..._me(), ...extra};
+        response = api == "recruitmentpost" ?
+            await apiman.rest({url, type: "POST", req, sendToken: true, sendErrResp: true}) :
+            await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
         states.toast({message: response?.reason || `The ${api} service did not respond.`, ms: 8000});

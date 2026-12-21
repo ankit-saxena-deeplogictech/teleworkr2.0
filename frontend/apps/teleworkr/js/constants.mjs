@@ -19,7 +19,7 @@ const LOGINRESULT_HTML = APP_PATH+"/loginresult.html";
 const PORTAL_HTML = APP_PATH+"/portal.html";      // K9: the candidate portal — public, outside the login-gated shell
 const MOBILE_HTML = APP_PATH+"/mobile.html";      // A11: Clock/Next/Who-needs-me — session-gated, outside the desktop shell
 const ALL_USER_PAGES = [window.location.origin, LOGIN_HTML, INDEX_HTML, ERROR_HTML, LOGINRESULT_HTML,
-    $$.MONKSHU_CONSTANTS.ERROR_HTML, `${APP_PATH}/.+\.html`];
+    window.$$?.MONKSHU_CONSTANTS?.ERROR_HTML, `${APP_PATH}/.+\.html`].filter(Boolean);
 const ABOUT_URL = "https://teleworkr.com/";
 
 export const APP_CONSTANTS = {

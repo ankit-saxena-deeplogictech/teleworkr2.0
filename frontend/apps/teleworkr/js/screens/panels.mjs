@@ -1,0 +1,278 @@
+/**
+ * K6 — panel scheduling for a single pipeline application and round. The
+ * service searches working windows, leave, capacity and calendar conflicts,
+ * then rechecks the selected instants at offer and booking time.
+ * (C) 2026 TekMonks. All rights reserved.
+ */
+import {states} from "../states.mjs";
+import {joinLink, localTime, localZone, meetingUrl, safeZone, slotEpoch, slotText} from "../interview.mjs";
+
+const {esc} = states;
+const zoneOf = record => safeZone(record.candidate.timezone) || localZone();
+const byRound = (rows, roundId) => (rows || []).filter(row => row.round_id == roundId);
+const today = zone => localTime(Date.now()/1000, zone).date;
+const slotCount = count => `${count} slot${count == 1 ? "" : "s"}`;
+
+export function panelsHtml(round, record, state) {
+    const panels = byRound(record.panels, round.round_id);
+    const offers = byRound(record.slot_offers, round.round_id);
+    const moving = panels.find(row => row.status == "scheduled" && row.panel_assignment_id == state.reschedulingPanelId);
+    const zone = zoneOf(record);
+    return `<section class="rc-interviews">
+        <h3>Interviews · ${esc(round.title)}</h3>
+        ${panels.map(panel => `<div class="tr-card" data-panel="${esc(panel.panel_assignment_id)}">
+            <div class="row wrap"><b class="sm">${esc(slotText(panel, zone))}</b>
+                <span class="chip">${esc(panel.status.replaceAll("_"," "))}</span>
+                ${panel.status == "scheduled" ? joinLink(panel.meeting_url) : ""}
+            </div>
+            <div class="sm t2">${panel.interviewers.map(person => esc(person.name)).join(", ")}
+                ${panel.reason ? " · " + esc(panel.reason) : ""}</div>
+            ${panel.status == "scheduled" && state.canSchedule ? `<fieldset class="row wrap rc-interview-actions">
+                <button class="btn sm" data-rc="panel-move">Reschedule</button>
+                <button class="btn sm pri" data-rc="panel-held">Held · log time</button>
+                <input class="inp grow" data-panel-reason maxlength="2000" aria-label="Reason for cancellation or no-show" placeholder="Reason for cancellation or no-show">
+                <button class="btn sm" data-rc="panel-cancel">Cancel interview</button>
+                <button class="btn sm" data-rc="panel-noshow">Panel no-show</button>
+            </fieldset>` : ""}
+        </div>`).join("")}
+        ${offers.map(offer => `<div class="tr-card">
+            <div class="row wrap"><b class="sm grow">${offer.slots.length ? "Awaiting the candidate’s choice" :
+                "All offered times have passed. Withdraw them to choose new slots."}</b>
+                ${state.canSchedule && state.canManagePortal ?
+                    `<button class="btn sm" data-cancel-offer="${esc(offer.offer_id)}">Withdraw slots</button>` : ""}</div>
+            ${offer.slots.map(s => `<div class="sm t2">${esc(slotText(s, zone))}</div>`).join("")}
+        </div>`).join("")}
+        ${!panels.length && !offers.length ? '<p class="sm t2">No interview scheduled yet.</p>' : ""}
+        ${state.canSchedule && (moving || !offers.length) ? composerHtml(record, state, moving) : ""}
+    </section>`;
+}
+
+function composerHtml(record, state, moving) {
+    const {candidate} = record;
+    const base = safeZone(candidate.timezone);
+    const zones = [...new Set([base, localZone(), "UTC"].filter(Boolean))];
+    const current = moving && localTime(moving.scheduled_start, zones[0]);
+    const selected = moving?.interviewer_person_ids || [];
+    const minutes = moving ? (moving.scheduled_end - moving.scheduled_start)/60 : 60;
+    const canOffer = state.canManagePortal && !moving;
+    const label = zone => zone == base ? `Candidate’s time (${zone})` : zone == "UTC" ? zone : `My time (${zone})`;
+    return `<fieldset class="tr-card" data-panel-composer>
+        <div class="row wrap">
+            <strong class="grow">${moving ? "Reschedule interview" : "Schedule interview"} · ${esc(candidate.full_name)}</strong>
+            ${moving ? '<button class="btn sm" data-rc="panel-move-cancel">Keep original time</button>' : ""}
+        </div>
+        <div class="sm t2">${base ? "" : "Candidate timezone missing. Showing your timezone. "}
+            ${candidate.availability_notes ? "Candidate availability · " + esc(candidate.availability_notes) :
+                "The candidate hasn’t shared availability yet."}</div>
+        <div class="up t3">Interviewers</div>
+        <div class="row wrap rc-roster">${(state.roster || []).map(person => `<label class="sm">
+            <input type="checkbox" data-pc-person="${esc(person.person_id)}"${selected.includes(person.person_id) ? " checked" : ""}${
+                moving ? " disabled" : ""}>${esc(person.display_name || person.person_id)}</label>`).join("") ||
+            '<p class="sm t2">No interviewers are available. Reopen the candidate to refresh the roster.</p>'}</div>
+        <div class="row wrap rc-interview-actions">
+            <label class="sm">From date<input class="inp" type="date" data-pc-date required
+                value="${current?.date || today(zones[0])}"></label>
+            <label class="sm">Timezone<select class="inp" data-pc-zone>${zones.map(z =>
+                `<option value="${esc(z)}">${esc(label(z))}</option>`).join("")}</select></label>
+            <label class="sm">Duration (min)<input class="inp" type="number" min="15" max="240" step="1" required
+                data-pc-minutes value="${minutes}"></label>
+            <button class="btn pri" data-rc="panel-check">Find available slots</button>
+        </div>
+        <div class="sm t2">Checks seven days of working hours, meetings, leave and capacity.</div>
+        <div data-pc-results aria-live="polite"></div>
+        <label class="sm">Meeting link the candidate can open${moving?.meeting_url ? " (leave unchanged to reuse)" : ""}
+            <input type="url" class="inp" placeholder="https://…" maxlength="2048" data-pc-meeting ${moving?.meeting_url ? "" : "required"}
+                value="${esc(moving?.meeting_url || "")}"></label>
+        ${moving ? '<input class="inp" data-pc-reason maxlength="2000" placeholder="Why this interview is moving (optional)">' : ""}
+        <div class="row wrap rc-interview-actions">
+            <label class="sm">Manual start on first date<input class="inp" type="time" data-pc-start value="${current?.time || ""}"></label>
+            <button class="btn" data-rc="panel-submit">${moving ? "Move interview" : "Schedule now"}</button>
+            ${canOffer ? '<button class="btn pri" data-rc="panel-offer" disabled>Offer slots to candidate</button>' : ""}
+        </div>
+        <div data-pc-status class="sm t2" role="status"></div>
+    </fieldset>`;
+}
+
+function resultsHtml(result, zone, roster, multiple) {
+    const {load, slots, suggestion, next_date} = result;
+    const days = new Map();
+    for (const slot of slots) {
+        const {date} = localTime(slot.scheduled_start, zone);
+        if (!days.has(date)) days.set(date, []);
+        days.get(date).push(slot);
+    }
+    const names = new Map(roster.map(p => [p.person_id, p.display_name]));
+    return `<div class="up t3">Interviewer load · week of the start date</div>
+        ${load.map(row => `<p class="sm">${esc(names.get(row.person_id) || row.person_id)}
+            ${row.timezone ? " · " + esc(row.timezone) : ""} · ${esc(row.panels)} panel${row.panels == 1 ? "" : "s"}
+            · ${Math.floor(row.seconds/3600)}h ${Math.floor(row.seconds%3600/60)}m</p>`).join("")}
+        ${!slots.length ? `<div class="tr-note">No common slot in these seven days. ${esc(suggestion ||
+            "Try a different start date or split the panel.")}
+            ${next_date ? `<button class="btn sm" data-pc-next>Check from ${esc(next_date)}</button>` : ""}</div>` :
+        `<p class="sm"><b>Everyone free · ${esc(zone)}</b> · Select one slot to book${multiple ? " or up to 10 to offer." : "."}</p>
+        ${[...days.entries()].map(([date, day], i) => `<details${!i ? " open" : ""}>
+            <summary>${date} · ${slotCount(day.length)}</summary>
+            <div class="row wrap rc-slots">${day.map(slot => {
+                const start = localTime(slot.scheduled_start, zone), end = localTime(slot.scheduled_end, zone);
+                return `<label class="chip"><input type="checkbox" data-slot="${slot.scheduled_start}">
+                    ${start.time}–${end.time}${date != end.date ? " +1 day" : ""} ${esc(start.offset)}</label>`;
+            }).join("")}</div></details>`).join("")}`}`;
+}
+
+export function wirePanels(block, record, state, {post, move, refresh}) {
+    const round_id = block.getAttribute("data-round-actions");
+    const application_id = record.application.application_id;
+    const active = () => block.isConnected && state.selectedApplicationId == application_id;
+    const scheduled = byRound(record.panels, round_id);
+    const moving = scheduled.find(p => p.status == "scheduled" && p.panel_assignment_id == state.reschedulingPanelId);
+    const composer = block.querySelector("[data-panel-composer]");
+    const field = name => composer.querySelector(`[data-pc-${name}]`);
+
+    async function submit(control, op, request, message) {
+        if (!active() || control.disabled) return;
+        control.disabled = true;
+        try {
+            const result = await post(op, request);
+            if (!result || !active()) return;
+            await refresh(result, message);
+        } finally {control.disabled = false;}
+    }
+
+    for (const button of block.querySelectorAll("[data-cancel-offer]")) button.onclick = async () => {
+        if (await states.confirmAction({title: "Withdraw these interview slots?",
+            body: "The candidate will no longer be able to choose one.", confirmLabel: "Withdraw slots"}))
+            await submit(button, "cancel_slots", {offer_id: button.dataset.cancelOffer}, "Slot offer withdrawn.");
+    };
+    for (const row of block.querySelectorAll("[data-panel]")) {
+        const actions = row.querySelector("fieldset");
+        if (!actions) continue;
+        const panel_assignment_id = row.dataset.panel;
+        const outcome = async kind => {
+            const reason = row.querySelector("[data-panel-reason]").value.trim();
+            if (!reason && kind != "completed") {
+                states.toast({message: "Add a reason for the cancellation or panel no-show."});
+                return;
+            }
+            if (kind == "completed" && !await states.confirmAction({title: "Mark this interview as held?",
+                body: "Interview time will be added to each interviewer’s timesheet.", confirmLabel: "Log time"})) return;
+            if (kind == "cancelled" && !await states.confirmAction({title: "Cancel this interview?",
+                body: "The candidate’s application and round will stay open.", confirmLabel: "Cancel interview"})) return;
+            await submit(actions, "panel_outcome", {panel_assignment_id, outcome: kind, reason: reason || undefined},
+                {completed:"Interview time logged.", cancelled:"Interview cancelled.", no_show:"Panel no-show recorded."}[kind]);
+        };
+        actions.querySelector('[data-rc="panel-move"]').onclick = () => move(panel_assignment_id);
+        actions.querySelector('[data-rc="panel-held"]').onclick = () => outcome("completed");
+        actions.querySelector('[data-rc="panel-cancel"]').onclick = () => outcome("cancelled");
+        actions.querySelector('[data-rc="panel-noshow"]').onclick = () => outcome("no_show");
+    }
+    if (!composer) return;
+    const results = field("results"), info = field("status");
+    const action = name => composer.querySelector(`[data-rc="panel-${name}"]`);
+    const offer = action("offer"), book = action("submit");
+    let zone = field("zone").value, searchId = 0, found = [];
+    const selected = () => {
+        const starts = new Set([...results.querySelectorAll("[data-slot]:checked")].map(s => Number(s.dataset.slot)));
+        return found.filter(s => starts.has(s.scheduled_start));
+    };
+    function update() {
+        const slots = selected();
+        field("start").disabled = slots.length > 0;
+        book.disabled = slots.length > 1;
+        if (offer) {
+            offer.disabled = !slots.length;
+            offer.textContent = slots.length ? `Offer ${slotCount(slots.length)} to candidate` : "Offer slots to candidate";
+        }
+        info.textContent = slots.length ? "Selected · " + slots.map(s => slotText(s, zone)).join(" / ") :
+            "Select an available time or enter a manual start time to schedule directly.";
+    }
+    function clear() {
+        searchId++;
+        action("check").disabled = false;
+        results.replaceChildren();
+        found = [];
+        update();
+    }
+    for (const input of composer.querySelectorAll("[data-pc-person], [data-pc-date], [data-pc-minutes]"))
+        input.oninput = clear;
+    field("zone").onchange = () => {
+        const start = field("start"), date = field("date");
+        const instant = date.value && start.value ? slotEpoch(date.value, start.value, zone) : null;
+        zone = field("zone").value;
+        if (instant != null) {
+            const current = localTime(instant, zone);
+            date.value = current.date;
+            start.value = current.time;
+        } else start.value = "";
+        clear();
+    };
+    if (moving) action("move-cancel").onclick = () => move(null);
+
+    function request() {
+        if (!field("date").reportValidity() || !field("minutes").reportValidity()) return;
+        const people = moving ? moving.interviewer_person_ids :
+            [...composer.querySelectorAll("[data-pc-person]:checked")].map(p => p.dataset.pcPerson);
+        if (!people.length) {info.textContent = "Pick at least one interviewer."; return;}
+        return {application_id, round_id, interviewer_person_ids: people, timezone_base: zone,
+            from_date: field("date").value, duration_minutes: field("minutes").valueAsNumber,
+            ...(moving ? {panel_assignment_id: moving.panel_assignment_id} : {})};
+    }
+    action("check").onclick = async () => {
+        clear();
+        const params = request();
+        if (!params) return;
+        const pending = searchId;
+        action("check").disabled = true;
+        results.innerHTML = states.loading({rows: 2});
+        const result = await post("panel_slots", params);
+        if (pending != searchId || !active()) return;
+        action("check").disabled = false;
+        if (!result) {results.textContent = "Availability unavailable. Try again."; return;}
+        found = result.slots;
+        results.innerHTML = resultsHtml(result, zone, state.roster || [], !!offer);
+        if (field("next")) field("next").onclick = () => {
+            field("date").value = result.next_date;
+            action("check").click();
+        };
+    };
+    results.onchange = event => {
+        if (event.target.checked && !offer)
+            for (const input of results.querySelectorAll("[data-slot]")) input.checked = input == event.target;
+        if (selected().length > 10) {
+            event.target.checked = false;
+            states.toast({message: "Offer up to 10 slots at a time."});
+        }
+        update();
+    };
+    async function schedule(asOffer) {
+        const params = request();
+        if (!params || !field("meeting").reportValidity()) return;
+        const meeting_url = field("meeting").value.trim() || undefined;
+        if (meeting_url && !meetingUrl(meeting_url)) {
+            info.textContent = "Use an HTTPS meeting link that the candidate can open.";
+            field("meeting").focus();
+            return;
+        }
+        const slots = selected();
+        if (asOffer) {
+            if (slots.length && slots.length <= 10)
+                await submit(composer, "offer_slots", {...params, slots, meeting_url}, `Offered ${slotCount(slots.length)}.`);
+            return;
+        }
+        if (slots.length > 1) return;
+        const scheduled_start = slots[0]?.scheduled_start ?? slotEpoch(params.from_date, field("start").value, zone);
+        if (!scheduled_start || scheduled_start <= Date.now()/1000) {
+            info.textContent = "Choose a future time. For a daylight-saving change, select an available slot.";
+            return;
+        }
+        const when = {scheduled_start, scheduled_end: scheduled_start + params.duration_minutes*60};
+        const booked = slotText(when, zoneOf(record));
+        if (moving) await submit(composer, "reschedule_panel", {...when, meeting_url, panel_assignment_id: moving.panel_assignment_id,
+            reason: field("reason").value.trim() || undefined}, `Rescheduled · ${booked}.`);
+        else await submit(composer, "schedule_panel", {application_id, round_id, meeting_url, ...when,
+            interviewer_person_ids: params.interviewer_person_ids, timezone_base: zone, client_event_id: crypto.randomUUID()},
+            `Scheduled · ${booked}.`);
+    }
+    book.onclick = () => schedule(false);
+    if (offer) offer.onclick = () => schedule(true);
+    update();
+}

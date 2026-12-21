@@ -126,27 +126,10 @@ exports.doService = async jsonReq => {
                     timezone: jsonReq.timezone, availability_notes: jsonReq.availability_notes});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
-            case "schedule_panel": {
-                const result = await recruitment.schedulePanelAsync({org_id: jsonReq.org,
-                    actor_person_id: actor.person_id, application_id: jsonReq.application_id,
-                    round_id: jsonReq.round_id, interviewer_person_ids: jsonReq.interviewer_person_ids,
-                    scheduled_start: jsonReq.scheduled_start, scheduled_end: jsonReq.scheduled_end,
-                    timezone_base: jsonReq.timezone_base, client_event_id: jsonReq.client_event_id});
-                return {...CONSTANTS.TRUE_RESULT, ...result};
-            }
-            case "reschedule_panel": {
-                const result = await recruitment.reschedulePanelAsync({org_id: jsonReq.org,
-                    actor_person_id: actor.person_id, panel_assignment_id: jsonReq.panel_assignment_id,
-                    scheduled_start: jsonReq.scheduled_start, scheduled_end: jsonReq.scheduled_end,
-                    reason: jsonReq.reason});
-                return {...CONSTANTS.TRUE_RESULT, ...result};
-            }
-            case "panel_outcome": {
-                const result = await recruitment.recordPanelOutcomeAsync({org_id: jsonReq.org,
-                    actor_person_id: actor.person_id, panel_assignment_id: jsonReq.panel_assignment_id,
-                    outcome: jsonReq.outcome, reason: jsonReq.reason});
-                return {...CONSTANTS.TRUE_RESULT, ...result};
-            }
+            case "schedule_panel":
+            case "reschedule_panel":
+            case "panel_outcome":
+                return require(`${TELEWORKR_CONSTANTS.APIDIR}/recruitmentpost.js`).doService(jsonReq);
             case "interviewer_load": {
                 const result = await recruitment.interviewerLoadAsync(jsonReq.org, actor.person_id,
                     jsonReq.from_date, jsonReq.to_date);

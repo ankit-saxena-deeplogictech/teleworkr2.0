@@ -36,26 +36,9 @@
  * reaching five public, no-actor functions (`portalStatusAsync` and
  * friends, at the bottom of this file) that mirror `training.js`'s own
  * `op=="verify"` precedent for a route nothing signs in to reach.
- * Withdrawal is deliberately not a seventh `stage_transition` kind — it's
- * an out-of-band candidate decision, not a workflow-round one — so it
- * lives on `application.withdrawn_at` and overrides `_projectAsync`'s
- * result directly; `legalActionsAsync` already refuses every further
- * transition once any terminal is set, so that one override is what makes
- * withdrawal correct everywhere the engine is consulted. Narrowed hard:
- * no email delivery of the link (no email infrastructure exists anywhere
- * in this app; a recruiter copies and sends it), no "join link" (no
- * meeting integration exists), no interviewer role labels (no job-title
- * field exists anywhere in this schema), no document upload (no G2/files).
- *
- * K6 (panel scheduling) adds no availability model of its own — the panel
- * is checked against the E3 board with J6 leave already wired in
- * (`calendar.teamBoardAsync`), and a completed panel's hours land in the
- * time ledger exactly the way a completed training module's do. Narrowed,
- * deliberately: no calendar invites or room links (no calendar system
- * exists), interviewers chosen per panel rather than derived from the
- * round's `owner_role` tag, and interviewer load reported as counts and
- * hours with no "overloaded" threshold — the wireframe illustrates one but
- * never states a rule, so none is invented here.
+ * Withdrawal is an application decision outside the round transition log.
+ * K6 uses interviews.js for live reservations, the interviewer's calendar
+ * and outbound invitations. A completed panel logs non-billable time.
  *
  * K11 (analytics) is pure reporting over everything above — no new
  * capability, no new table. `round.sla_days` (declared since K1's own
@@ -77,6 +60,7 @@ const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const calendar = require(`${TELEWORKR_CONSTANTS.LIBDIR}/calendar.js`);
+const interviews = require(`${TELEWORKR_CONSTANTS.LIBDIR}/interviews.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 
 const TRANSITION_KINDS = Object.freeze(["advanced", "rejected", "held", "skipped", "rescheduled", "cancelled"]);
@@ -424,7 +408,8 @@ exports.recordTransitionAsync = async function(request) {
     const action = roundEntry.actions.find(a => a.action == actionName);
     if (!action?.legal) throw new Error(action?.why_not || `${actionName} is not a legal action here.`);
 
-    return await audit.performAsync({
+    let released = [];
+    const recorded = await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "stage_transition.record", reason: request.reason,   // typed text goes in the reason column, never detail
         audit: {action: `recruitment.candidate_${request.kind}`, object_type: "application",
@@ -440,8 +425,13 @@ exports.recordTransitionAsync = async function(request) {
                     [request.org_id, request.client_event_id]);
                 if (existing.length) return existing[0];
             }
-            return await _insertTransitionViaAsync(exec, request);
+            const row = await _insertTransitionViaAsync(exec, request);
+            if (["advanced","skipped","cancelled","rejected"].includes(request.kind))
+                released = await interviews.releaseViaAsync(exec, request, request.kind == "rejected" ? null : request.round_id);
+            return row;
         }});
+    for (const panel of released) await interviews.notifyAsync(panel, true);
+    return recorded;
 }
 
 /** The one place a stage_transition row is written — the engine and K6's reschedule share it. */
@@ -624,6 +614,10 @@ exports.candidateRecordAsync = async function(org_id, actor_person_id, applicati
     const panels = (await dblayer.getQueryOrThrow(
         "SELECT * FROM panel_assignment WHERE org_id=? AND application_id=? ORDER BY scheduled_start ASC",
         [org_id, application_id])).map(row => _panelRow(row, names));
+    const canManage = (await permissions.checkAsync({org_id, actor_person_id, capability: "panel.schedule"})).allowed;
+    for (const panel of panels)
+        if (panel.status != "scheduled" || (!canManage && !panel.interviewer_person_ids.includes(actor_person_id)))
+            delete panel.meeting_url;
     const offers = await _offersWithApprovalsAsync(org_id, application_id, actor_person_id);
 
     const blindActive = _blindReviewActive(requisition, projected.rounds);
@@ -634,6 +628,7 @@ exports.candidateRecordAsync = async function(org_id, actor_person_id, applicati
         application: {application_id, applied_at: application.applied_at, applied_via: application.applied_via,
             workflow_version: version.version},
         workflow: projected.rounds, terminal: projected.terminal, evaluations, activity, panels, offers,
+        slot_offers: canManage ? await interviews.openOffersAsync(org_id, application_id, projected) : [],
         recommendations: RECOMMENDATIONS, decline_reasons: DECLINE_REASONS};
 }
 
@@ -720,24 +715,35 @@ exports.schedulePanelAsync = async function(request) {
                     [request.org_id, request.client_event_id]);
                 if (existing.length) return existing[0];
             }
-            const row = {panel_assignment_id: panelId, org_id: request.org_id,
-                application_id: request.application_id, round_id: request.round_id,
-                interviewer_person_ids: JSON.stringify(interviewers), scheduled_start: request.scheduled_start,
-                scheduled_end: request.scheduled_end, timezone_base: request.timezone_base || null,
-                status: "scheduled", reason: null, scheduled_by: request.actor_person_id, created_at: _now(),
-                completed_at: null, client_event_id: request.client_event_id || null};
-            await exec.runCmd(`INSERT INTO panel_assignment (panel_assignment_id, org_id, application_id,
-                    round_id, interviewer_person_ids, scheduled_start, scheduled_end, timezone_base, status,
-                    reason, scheduled_by, created_at, completed_at, client_event_id)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-                [row.panel_assignment_id, row.org_id, row.application_id, row.round_id,
-                    row.interviewer_person_ids, row.scheduled_start, row.scheduled_end, row.timezone_base,
-                    row.status, row.reason, row.scheduled_by, row.created_at, row.completed_at,
-                    row.client_event_id]);
-            return row;
+            return exports.insertPanelViaAsync(exec, request, panelId, interviewers);
         }});
     return {panel: _panelRow(stored, await _namesAsync(request.org_id)), warnings};
 }
+
+/** Called by both imported panels and the live calendar booking transaction. */
+exports.insertPanelViaAsync = async function(exec, request, panelId, interviewers) {
+    const row = {panel_assignment_id: panelId, org_id: request.org_id,
+        application_id: request.application_id, round_id: request.round_id,
+        interviewer_person_ids: JSON.stringify(interviewers), scheduled_start: request.scheduled_start,
+        scheduled_end: request.scheduled_end, timezone_base: request.timezone_base || null,
+        status: "scheduled", reason: null, scheduled_by: request.actor_person_id, created_at: _now(),
+        completed_at: null, client_event_id: request.client_event_id || null};
+    await exec.runCmd(`INSERT INTO panel_assignment (panel_assignment_id, org_id, application_id,
+            round_id, interviewer_person_ids, scheduled_start, scheduled_end, timezone_base, status,
+            reason, scheduled_by, created_at, completed_at, client_event_id)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [row.panel_assignment_id, row.org_id, row.application_id, row.round_id,
+            row.interviewer_person_ids, row.scheduled_start, row.scheduled_end, row.timezone_base,
+            row.status, row.reason, row.scheduled_by, row.created_at, row.completed_at,
+            row.client_event_id]);
+    return row;
+}
+
+exports.recordPanelMoveViaAsync = (exec, panel, actor, reason) => _insertTransitionViaAsync(exec, {
+    org_id: panel.org_id, application_id: panel.application_id, round_id: panel.round_id,
+    kind: "rescheduled", actor_person_id: actor || "system", reason,
+    detail: {panel_assignment_id: panel.panel_assignment_id, via: actor ? "pipeline" : "candidate_portal"}
+});
 
 /**
  * Moves a scheduled panel. K1 and K6 describe the same event — a reschedule
@@ -753,6 +759,8 @@ exports.schedulePanelAsync = async function(request) {
  */
 exports.reschedulePanelAsync = async function(request) {
     const panel = await _panelAsync(request.org_id, request.panel_assignment_id);
+    if (panel?.meeting_id) return interviews.staffAsync(request.org_id, request.actor_person_id,
+        {...request, op: "reschedule_panel"});
     if (!panel) throw new Error(`No panel ${request.panel_assignment_id}.`);
     if (panel.status != "scheduled") throw new Error(`This panel is ${panel.status} — only a scheduled panel can move.`);
     _assertSlot(request.scheduled_start, request.scheduled_end);
@@ -816,7 +824,7 @@ exports.recordPanelOutcomeAsync = async function(request) {
     const roundTitle = JSON.parse(version.rounds).find(r => r.id == panel.round_id)?.title || panel.round_id;
     const interviewers = JSON.parse(panel.interviewer_person_ids);
 
-    return await audit.performAsync({
+    const result = await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "panel.schedule", reason: request.reason,
         audit: {action: `recruitment.panel_${request.outcome}`, object_type: "application",
@@ -825,6 +833,7 @@ exports.recordPanelOutcomeAsync = async function(request) {
                 interviewers: interviewers.length}},
 
         action: async exec => {
+            const delivery = await interviews.closeViaAsync(exec, panel, request.outcome);
             const completedAt = request.outcome == "completed" ? _now() : null;
             await exec.runCmd(
                 "UPDATE panel_assignment SET status=?, reason=?, completed_at=? WHERE panel_assignment_id=?",
@@ -836,9 +845,11 @@ exports.recordPanelOutcomeAsync = async function(request) {
                     entry_date: new Date(panel.scheduled_start*1000).toISOString().substring(0, 10),
                     source: "manual", category: INTERVIEW_CATEGORY, note: `Interview panel — ${roundTitle}`,
                     duration_seconds: panel.scheduled_end - panel.scheduled_start, billable: 0}));
-            return {panel: _panelRow({...panel, status: request.outcome,
+            return {delivery, panel: _panelRow({...panel, status: request.outcome,
                 reason: request.reason || panel.reason || null, completed_at: completedAt}, names), time_entries};
         }});
+    if (request.outcome == "cancelled") await interviews.notifyAsync(panel, true);
+    return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -896,7 +907,7 @@ exports.revokePortalLinkAsync = async function(request) {
 }
 
 exports.portalLinksForApplicationAsync = async function(org_id, actor_person_id, application_id) {
-    await _requireReadAsync(org_id, actor_person_id, "read a candidate's portal links");
+    await permissions.requireAsync({org_id, actor_person_id, capability: "candidate_portal.manage"});
     return {links: await dblayer.getQueryOrThrow(
         "SELECT * FROM candidate_portal_link WHERE org_id=? AND application_id=? ORDER BY created_at DESC",
         [org_id, application_id])};
@@ -914,11 +925,8 @@ async function _portalTokenRowAsync(token) {
 }
 
 /**
- * The public, curated view — everything the candidate portal renders, and
- * nothing else. No scorecard scores or evidence, no other candidate, no
- * interviewer "role" (no job-title field exists anywhere in this schema —
- * name only), no join link (no meeting/video integration exists anywhere
- * in this app either).
+ * The candidate sees their own slot options and confirmed meeting links,
+ * interviewer names and progress. Scores and internal evidence stay private.
  * @param {string} token The portal link's token
  */
 exports.portalStatusAsync = async function(token) {
@@ -932,18 +940,21 @@ exports.portalStatusAsync = async function(token) {
     const panels = await dblayer.getQueryOrThrow(
         `SELECT * FROM panel_assignment WHERE org_id=? AND application_id=? AND status='scheduled'
             ORDER BY scheduled_start ASC`, [link.org_id, link.application_id]);
-    const nextPanel = panels.find(panel => openRoundIds.has(panel.round_id));
-    const names = nextPanel ? await _namesAsync(link.org_id) : {};
+    const scheduled = panels.filter(panel => openRoundIds.has(panel.round_id) && panel.scheduled_end > _now());
+    const names = scheduled.length ? await _namesAsync(link.org_id) : {};
+    const scheduled_rounds = scheduled.map(panel => ({panel_assignment_id: panel.panel_assignment_id,
+        round_title: projected.rounds.find(r => r.id == panel.round_id)?.title || panel.round_id,
+        scheduled_start: panel.scheduled_start, scheduled_end: panel.scheduled_end,
+        timezone_base: candidate.timezone || panel.timezone_base, meeting_url: panel.meeting_url,
+        calendar_sequence: panel.calendar_sequence, candidate_reschedule_count: panel.candidate_reschedule_count,
+        interviewers: JSON.parse(panel.interviewer_person_ids).map(id => ({name: names[id] || "Interviewer"}))}));
 
     return {
         candidate: {full_name: candidate.full_name, timezone: candidate.timezone, availability_notes: candidate.availability_notes},
         requisition: requisition ? {title: requisition.title} : null,
         pipeline: projected.rounds.map(round => ({title: round.title, status: round.status})),
-        next_round: nextPanel ? {panel_assignment_id: nextPanel.panel_assignment_id,
-            round_title: projected.rounds.find(r => r.id == nextPanel.round_id)?.title || nextPanel.round_id,
-            scheduled_start: nextPanel.scheduled_start, scheduled_end: nextPanel.scheduled_end,
-            timezone_base: nextPanel.timezone_base, candidate_reschedule_count: nextPanel.candidate_reschedule_count,
-            interviewers: JSON.parse(nextPanel.interviewer_person_ids).map(person_id => ({name: names[person_id] || person_id}))} : null,
+        next_round: scheduled_rounds[0] || null, scheduled_rounds,
+        slot_offers: await interviews.openOffersAsync(link.org_id, link.application_id, projected),
         terminal: projected.terminal ? {kind: projected.terminal.kind, reason: projected.terminal.reason || null} : null,
         consent_retain: Boolean(candidate.consent_retain),
         deletion_status: {pending: Boolean(application.deletion_requested_at && !application.deletion_decided_at),
@@ -959,10 +970,15 @@ exports.portalWithdrawAsync = async function(request) {
     const projected = await _projectAsync(link.org_id, application);
     if (projected.terminal) throw new Error(`This application is already ${projected.terminal.kind}.`);
 
-    await dblayer.runCmdOrThrow("UPDATE application SET withdrawn_at=?, withdrawn_reason=? WHERE application_id=?",
-        [_now(), request.reason || null, link.application_id]);
-    await audit.writeAsync({org_id: link.org_id, action: "recruitment.candidate_withdrawn", object_type: "application",
-        object_ref: link.application_id, actor_kind: "system", detail: {via: "candidate_portal", application_id: link.application_id}});
+    const released = await dblayer.runInTransactionAsync(async exec => {
+        await exec.runCmd("UPDATE application SET withdrawn_at=?, withdrawn_reason=? WHERE org_id=? AND application_id=?",
+            [_now(), request.reason || null, link.org_id, link.application_id]);
+        await audit.insertEntryViaAsync(exec, {org_id: link.org_id, action: "recruitment.candidate_withdrawn",
+            object_type: "application", object_ref: link.application_id, actor_kind: "system",
+            detail: {via: "candidate_portal", application_id: link.application_id}});
+        return interviews.releaseViaAsync(exec, link);
+    });
+    for (const panel of released) await interviews.notifyAsync(panel, true);
     return "withdrawn";
 }
 
@@ -989,6 +1005,7 @@ exports.portalUpdateAvailabilityAsync = async function(request) {
 exports.portalRescheduleAsync = async function(request) {
     const link = await _portalTokenRowAsync(request.token);
     const panel = await _panelAsync(link.org_id, request.panel_assignment_id);
+    if (panel?.meeting_id) return interviews.portalAsync({...request, op: "reschedule"});
     if (!panel || panel.application_id != link.application_id) throw new Error(`No panel ${request.panel_assignment_id}.`);
     if (panel.status != "scheduled") throw new Error(`This panel is ${panel.status} — only a scheduled panel can move.`);
     if (panel.candidate_reschedule_count >= 2) throw new Error(
@@ -1519,7 +1536,7 @@ exports.recruitmentFunnelAsync = async function(org_id, actor_person_id, request
         const version = await _versionByIdAsync(org_id, application.workflow_version_id);
         const rounds = JSON.parse(version.rounds);
         const transitions = await dblayer.getQueryOrThrow(
-            "SELECT * FROM stage_transition WHERE org_id=? AND application_id=? ORDER BY occurred_at ASC",
+            "SELECT * FROM stage_transition WHERE org_id=? AND application_id=? ORDER BY occurred_at ASC, rowid ASC",
             [org_id, application.application_id]);
         const scorecards = await dblayer.getQueryOrThrow(
             "SELECT * FROM scorecard WHERE org_id=? AND application_id=?", [org_id, application.application_id]);
@@ -1744,13 +1761,26 @@ function _redactCandidate(candidate) {
         email: "(hidden during blind review)", phone: null, resume_ref: null};
 }
 
-async function _projectAsync(org_id, application) {
-    const version = await _versionByIdAsync(org_id, application.workflow_version_id);
+/** Verify round eligibility on the same snapshot as the reservation. */
+exports.openRoundViaAsync = async function(exec, {org_id, application_id, round_id}, {optional=false}={}) {
+    const [app] = await exec.getQuery("SELECT * FROM application WHERE org_id=? AND application_id=?", [org_id, application_id]);
+    if (!app && optional) return null;
+    if (!app) throw new Error("This application is unavailable.");
+    const projected = await _projectAsync(org_id, app, exec.getQuery);
+    const current = projected.current_rounds.find(item => item.round.id == round_id);
+    if (optional && (projected.terminal || !current)) return null;
+    if (projected.terminal || !current) throw new Error("This round is no longer open for this candidate.");
+    return current.round;
+}
+
+async function _projectAsync(org_id, application, query=dblayer.getQueryOrThrow) {
+    const [version] = await query("SELECT * FROM workflow_version WHERE org_id=? AND workflow_version_id=?",
+        [org_id, application.workflow_version_id]);
     const rounds = JSON.parse(version.rounds);
-    const transitions = await dblayer.getQueryOrThrow(
-        "SELECT * FROM stage_transition WHERE org_id=? AND application_id=? ORDER BY occurred_at ASC",
+    const transitions = await query(
+        "SELECT * FROM stage_transition WHERE org_id=? AND application_id=? ORDER BY occurred_at ASC, rowid ASC",
         [org_id, application.application_id]);
-    const scorecards = await dblayer.getQueryOrThrow(
+    const scorecards = await query(
         "SELECT * FROM scorecard WHERE org_id=? AND application_id=?", [org_id, application.application_id]);
     const projected = _project(rounds, transitions, scorecards);
 
@@ -1794,7 +1824,9 @@ function _dwellDays(rounds, transitions, applied_at) {
     return resolved.map(t => {
         const sequence = sequenceOf[t.round_id];
         const earlier = resolved.filter(t2 => sequenceOf[t2.round_id] < sequence);
-        const openedAt = earlier.length ? Math.max(applied_at, ...earlier.map(t2 => t2.occurred_at)) : applied_at;
+        const moves = transitions.filter(row => row.kind == "rescheduled" && row.round_id == t.round_id &&
+            row.occurred_at <= t.occurred_at);
+        const openedAt = Math.max(applied_at, ...earlier.map(row => row.occurred_at), ...moves.map(row => row.occurred_at));
         return {round_id: t.round_id, sla_days: slaOf[t.round_id] ?? null, dwell_seconds: t.occurred_at - openedAt};
     });
 }

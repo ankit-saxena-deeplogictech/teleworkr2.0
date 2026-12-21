@@ -107,3 +107,30 @@
 .inp { background: var(--raise); border: 1px solid var(--stroke-2); border-radius: var(--r-sm);
     color: var(--t1); font: inherit; font-size: 12.5px; padding: 7px 10px; }
 .inp:focus { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+/* K6 — shared by the pipeline and the standalone candidate portal. */
+.rc-candidate { border-top: 1px solid var(--stroke); cursor: pointer; padding: 8px 0; text-align: start; overflow-wrap: anywhere; }
+.rc-candidate span { display: block; color: var(--brand); font-size: 11px; margin-top: 4px; }
+#rc-drawer, #portal-root, .rc-interviews { min-width: 0; overflow-wrap: anywhere; }
+#rc-drawer .inp, #portal-root .inp { min-width: 0; max-width: 100%; }
+.rc-interviews { margin-top: 8px; scroll-margin-top: 12px; }
+.rc-interviews, [data-pc-results], #portal-root { display: flex; flex-direction: column; gap: 10px; }
+.rc-interviews fieldset, #portal-root fieldset { min-width: 0; margin: 0; }
+.rc-interview-actions { padding: 0; border: none; align-items: flex-end; }
+.rc-interviews label.sm, #portal-root [data-interview] label.sm { display: grid; gap: 5px; min-width: 0; }
+.rc-interviews .rc-roster label, .rc-slots label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.rc-roster { max-height: 140px; overflow: auto; }
+.rc-slots { margin-top: 8px; }
+.rc-slots label:has(input:checked) { background: var(--brand-w); color: var(--brand); border-color: var(--brand); }
+.rc-interviews summary { font-size: 13px; cursor: pointer; }
+.rc-interviews [data-pc-results]:empty, #portal-root [data-pt-status]:empty { display: none; }
+.rc-interviews [data-pc-meeting] { width: 100%; }
+.rc-interviews [data-pc-minutes] { width: 105px; }
+.rc-interviews .btn:disabled, #portal-root .btn:disabled { opacity: .6; cursor: default; }
+#portal-root [data-interview] label + button { margin-top: 8px; }
+@media (max-width: 640px) {
+    #rc-drawer .tr-card, #rc-drawer .tr-panel { padding: 12px; }
+    #rc-drawer .tr-card-top, #rc-view .tr-track-row { flex-wrap: wrap; }
+    #rc-view .inp { max-width: 100%; }
+    .rc-interviews .rc-interview-actions > label { width: 100%; }
+}
