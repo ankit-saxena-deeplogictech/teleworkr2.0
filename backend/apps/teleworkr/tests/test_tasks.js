@@ -48,6 +48,7 @@ exports.runTestsAsync = async function(argv) {
         await _testTimeLog(w);
         await _testAPI(w);
         await _testNotificationWiring(w);
+        await _testAssignment(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  tasks tests threw: ${err}\n`); LOG.error(`Tasks tests threw: ${err.stack}`);
     } finally {
@@ -361,6 +362,36 @@ async function _testNotificationWiring(w) {
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
+
+async function _testAssignment(w) {
+    const call = (op, extra={}) => tasksapi.doService({op, id: w.aliceEmail, org: w.org_id, ...extra});
+    const {assignees} = await call("assignees");
+    _check("the picker excludes self and people without task access",
+        assignees.map(p => p.display_name).join(",") == "bob,carol,dave");
+    const created = await call("create", {title: "Assigned at creation", assignee_person_id: w.bob});
+    const audit = await dblayer.getQueryOrThrow(
+        "SELECT * FROM audit_event WHERE org_id=? AND action='task.assigned' AND object_ref=?",
+        [w.org_id, created.task.task_ref]);
+    _check("assignment at creation is stored and audited", created.task.assignee_person_id == w.bob &&
+        audit.length == 1 && audit[0].subject_person_id == w.bob && audit[0].actor_person_id == w.alice);
+    await dblayer.runCmdOrThrow("UPDATE employment SET status='suspended' WHERE org_id=? AND person_id=?", [w.org_id, w.bob]);
+    _check("a suspended teammate disappears from the picker", !(await call("assignees")).assignees.some(p => p.person_id == w.bob));
+    for (const target of [w.bob, w.erin, "outside-org"]) {
+        const refused = await call("create", {title: "Bad assignment", assignee_person_id: target});
+        _check("an ineligible assignee is refused on the write", refused.result === false && /unavailable/.test(refused.reason));
+    }
+    const reassigned = await call("assign", {task_ref: created.task.task_ref, assignee_person_id: w.erin});
+    _check("ineligible reassignments are refused", reassigned.result === false);
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.alice, capability: "task.assign",
+        scope_type: "org", effect: "deny", granted_by: w.dave});
+    _check("an explicit deny hides the team", (await call("assignees")).assignees.length == 0);
+    const denied = await call("create", {title: "Bad assignment", assignee_person_id: w.dave});
+    _check("a forged assignee cannot bypass task.assign", denied.result === false && !!denied.decision);
+    const self = await call("create", {title: "For me"});
+    _check("self assignment still works without task.assign", self.task?.assignee_person_id == w.alice);
+    const bad = await dblayer.getQueryOrThrow("SELECT task_id FROM task WHERE org_id=? AND title=?", [w.org_id, "Bad assignment"]);
+    _check("rejected assignments do not create tasks", !bad.length);
+}
 
 async function _buildWorld() {
     const stamp = Date.now();

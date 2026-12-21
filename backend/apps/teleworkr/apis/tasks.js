@@ -3,6 +3,7 @@
  * permission the wireframes care about is enforced in lib/tasks.js.
  *
  * Operations:
+ *  op - assignees - Eligible teammates for the creation form
  *  op - create    - Creates a task (TASK-N, sequential per org)
  *  op - list      - The task list with exact counts, filters and blocked-on names
  *  op - get       - The D2 drawer: relations, watchers, comments, activity, time log
@@ -27,6 +28,10 @@ exports.doService = async jsonReq => {
         const actor = await _actorAsync(jsonReq);
         const org_id = jsonReq.org;
         switch (jsonReq.op) {
+            case "assignees": {
+                const assignees = await tasks.assigneesAsync(org_id, actor.person_id);
+                return {...CONSTANTS.TRUE_RESULT, assignees};
+            }
             case "create": {
                 const task = await tasks.createTaskAsync({org_id, actor_person_id: actor.person_id,
                     title: jsonReq.title, description: jsonReq.description, project: jsonReq.project,
@@ -106,5 +111,5 @@ const _actorAsync = async jsonReq => {
 }
 
 const validateRequest = jsonReq => jsonReq &&
-    ["create", "list", "get", "update", "assign", "block", "unblock", "subtask", "comment", "watch", "delete"]
+    ["assignees", "create", "list", "get", "update", "assign", "block", "unblock", "subtask", "comment", "watch", "delete"]
         .includes(jsonReq.op) && jsonReq.id && jsonReq.org;

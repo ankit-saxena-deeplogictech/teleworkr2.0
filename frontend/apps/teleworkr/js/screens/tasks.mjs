@@ -50,9 +50,14 @@ async function _view() {
             <button class="btn pri" data-tk="create-toggle">+ New task</button>
         </div>
         <div class="tk-create" id="tk-create" style="display:none">
-            <input class="inp grow" id="tk-c-title" placeholder="What needs doing?">
+            <input class="inp grow" id="tk-c-title" placeholder="What needs doing?" style="min-width:160px">
             <input class="inp" id="tk-c-project" placeholder="project (optional)" style="width:160px">
             <input class="inp" id="tk-c-due" type="date" style="width:140px">
+            <label class="row sm t2">Assignee
+                <select class="inp" id="tk-c-assignee" style="width:170px" disabled>
+                    <option value="">Me</option>
+                </select>
+            </label>
             <button class="btn pri" data-tk="create">Create</button>
         </div>
         <div class="tk-grid">
@@ -61,9 +66,24 @@ async function _view() {
         </div>
     </div>`;
 
-    root.querySelector("[data-tk=\"create-toggle\"]").addEventListener("click", _ => {
+    let assigneesLoaded = false;
+    root.querySelector("[data-tk=\"create-toggle\"]").addEventListener("click", async () => {
         const form = root.querySelector("#tk-create");
         form.style.display = form.style.display == "none" ? "flex" : "none";
+        if (form.style.display == "none" || assigneesLoaded) return;
+        assigneesLoaded = true;
+        const select = form.querySelector("#tk-c-assignee");
+        select.options[0].text = "Me · loading team…";
+        const response = await _rest("assignees");
+        if (!Array.isArray(response?.assignees)) {
+            select.options[0].text = "Me · team unavailable";
+            assigneesLoaded = false;
+            return;
+        }
+        select.options[0].text = "Me";
+        for (const person of response.assignees)
+            select.add(new Option(person.display_name, person.person_id));
+        select.disabled = !response.assignees.length;
     });
     for (const chip of root.querySelectorAll("[data-tk=\"filter\"]"))
         chip.addEventListener("click", _ => {state.filter.status = chip.getAttribute("data-status");
@@ -96,11 +116,18 @@ async function _loadList(root) {
 async function _create(root) {
     const title = root.querySelector("#tk-c-title").value.trim();
     if (!title) {states.toast({message: "A task needs a title."}); return;}
+    const assignee = root.querySelector("#tk-c-assignee");
+    const selected = assignee.value, name = assignee.selectedOptions[0].text;
+    const button = root.querySelector("[data-tk=\"create\"]");
+    button.disabled = true;
     const created = await _rest("create", {title,
-        project: root.querySelector("#tk-c-project").value.trim() || undefined,
-        due_date: root.querySelector("#tk-c-due").value || undefined});
+        ...(selected ? {assignee_person_id: selected} : {}),
+        project: root.querySelector("#tk-c-project").value.trim() || null,
+        due_date: root.querySelector("#tk-c-due").value || null});
+    button.disabled = false;
     if (!created) return;
-    states.toast({message: `${created.task.task_ref} created.`});
+    states.toast({message: selected ? `${created.task.task_ref} assigned to ${name}.` : `${created.task.task_ref} created.`});
+    if (!button.isConnected) return;
     state.filter.status = "all"; state.filter.q = "";
     await _view();
 }

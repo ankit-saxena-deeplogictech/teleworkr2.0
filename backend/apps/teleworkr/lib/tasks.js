@@ -50,6 +50,56 @@ async function _requireAsync(org_id, actor_person_id, capability) {
 // creating
 // ---------------------------------------------------------------------------
 
+// task.read is org-scoped. Check active grants in bulk without recording a
+// permission use for every potential recipient. Recheck on the write connection.
+async function _eligibleAsync(org_id, actor, target, exec) {
+    const today = _today();
+    const sql = `SELECT p.person_id, p.display_name
+        FROM employment e JOIN person p ON p.person_id=e.person_id
+        JOIN capability_grant g ON g.org_id=e.org_id AND g.person_id=e.person_id
+        WHERE e.org_id=? AND e.valid_from<=? AND (e.valid_to IS NULL OR e.valid_to>?)
+          AND e.status IN ('active','probation','notice') AND p.person_id ${target ? "=" : "<>"} ?
+          AND g.capability='task.read' AND g.scope_type='org' AND g.revoked_at IS NULL
+          AND g.valid_from<=? AND (g.valid_to IS NULL OR g.valid_to>?)
+        GROUP BY p.person_id,p.display_name
+        HAVING COUNT(*)=SUM(CASE WHEN g.effect='allow' THEN 1 ELSE 0 END)
+        ORDER BY p.display_name,p.person_id`;
+    const params = [org_id, today, today, target || actor, today, today];
+    return exec ? exec.getQuery(sql, params) : dblayer.getQueryOrThrow(sql, params);
+}
+
+exports.assigneesAsync = async function(org_id, actor_person_id) {
+    await _requireAsync(org_id, actor_person_id, "task.create");
+    const decision = await permissions.checkAsync({org_id, actor_person_id, capability: "task.assign"});
+    return decision.allowed ? _eligibleAsync(org_id, actor_person_id) : [];
+}
+
+async function _checkAssigneeViaAsync(exec, org_id, person_id) {
+    if (typeof person_id != "string" || !person_id || !(await _eligibleAsync(org_id, null, person_id, exec)).length)
+        throw new Error("That assignee is unavailable. Choose a current team member with task access.");
+}
+
+async function _requireCreateAsync({org_id, actor_person_id, assignee_person_id}) {
+    await _requireAsync(org_id, actor_person_id, "task.create");
+    if (assignee_person_id && assignee_person_id !== actor_person_id)
+        await _requireAsync(org_id, actor_person_id, "task.assign");
+}
+
+async function _createViaAsync(exec, row) {
+    const assigned = row.assignee_person_id !== row.created_by;
+    if (assigned) await _checkAssigneeViaAsync(exec, row.org_id, row.assignee_person_id);
+    row.task_ref = await _nextTaskRefViaAsync(exec, row.org_id);
+    await _insertTaskViaAsync(exec, row);
+    await _appendEventViaAsync(exec, row.org_id, row.task_id, row.created_by,
+        "task.created", {title: row.title, task_ref: row.task_ref});
+    if (assigned) await audit.insertEntryViaAsync(exec, {
+        org_id: row.org_id, actor_person_id: row.created_by, action: "task.assigned",
+        object_type: "task", object_ref: row.task_ref, subject_person_id: row.assignee_person_id,
+        detail: {to: row.assignee_person_id}
+    }, await permissions.effectivePermissionsAsync(row.org_id, row.created_by, _today(), exec));
+    return row;
+}
+
 /**
  * Creates a task. The reference is sequential per org — TASK-1, TASK-2 — and is
  * assigned inside the same transaction as the insert, so the serialised queue
@@ -61,17 +111,11 @@ async function _requireAsync(org_id, actor_person_id, capability) {
  * @returns The created task
  */
 exports.createTaskAsync = async function(task) {
-    await _requireAsync(task.org_id, task.actor_person_id, "task.create");
+    await _requireCreateAsync(task);
     const row = _prepareTask(task, {created_by: task.actor_person_id,
         assignee_person_id: task.assignee_person_id || task.actor_person_id});
 
-    const result = await dblayer.runInTransactionAsync(async exec => {
-        row.task_ref = await _nextTaskRefViaAsync(exec, row.org_id);
-        await _insertTaskViaAsync(exec, row);
-        await _appendEventViaAsync(exec, row.org_id, row.task_id, row.created_by,
-            "task.created", {title: row.title, task_ref: row.task_ref});
-        return row;
-    });
+    const result = await dblayer.runInTransactionAsync(exec => _createViaAsync(exec, row));
 
     if (result.assignee_person_id && result.assignee_person_id != result.created_by) try {
         await notifications.notifyAsync({org_id: result.org_id, category: "task_assigned",
@@ -88,7 +132,7 @@ exports.createTaskAsync = async function(task) {
  * @returns {object} {parent, child, relation}
  */
 exports.addSubtaskAsync = async function(request) {
-    await _requireAsync(request.org_id, request.actor_person_id, "task.create");
+    await _requireCreateAsync(request);
     const result = await dblayer.runInTransactionAsync(async exec => {
         const parent = await _taskByRefViaAsync(exec, request.org_id, request.parent_task_ref);
         if (!parent) throw new Error(`Parent task ${request.parent_task_ref} was not found.`);
@@ -96,10 +140,7 @@ exports.addSubtaskAsync = async function(request) {
         const child = _prepareTask({...request, assignee_person_id:
             request.assignee_person_id || request.actor_person_id},
             {created_by: request.actor_person_id});
-        child.task_ref = await _nextTaskRefViaAsync(exec, child.org_id);
-        await _insertTaskViaAsync(exec, child);
-        await _appendEventViaAsync(exec, child.org_id, child.task_id, child.created_by,
-            "task.created", {title: child.title, task_ref: child.task_ref});
+        await _createViaAsync(exec, child);
 
         const relation = await _insertRelationViaAsync(exec, {org_id: request.org_id,
             from_task_id: parent.task_id, to_task_id: child.task_id,
@@ -334,6 +375,8 @@ exports.assignTaskAsync = async function(request) {
             const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref);
             if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
             previousAssignee = task.assignee_person_id; taskId = task.task_id;
+            if (request.assignee_person_id != null)
+                await _checkAssigneeViaAsync(exec, request.org_id, request.assignee_person_id);
             await exec.runCmd("UPDATE task SET assignee_person_id=?, updated_at=? WHERE task_id=?",
                 [request.assignee_person_id, _now(), task.task_id]);
             await _appendEventViaAsync(exec, request.org_id, task.task_id, request.actor_person_id,
