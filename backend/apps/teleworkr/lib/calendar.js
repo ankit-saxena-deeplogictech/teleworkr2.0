@@ -13,8 +13,29 @@
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
+const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
+const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 
 const MINUTES_IN_DAY = 1440;
+const MAX_CALENDAR_DAYS = 42; // a month grid can span six weeks
+
+/** The caller's own deadlines, including completed tasks, in an inclusive range. */
+exports.tasksDueAsync = async function(org_id, actor_person_id, from_date, to_date) {
+    await permissions.requireAsync({org_id, actor_person_id, capability: "task.read"});
+    for (const date of [from_date, to_date]) {
+        if (typeof date != "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+            !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) != date)
+            throw new Error("Task deadlines require valid from_date and to_date values (YYYY-MM-DD).");
+    }
+    if (from_date > to_date || Date.parse(to_date) - Date.parse(from_date) >= MAX_CALENDAR_DAYS * 86400000)
+        throw new Error(`Choose a task deadline range of 1 to ${MAX_CALENDAR_DAYS} days.`);
+
+    // Compare the stored calendar dates directly so local midnight never shifts a deadline.
+    return dblayer.getQueryOrThrow(
+        `SELECT task_ref, title, due_date, status, due_time_minutes FROM task
+         WHERE org_id=? AND assignee_person_id=? AND archived_at IS NULL AND due_date BETWEEN ? AND ?
+         ORDER BY due_date, due_time_minutes, task_ref`, [org_id, actor_person_id, from_date, to_date]);
+}
 
 /**
  * Who among these people has approved leave covering the date. The facts come

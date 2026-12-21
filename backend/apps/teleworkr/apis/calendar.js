@@ -4,6 +4,7 @@
  * Operations:
  *  op - board       - The E3 team board for a set of people on a date, leave wired in
  *  op - day_facts   - One person's labelled day (leave / holiday)
+ *  op - tasks_due   - The caller's task deadlines for a visible date range
  *  op - week_target - The C5 weekly target with approved leave excluded and labelled
  *
  * (C) 2026 TekMonks. All rights reserved.
@@ -17,6 +18,11 @@ exports.doService = async jsonReq => {
     try {
         const actor = await _actorAsync(jsonReq);
         switch (jsonReq.op) {
+            case "tasks_due": {
+                const tasks = await calendar.tasksDueAsync(jsonReq.org, actor.person_id,
+                    jsonReq.from_date, jsonReq.to_date);
+                return {...CONSTANTS.TRUE_RESULT, tasks};
+            }
             case "board": {
                 if (!Array.isArray(jsonReq.person_ids)) return CONSTANTS.FALSE_RESULT;
                 const board = await calendar.teamBoardAsync(jsonReq.org, jsonReq.person_ids, jsonReq.date);
@@ -41,7 +47,7 @@ exports.doService = async jsonReq => {
         }
     } catch (err) {
         LOG.error(`Calendar operation ${jsonReq.op} failed: ${err}`);
-        return {...CONSTANTS.FALSE_RESULT, reason: err.message};
+        return {...CONSTANTS.FALSE_RESULT, reason: err.message, decision: err.decision?.outcome};
     }
 }
 
@@ -52,4 +58,4 @@ const _actorAsync = async jsonReq => {
 }
 
 const validateRequest = jsonReq => jsonReq &&
-    ["board", "day_facts", "week_target", "roster"].includes(jsonReq.op) && jsonReq.id && jsonReq.org;
+    ["board", "day_facts", "tasks_due", "week_target", "roster"].includes(jsonReq.op) && jsonReq.id && jsonReq.org;

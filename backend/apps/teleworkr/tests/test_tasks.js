@@ -16,6 +16,7 @@ const entityshapes = require(`${TELEWORKR_CONSTANTS.LIBDIR}/entityshapes.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 const tasksapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/tasks.js`);
+const calendarapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/calendar.js`);
 
 let passed = 0, failed = 0;
 
@@ -48,6 +49,7 @@ exports.runTestsAsync = async function(argv) {
         await _testTimeLog(w);
         await _testAPI(w);
         await _testNotificationWiring(w);
+        await _testCalendarDeadlines(w);
         await _testAssignment(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  tasks tests threw: ${err}\n`); LOG.error(`Tasks tests threw: ${err.stack}`);
@@ -359,6 +361,38 @@ async function _testNotificationWiring(w) {
         JSON.stringify(recipients));
 }
 
+async function _testCalendarDeadlines(w) {
+    const first = "2027-01-25", last = "2027-03-07"; // six weeks inclusive
+    const due = (from_date, to_date, extra={}) => calendarapi.doService({op: "tasks_due",
+        id: w.aliceEmail, org: w.org_id, from_date, to_date, ...extra});
+    const create = (title, due_date, extra={}) => tasks.createTaskAsync({org_id: w.org_id,
+        actor_person_id: w.dave, assignee_person_id: w.alice, title, due_date, ...extra});
+    const end = await create("Finished", last, {status: "done"});
+    const start = await create("Report", first, {due_time_minutes: 0});
+    await create("Not mine", first, {assignee_person_id: w.bob});
+    await create("No deadline", null);
+    await create("Next day", "2027-03-08");
+    const archived = await create("Archived", first);
+    await dblayer.runCmdOrThrow("UPDATE task SET archived_at=? WHERE task_id=?", [1, archived.task_id]);
+
+    const range = await due(first, last, {person_id: w.bob, assignee_person_id: w.bob});
+    _check("calendar only shows the caller's current assignments in date order, including both edges",
+        range.result && range.tasks.length == 2 && range.tasks[0].task_ref == start.task_ref &&
+        range.tasks[1].task_ref == end.task_ref && range.tasks[1].status == "done");
+    const day = await due(first, first);
+    _check("a single day preserves the title, date and midnight deadline",
+        day.result && day.tasks.length == 1 && day.tasks[0].title == start.title &&
+        day.tasks[0].due_date == first && day.tasks[0].due_time_minutes === 0);
+    await tasks.assignTaskAsync({org_id: w.org_id, actor_person_id: w.dave,
+        task_ref: start.task_ref, assignee_person_id: w.bob});
+    _check("reassigned deadlines disappear from the previous assignee's day", !(await due(first, first)).tasks.length);
+    _check("the calendar rejects reversed ranges", !(await due(last, first)).result);
+    _check("the calendar rejects ranges beyond six weeks", !(await due(first, "2027-03-08")).result);
+    _check("the calendar rejects invalid dates", !(await due("2027-02-29", last)).result);
+    const denied = await due(first, last, {id: w.erinEmail});
+    _check("calendar deadlines require task.read", !denied.result && denied.decision == "no_grant" && !denied.tasks);
+}
+
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
@@ -411,7 +445,7 @@ async function _buildWorld() {
     await permissions.assignRoleAsync(org.org_id, people.carol.person_id, "hr", from);
     await permissions.assignRoleAsync(org.org_id, people.dave.person_id, "admin", from);
 
-    return {org_id: org.org_id, aliceEmail: `alice.${stamp}@example.invalid`,
+    return {org_id: org.org_id, aliceEmail: `alice.${stamp}@example.invalid`, erinEmail: people.erin.email,
         ...Object.fromEntries(Object.entries(people).map(([k, v]) => [k, v.person_id]))};
 }
 

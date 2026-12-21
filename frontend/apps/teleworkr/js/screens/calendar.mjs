@@ -35,76 +35,124 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
 
 let state = null;
 
-/** Renders the screen. @param {HTMLElement} root */
+const _localDate = d => new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0, 10);
+
 export async function render(root) {
-    state = {root, weekStart: _mondayOf(new Date().toISOString().substring(0, 10)), selected: null, roster: null};
+    const {shell} = await import("../shell.mjs");
+    state = {root, view: "week", selected: _localDate(new Date()), canRead: shell.projection.capabilities.includes("task.read")};
     await _view();
 }
 
-async function _view() {
-    const root = state.root;
-    root.innerHTML = `<div class="page cal">${states.loading({rows: 5})}</div>`;
-
-    const target = await _rest("week_target", {week_start: state.weekStart});
-    if (!target) return;
-
-    root.innerHTML = `<div class="page cal">
-        <div class="cal-head">
-            <button class="btn sm" data-cal="prev">‹</button>
-            <div class="grow cal-week">
-                <div class="up t3">${_weekLabel(state.weekStart)}</div>
-                <div class="sm t2">${_dateRange(state.weekStart)} · target ${locale.formatDuration(target.target_seconds)}</div>
-            </div>
-            <button class="btn sm" data-cal="next">›</button>
-        </div>
-
-        <div class="cal-grid">
-            ${target.per_day.map(day => _dayCard(day)).join("")}
-        </div>
-
-        ${state.selected ? `<div class="cal-card" id="cal-day">${states.loading({rows: 2})}</div>` :
-            `<div class="cal-note">Pick a day to see its meetings, or schedule a new one.</div>`}
-    </div>`;
-
-    root.querySelector("[data-cal=\"prev\"]").addEventListener("click", _ => _shift(-7));
-    root.querySelector("[data-cal=\"next\"]").addEventListener("click", _ => _shift(7));
-    for (const card of root.querySelectorAll("[data-cal=\"day\"]"))
-        card.addEventListener("click", _ => {state.selected = card.getAttribute("data-date"); _paintDay(root);});
-    if (state.selected) await _paintDay(root);
+function _period() {
+    const {view, selected, weekStart} = state;
+    if (view == "day") return {from_date: selected, to_date: selected, label: _longDate(selected)};
+    if (view == "week") return {from_date: weekStart, to_date: _dateFor(weekStart, 6), label: _weekLabel(weekStart)};
+    const first = selected.slice(0, 7) + "-01";
+    const next = new Date(first);
+    next.setUTCMonth(next.getUTCMonth() + 1);
+    const last = _dateFor(next.toISOString().slice(0, 10), -1);
+    return {from_date: _mondayOf(first), to_date: _dateFor(_mondayOf(last), 6),
+        label: new Date(first).toLocaleDateString(undefined, {month: "long", year: "numeric", timeZone: "UTC"})};
 }
 
-function _dayCard(day) {
-    const date = day.date;
-    const excluded = day.excluded;
-    return `<div class="cal-day ${state.selected == date ? "on" : ""} ${excluded ? "excluded" : ""}"
-        data-cal="day" data-date="${states.esc(date)}">
-        <div class="up t3">${_shortDate(date)}</div>
-        <div class="mono cal-day-target">${excluded ? states.esc(excluded.reason) :
-            locale.formatDuration(day.target_seconds)}</div>
-        ${excluded?.reason == "leave" ? `<div class="t3 xs">${states.esc(excluded.leave_type || "")}</div>` : ""}
-    </div>`;
+async function _view() {
+    const {root, view, selected} = state;
+    state.weekStart = _mondayOf(selected);
+    const {from_date, to_date, label} = _period();
+    root.innerHTML = `<div class="page cal">${states.loading({rows: 5})}</div>`;
+    const page = root.querySelector(".cal");
+
+    // Deadlines are calendar dates. Meetings are instants, queried in UTC
+    // and grouped on the viewer's local day, including near midnight.
+    const [target, due, events] = await Promise.all([
+        view == "week" ? _rest("week_target", {week_start: from_date}) : null,
+        state.canRead ? _rest("tasks_due", {from_date, to_date}) : null,
+        _restMeetings("for_range", {from_date: _dateFor(from_date, -1), to_date: _dateFor(to_date, 1)})]);
+    if (!page.isConnected) return;
+    state.tasks = due?.tasks;
+    state.meetings = events?.meetings?.map(m => ({...m, date: _localDate(new Date(m.starts_at*1000))}));
+    const days = [];
+    for (let date = from_date; date <= to_date; date = _dateFor(date, 1)) days.push(date);
+    page.innerHTML = `
+        <div class="cal-head">
+            <button class="btn sm" data-cal="prev" aria-label="Previous ${view}">‹</button>
+            <div class="grow cal-week">
+                <div class="up t3">${states.esc(label)}</div>
+                ${view == "week" ? `<div class="sm t2">${_dateRange(from_date)} · ${target ?
+                    "target " + locale.formatDuration(target.target_seconds) : "target unavailable"}</div>` : ""}
+            </div>
+            <button class="btn sm" data-cal="next" aria-label="Next ${view}">›</button>
+            <button class="btn sm" data-cal="today">Today</button>
+            <div class="row" role="group" aria-label="Calendar view">
+                ${["day", "week", "month"].map(mode => `<button class="btn sm${mode == view ? " pri" : ""}"
+                    data-view="${mode}" aria-pressed="${mode == view}">${mode[0].toUpperCase() + mode.slice(1)}</button>`).join("")}
+            </div>
+        </div>
+        ${state.canRead && !due ? '<div class="cal-note" role="alert">Task deadlines unavailable. <button class="btn sm" data-cal="retry">Retry</button></div>' : ""}
+        ${view == "day" ? "" : `<div class="cal-grid">${days.map((date,i) => _dayCard(date, target?.per_day[i])).join("")}</div>`}
+        <div class="cal-card" id="cal-day"></div>`;
+
+    page.querySelector('[data-cal="prev"]').onclick = () => _shift(-1);
+    page.querySelector('[data-cal="next"]').onclick = () => _shift(1);
+    page.querySelector('[data-cal="today"]').onclick = () => {state.selected = _localDate(new Date()); _view();};
+    page.querySelector('[data-cal="retry"]')?.addEventListener("click", _view);
+    for (const button of page.querySelectorAll("[data-view]"))
+        button.onclick = () => {state.view = button.dataset.view; _view();};
+    for (const card of page.querySelectorAll("[data-date]"))
+        card.onclick = () => {
+            state.selected = card.dataset.date;
+            state.weekStart = _mondayOf(state.selected);
+            _paintDay(root);
+        };
+    await _paintDay(root);
+}
+
+function _dueChip(task) {
+    const minutes = task.due_time_minutes;
+    const time = minutes == null ? "" : ` ${String(Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;
+    const done = task.status == "done";
+    const text = states.esc(`${done ? "Done" : "Due"}${time} · ${task.title} (${task.task_ref})`);
+    return `<span class="cal-chip cal-due${done ? " done" : ""}" title="${text}">${text}</span>`;
+}
+
+function _dayCard(date, day) {
+    const excluded = day?.excluded;
+    const tasks = state.tasks?.filter(t => t.due_date == date) || [];
+    const meetings = state.meetings?.filter(m => m.date == date) || [];
+    const otherMonth = state.view == "month" && date.slice(0, 7) != state.selected.slice(0, 7);
+    return `<button class="cal-day${otherMonth ? " adjacent" : ""}" data-cal="day" data-date="${date}">
+        <span class="up t3">${_shortDate(date)}</span>
+        ${day ? `<span class="mono cal-day-target">${excluded ? states.esc(excluded.leave_type || excluded.reason) :
+            locale.formatDuration(day.target_seconds)}</span>` : ""}
+        ${tasks.slice(0, 2).map(_dueChip).join("")}
+        ${meetings.slice(0, 2).map(m => `<span class="cal-chip">${locale.formatTime(m.starts_at)} · ${states.esc(m.title)}</span>`).join("")}
+        ${tasks.length > 2 ? `<span class="sm">+${tasks.length-2} tasks</span>` : ""}
+        ${meetings.length > 2 ? `<span class="sm">+${meetings.length-2} meetings</span>` : ""}
+    </button>`;
 }
 
 async function _paintDay(root) {
     const panel = root.querySelector("#cal-day");
     if (!panel) return;
-    if (!state.roster) state.roster = (await _rest("roster", {date: state.selected}))?.roster || [];
-    const [facts, meetingsResp] = await Promise.all([
-        _rest("day_facts", {date: state.selected}),
-        _restMeetings("for_range", {from_date: state.selected, to_date: state.selected})]);
-    if (!facts) return;
-    const meetings = meetingsResp?.meetings || [];
-
+    const date = state.selected;
+    for (const card of root.querySelectorAll('[data-cal="day"]')) {
+        card.classList.toggle("on", card.dataset.date == date);
+        card.setAttribute("aria-pressed", card.dataset.date == date);
+    }
+    panel.innerHTML = states.loading({rows: 2});
+    const [facts, roster] = await Promise.all([_rest("day_facts", {date}), _rest("roster", {date})]);
+    if (!panel.isConnected || state.selected != date) return;
+    state.roster = roster?.roster || [];
+    const tasks = state.tasks?.filter(t => t.due_date == date);
+    const meetings = state.meetings?.filter(m => m.date == date);
     panel.innerHTML = `
-        <div class="up t3">${_longDate(state.selected)}</div>
-        ${facts.leave ? `<p class="sm"><span class="tm-chip leave">on leave</span>
-            ${states.esc(facts.leave[0].leave_type)} · ${states.esc(facts.leave[0].from_date)}–${
-                states.esc(facts.leave[0].to_date)}</p>` :
-            `<p class="t2 sm">A working day, per your declared window.</p>`}
-        ${facts.public_holiday === null ? `<p class="t3 xs">Public holiday: none — no org holiday calendar exists yet.</p>` :
-            `<p class="sm">Public holiday: ${states.esc(facts.public_holiday)}</p>`}
+        <div class="up t3">${_longDate(date)}</div>
+        ${!facts ? '<p class="sm">Day information unavailable.</p>' : facts.leave ? `<p class="sm"><span class="tm-chip leave">on leave</span>
+            ${states.esc(facts.leave[0].leave_type)} · ${states.esc(facts.leave[0].from_date)}–${states.esc(facts.leave[0].to_date)}</p>` : ""}
+        ${facts?.public_holiday ? `<p class="sm">Public holiday · ${states.esc(facts.public_holiday)}</p>` : ""}
+        ${tasks ? `<div class="up t3">Tasks due</div>${tasks.map(_dueChip).join("") || '<div class="sm t3">No tasks due.</div>'}` : ""}
         <div class="up t3">Meetings</div>
-        ${meetings.length ? meetings.map(m => `
+        ${!meetings ? '<div class="sm t3">Meetings unavailable.</div>' : meetings.length ? meetings.map(m => `
             <div class="cal-meet-row">
                 <div class="sm"><b>${states.esc(m.title)}</b> · ${locale.formatTime(m.starts_at)}–${locale.formatTime(m.ends_at)}
                     · ${m.attendees.length} ${m.attendees.length == 1 ? "person" : "people"}</div>
@@ -167,7 +215,7 @@ async function _createMeeting(root) {
     const starts_at = Math.floor(new Date(`${state.selected}T${startTime}:00`).getTime()/1000);
     const ends_at = starts_at + duration*60;
     const response = await _restMeetings("create", {title, starts_at, ends_at, attendee_person_ids});
-    if (response) await _paintDay(root);
+    if (response && panel.isConnected) await _view();
 }
 
 /** The cost + per-attendee preview — its own container so it never clobbers the form's own inputs. */
@@ -253,10 +301,11 @@ async function _suggestTimes(root) {
 async function _pickSuggestion(root, date, epochMinutes) {
     const draft = _captureDraft(root.querySelector("#cal-day"));
     state.selected = date;
-    for (const card of root.querySelectorAll("[data-cal=\"day\"]"))
-        card.classList.toggle("on", card.getAttribute("data-date") == date);
-    await _paintDay(root);
+    state.weekStart = _mondayOf(date);
+    if (state.view == "day" || !root.querySelector(`[data-date="${date}"]`)) await _view();
+    else await _paintDay(root);
     const panel = root.querySelector("#cal-day");
+    if (!panel?.querySelector('#meet-title') || state.selected != date) return;
     _applyDraft(panel, draft);
     const d = new Date(epochMinutes*60*1000);
     panel.querySelector("#meet-start").value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -280,15 +329,17 @@ const _attendeeLocalTime = (epochSeconds, timezone) => new Date(epochSeconds*100
     .toLocaleTimeString(undefined, {hour: "2-digit", minute: "2-digit", timeZone: timezone});
 
 async function _cancelMeeting(root, meeting_id) {
+    const page = root.querySelector(".cal");
     const response = await _restMeetings("cancel", {meeting_id});
-    if (response) await _paintDay(root);
+    if (response && page.isConnected) await _view();
 }
 
-function _shift(days) {
-    const d = new Date(`${state.weekStart}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + days);
-    state.weekStart = d.toISOString().substring(0, 10);
-    state.selected = null;
+function _shift(direction) {
+    if (state.view == "month") {
+        const d = new Date(state.selected.slice(0, 7) + "-01");
+        d.setUTCMonth(d.getUTCMonth() + direction);
+        state.selected = d.toISOString().slice(0, 10);
+    } else state.selected = _dateFor(state.selected, direction * (state.view == "week" ? 7 : 1));
     _view();
 }
 
@@ -350,10 +401,10 @@ const _weekLabel = weekStart => {
     return `Week ${Math.ceil((((d - yearStart)/86400000) + yearStart.getUTCDay() + 1) / 7)}`;
 };
 const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {day: "numeric", month: "short"});
+    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, {day: "numeric", month: "short", timeZone: "UTC"});
     return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 6))}`;
 };
 const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined,
-    {weekday: "short", day: "numeric"});
+    {weekday: "short", day: "numeric", timeZone: "UTC"});
 const _longDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined,
-    {weekday: "long", day: "numeric", month: "long"});
+    {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"});
