@@ -70,7 +70,7 @@ const SCREENS = {day: renderDayBoard, training: renderTraining, trainingtrack: r
     workload: renderWorkload, reports: renderReports, apps: renderApps, metrics: renderMetrics,
     settings: renderSettings};
 const CLOCK_POLL_MS = 30000;        // the server is the record; the local tick is only the seconds between polls
-const NOTIF_POLL_MS = 10000;
+const NOTIF_POLL_MS = 2000, NOTIF_FEED_MS = 10000;
 const CHAT_POLL_MS = 20000;
 const THEME_KEY = "__teleworkr_theme";
 const A11Y_KEY = "__teleworkr_a11y_prefs";   // I2 slice 1 — client-local, same as THEME_KEY: purely presentational, no server meaning
@@ -91,7 +91,7 @@ const CATEGORY_META = {
 };
 
 let projection = null, currentSurface = null, clockState = null, clockTimer = null, pollTimer = null;
-let notifTimer = null, notifTab = "feed", chatTimer = null;
+let notifWatch = null, notifTimer = null, notifTab = "feed", chatTimer = null;
 let wizardStep = 1, wizardSkipped = false, wizardTimezone = null, wizardRoster = null;
 
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
@@ -125,8 +125,11 @@ async function _enterShell() {
     await _refreshClock();
     pollTimer = setInterval(_refreshClock, CLOCK_POLL_MS);
     watchMeetings(_openMeetings);
-    await _refreshNotifBadge();
+    notifWatch = {fetched: 0};
+    document.addEventListener("visibilitychange", _syncVisibleBell);
+    window.addEventListener("online", _syncVisibleBell);
     notifTimer = setInterval(_refreshNotifBadge, NOTIF_POLL_MS);
+    _refreshNotifBadge(true);
     await _refreshChatBadge();
     chatTimer = setInterval(_refreshChatBadge, CHAT_POLL_MS);
 
@@ -418,7 +421,7 @@ function setSurface(surfaceId) {
     currentSurface = surfaceId;
     window.history.replaceState(null, "", `#${surfaceId}`);
     document.querySelector("#memenu").classList.remove("on");
-    document.querySelector("#notifpanel").classList.remove("on");
+    _closeNotifPanel();
     for (const link of document.querySelectorAll("[data-surface]"))
         link.classList.toggle("on", link.getAttribute("data-surface") == surfaceId);
 
@@ -626,12 +629,70 @@ const _time = seconds => seconds ?
 // A9 — the notification bell: opens a panel, never a page
 // ---------------------------------------------------------------------------
 
-/** Silent on failure, same as the clock's own poll — the header degrades, the page does not. */
-async function _refreshNotifBadge() {
-    const feed = await _notifOp("feed", {}, true);
-    if (feed) {
-        _updateNotifBadge(feed.unread_count);
-        await alertMeetings(feed);
+// Keep one request in flight across polling, panel opens and read receipts.
+// A count check is cheap. The full feed also checks for imminent meetings.
+function _syncVisibleBell() {
+    if (!document.hidden) _refreshNotifBadge(true);
+}
+
+function _openFeedBody() {
+    return !document.hidden && notifTab == "feed" && document.querySelector("#notifpanel.on #notifbody");
+}
+
+async function _refreshNotifBadge(force = false) {
+    const watch = notifWatch;
+    if (!watch) return;
+    if (watch.busy) {if (force) watch.again = true; return;}
+    const due = Date.now() - watch.fetched >= NOTIF_FEED_MS;
+    if (document.hidden && !due) return;
+    watch.busy = true;
+    try {
+        if (!force && !due) {
+            const current = await _notifOp("summary", {}, true);
+            if (!current || watch !== notifWatch) return;
+            _updateNotifBadge(current.unread_count);
+            if (current.read_cursor === watch.cursor && current.unread_count === watch.count &&
+                !(current.unread_count && _openFeedBody())) return;
+        }
+        const feed = await _notifOp("feed", {}, true);
+        if (watch !== notifWatch) return;
+        const body = _openFeedBody();
+        if (!feed) {
+            if (body && !body.dataset.loaded) {
+                body.innerHTML = '<div class="tr-empty">Couldn’t load notifications. <button class="btn sm">Retry</button></div>';
+                body.querySelector("button").onclick = _syncVisibleBell;
+            }
+            return;
+        }
+        watch.fetched = Date.now();
+        watch.cursor = feed.read_cursor;
+        watch.count = feed.unread_count;
+        _updateNotifBadge(watch.count);
+        alertMeetings(feed).catch(err => LOG.error(`Meeting alert failed: ${err}`));
+        if (!body) return;
+        _renderNotifFeed(body, feed);
+        if (!feed.unread_count) body.querySelector("[data-retry]")?.remove();
+        if (feed.unread_count > 0) {
+            const receipt = await _notifOp("mark_read", {read_cursor: feed.read_cursor}, true);
+            if (watch !== notifWatch) return;
+            if (!receipt) {
+                if (body === _openFeedBody() && !body.querySelector("[data-retry]")) {
+                    const retry = document.createElement("button");
+                    retry.className = "btn sm"; retry.dataset.retry = "read";
+                    retry.textContent = "Couldn’t mark as read. Retry";
+                    retry.onclick = _syncVisibleBell;
+                    body.prepend(retry);
+                }
+                return;
+            }
+            body.querySelector("[data-retry]")?.remove();
+            _updateNotifBadge(receipt.unread_count);
+            watch.count = receipt.unread_count;
+            if (watch.count > 0 && receipt.read_cursor > feed.read_cursor) watch.again = true;
+        }
+    } finally {
+        watch.busy = false;
+        if (watch.again && watch === notifWatch) {watch.again = false; _refreshNotifBadge(true);}
     }
 }
 
@@ -657,6 +718,8 @@ async function _refreshChatBadge() {
 
 function _updateNotifBadge(count) {
     const badge = document.querySelector("#notifbadge");
+    if (!badge) return;
+    document.querySelector("#notifbtn").setAttribute("aria-label", count ? `Notifications, ${count} unread` : "Notifications");
     badge.hidden = count <= 0;
     badge.textContent = count > 99 ? "99+" : String(count);
 }
@@ -672,30 +735,32 @@ async function _renderNotifPanel() {
 
     const body = panel.querySelector("#notifbody");
     if (notifTab == "settings") await _renderNotifSettings(body);
-    else await _renderNotifFeed(body);
+    else {
+        body.innerHTML = states.loading({rows: 3});
+        _refreshNotifBadge(true);
+    }
 }
 
 /** Rows raised since the *previous* visit stay visually distinct for this viewing, then the watermark moves. */
-async function _renderNotifFeed(body) {
-    body.innerHTML = states.loading({rows: 3});
-    const feed = await _notifOp("feed", {});
-    if (!feed) return;
-
+function _renderNotifFeed(body, feed) {
+    const ids = JSON.stringify(feed.notifications.map(n => n.notification_id));
+    if (body.dataset.loaded == ids) return;
+    body.dataset.loaded = ids;
     body.innerHTML = feed.notifications.length ? feed.notifications.map(row => {
         const meeting = meetingAlert(row);
         return `
-        <div class="notif-item${row.raised_at > feed.read_until ? " unread" : ""}">
+        <div class="notif-item${row.unread ? " unread" : ""}">
             <div class="sm">${states.esc(CATEGORY_META[row.category]?.label || row.category)}</div>
             ${meeting ? `<button class="btn sm" data-notif="meeting">${states.esc(meeting.body)}</button>` : ""}
             <div class="sm t3">${_relativeTime(row.raised_at)}</div>
         </div>`;
     }).join("") : `<div class="tr-empty">Nothing yet.</div>`;
     for (const button of body.querySelectorAll("[data-notif=meeting]")) button.onclick = _openMeetings;
+}
 
-    if (feed.unread_count > 0) {
-        await _notifOp("mark_read", {});
-        _updateNotifBadge(0);
-    }
+function _closeNotifPanel() {
+    document.querySelector("#notifpanel")?.classList.remove("on");
+    document.querySelector("#notifbtn")?.setAttribute("aria-expanded", "false");
 }
 
 async function _renderNotifSettings(body) {
@@ -769,11 +834,18 @@ function _wireChrome() {
     const notifPanel = document.querySelector("#notifpanel"), notifBtn = document.querySelector("#notifbtn");
     notifBtn.addEventListener("click", event => {
         event.stopPropagation();
-        const open = notifPanel.classList.toggle("on");
-        notifBtn.setAttribute("aria-expanded", String(open));
-        if (open) _renderNotifPanel();
+        menu.classList.remove("on");
+        if (notifPanel.classList.contains("on") && event.target.id != "notifbadge") {_closeNotifPanel(); return;}
+        notifTab = "feed";
+        notifPanel.classList.add("on");
+        notifPanel.scrollTop = 0;
+        notifBtn.setAttribute("aria-expanded", "true");
+        _renderNotifPanel();
     });
-    document.addEventListener("click", _ => notifPanel.classList.remove("on"));
+    document.addEventListener("click", _closeNotifPanel);
+    document.addEventListener("keydown", event => {
+        if (event.key == "Escape" && notifPanel.classList.contains("on")) {_closeNotifPanel(); notifBtn.focus();}
+    });
     notifPanel.addEventListener("click", event => event.stopPropagation());
 
     document.addEventListener("keydown", event => {      // A2: cmd-K opens the command bar
@@ -865,6 +937,9 @@ function _showShortcutSheet() {
 /** Stops the timers, so a signed-out shell does not keep polling. */
 function stopShell() {
     watchMeetings(null);
+    notifWatch = null;
+    document.removeEventListener("visibilitychange", _syncVisibleBell);
+    window.removeEventListener("online", _syncVisibleBell);
     if (clockTimer) clearInterval(clockTimer);
     if (pollTimer) clearInterval(pollTimer);
     if (notifTimer) clearInterval(notifTimer);

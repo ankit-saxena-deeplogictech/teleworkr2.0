@@ -106,7 +106,7 @@ export function watchMeetings(open) {
 export async function alertMeetings(feed) {
     if (!openMeetings) return;
     for (const row of [...feed.notifications].reverse()) {
-        if (row.status != "delivered" || row.raised_at < started || row.raised_at <= feed.read_until ||
+        if (row.status != "delivered" || row.raised_at < started || !(row.unread ?? row.raised_at > feed.read_until) ||
             seen.has(row.notification_id)) continue;
         const alert = meetingAlert(row);
         if (!alert || alert.expired) continue;

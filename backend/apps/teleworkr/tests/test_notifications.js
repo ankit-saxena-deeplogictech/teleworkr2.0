@@ -2,7 +2,7 @@
  * Tests A9 — the notification spine's feed and read watermark, the bits
  * added for the bell: feedAsync's delivered/digest-only filter (brief and
  * muted rows stay out, B4's and the person's own volume choice both
- * respected), markReadAsync's watermark semantics, the two new API ops,
+ * respected), timestamp and delivery cursors, the summary and feed APIs,
  * and a cheap shape check over the whole declarative CATALOGUE.
  *
  * Run: <monkshu>/backend/server/testing/runTests.sh.bat <app>/tests notifications
@@ -36,6 +36,7 @@ exports.runTestsAsync = async function(argv) {
         await _testFeedAndRead(w);
         await _testDedup(w);
         await _testAPI(w);
+        await _testBellSnapshots(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  notifications tests threw: ${err}\n`); LOG.error(`Notifications tests threw: ${err.stack}`);
     } finally {
@@ -98,24 +99,23 @@ async function _testFeedAndRead(w) {
     _check("everything is unread before any watermark is ever set",
         feed1.read_until == 0 && feed1.unread_count == 2, JSON.stringify(feed1));
 
-    // Both rows above were raised inside the same real second — indistinguishable
-    // by timestamp from each other, which is the honest granularity of this
-    // watermark. Test the boundary the watermark actually draws (before the
-    // batch vs. at-or-after it), not an ordering within it that doesn't exist.
-    const incident1Row = (await dblayer.getQueryOrThrow(
-        "SELECT * FROM notification WHERE notification_id=?", [incident1.notification_id]))[0];
-
-    await notifications.markReadAsync(w.org_id, w.alice, incident1Row.raised_at - 10);
+    // Exercise the legacy second-based boundary without depending on the test
+    // starting and finishing in the same wall-clock second.
+    const at = Math.floor(Date.now()/1000);
+    await dblayer.runCmdOrThrow("UPDATE notification SET raised_at=? WHERE notification_id=?", [at, digestOne.notification_id]);
+    await dblayer.runCmdOrThrow("UPDATE notification SET raised_at=?, delivered_at=? WHERE notification_id=?",
+        [at, at, incident1.notification_id]);
+    await notifications.markReadAsync(w.org_id, w.alice, at - 10);
     const feedBefore = await notifications.feedAsync(w.org_id, w.alice);
     _check("a watermark strictly before the batch leaves it entirely unread",
         feedBefore.unread_count == 2, JSON.stringify(feedBefore));
 
-    const readUntil = await notifications.markReadAsync(w.org_id, w.alice, incident1Row.raised_at);
-    _check("marking read returns the watermark it stored", readUntil == incident1Row.raised_at);
+    const readUntil = await notifications.markReadAsync(w.org_id, w.alice, at);
+    _check("marking read returns the watermark it stored", readUntil == at);
 
     const feedAfter = await notifications.feedAsync(w.org_id, w.alice);
     _check("a watermark at the batch's own timestamp clears it",
-        feedAfter.unread_count == 0 && feedAfter.read_until == incident1Row.raised_at, JSON.stringify(feedAfter));
+        feedAfter.unread_count == 0 && feedAfter.read_until == at, JSON.stringify(feedAfter));
 
     _check("the feed respects a limit",
         (await notifications.feedAsync(w.org_id, w.alice, {limit: 1})).notifications.length == 1);
@@ -180,6 +180,65 @@ async function _testAPI(w) {
     }
 }
 
+async function _testBellSnapshots(w) {
+    LOG.console("\n live notification bell snapshots\n");
+    const api = (op, fields={}) => notificationsapi.doService({op, org: w.org_id, id: w.bobEmail, ...fields});
+    const mark = read_cursor => api("mark_read", {read_cursor});
+    const recipient = {org_id: w.org_id, recipient_person_id: w.bob};
+    const empty = await api("summary");
+    _check("summary starts empty and omits the payloads", empty.result && empty.unread_count === 0 &&
+        empty.read_cursor === 0 && empty.read_until === 0 && !("notifications" in empty));
+    const brief = await notifications.notifyAsync({...recipient, category: "task_assigned"});
+    _check("queued briefs do not move the bell cursor", (await api("summary")).read_cursor === 0);
+
+    const at = Math.floor(Date.now()/1000) - 30;
+    const deliver = async () => {
+        const row = await notifications.notifyAsync({...recipient, category: "security_incident"});
+        await dblayer.runCmdOrThrow("UPDATE notification SET raised_at=?, delivered_at=? WHERE notification_id=?",
+            [at, at, row.notification_id]);
+        return row.notification_id;
+    };
+    const first = await deliver();
+    const page = await api("feed");
+    const second = await deliver();
+    _check("marking an empty snapshot leaves later arrivals unread", (await mark(empty.read_cursor)).unread_count === 2);
+    const marked = await mark(page.read_cursor);
+    _check("mark returns the remaining total for a same-second arrival", marked.result && marked.unread_count === 1 &&
+        marked.read_cursor > page.read_cursor && marked.read_until === at);
+    const sameSecond = await api("feed");
+    _check("same-second arrivals are sorted newest first with exact unread flags",
+        sameSecond.notifications[0].notification_id == second && sameSecond.notifications[0].unread === true &&
+        sameSecond.notifications[1].notification_id == first && sameSecond.notifications[1].unread === false);
+    const foreign = await notifications.summaryAsync(w.org_id, w.alice);
+    _check("a cursor cannot be reused by a different recipient", (await mark(foreign.read_cursor)).result === false);
+    _check("a cursor cannot be reused in a different organization",
+        (await api("mark_read", {org: w.org_id+"-other", read_cursor: marked.read_cursor})).result === false);
+    _check("invalid or future cursors cannot preempt the next arrival",
+        (await mark(-1)).result === false && (await mark(null)).result === false &&
+        (await mark(Number.MAX_SAFE_INTEGER)).result === false && (await api("summary")).unread_count === 1);
+    await Promise.all([mark(String(sameSecond.read_cursor)), mark(page.read_cursor)]);
+    const stale = await mark(page.read_cursor);
+    _check("concurrent and stale marks never rewind the watermark", stale.result && stale.unread_count === 0 &&
+        stale.read_cursor === sameSecond.read_cursor && stale.read_until === at);
+
+    await dblayer.runCmdOrThrow("UPDATE notification SET raised_at=? WHERE notification_id=?", [at-500, brief.notification_id]);
+    await notifications.ackBriefAsync(w.org_id, w.bob, [brief.notification_id]);
+    const late = await api("feed", {limit: 1});
+    _check("a late brief delivery gets its own unread sequence", late.read_cursor > sameSecond.read_cursor &&
+        late.notifications[0].notification_id == brief.notification_id && late.notifications[0].unread === true);
+    _check("replaying a snapshot cannot swallow a late delivery", (await mark(sameSecond.read_cursor)).unread_count === 1);
+    for (let i = 0; i < 52; i++) await notifications.notifyAsync({...recipient, category: "page_past_review"});
+    const summary = await api("summary"), full = await api("feed"), small = await api("feed", {limit: 2});
+    _check("summary counts all unread rows independently of page size", summary.result && summary.unread_count === 53 &&
+        full.notifications.length == 50 && small.notifications.length == 2 && full.unread_count === 53 &&
+        small.unread_count === 53 && small.read_cursor === summary.read_cursor && full.read_cursor === summary.read_cursor);
+    const complete = await mark(full.read_cursor);
+    _check("a snapshot covers the entire unread total", complete.result && complete.unread_count === 0 &&
+        (await api("feed")).notifications.every(n => n.unread === false));
+    const old = await notifications.markReadAsync(w.org_id, w.bob, at-1000);
+    _check("a legacy timestamp cannot undo a newer mark", old === complete.read_until && (await api("summary")).unread_count === 0);
+}
+
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
@@ -189,7 +248,8 @@ async function _buildWorld() {
     const org = await spine.createOrgAsync({name: `Notifications test ${stamp}`, home_jurisdiction: "GB"});
     const alice = await spine.createPersonAsync({display_name: "alice", email: `alice.${stamp}@example.invalid`});
     const bob = await spine.createPersonAsync({display_name: "bob", email: `bob.${stamp}@example.invalid`});
-    return {org_id: org.org_id, stamp, alice: alice.person_id, bob: bob.person_id, aliceEmail: `alice.${stamp}@example.invalid`};
+    return {org_id: org.org_id, stamp, alice: alice.person_id, bob: bob.person_id,
+        aliceEmail: `alice.${stamp}@example.invalid`, bobEmail: `bob.${stamp}@example.invalid`};
 }
 
 async function _cleanup(w) {

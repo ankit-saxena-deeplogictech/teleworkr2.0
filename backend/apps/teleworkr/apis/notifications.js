@@ -8,6 +8,7 @@
  *  op - settings   - The actor's whole volume map
  *  op - stats      - The org's send-and-mute picture (A9 #5)
  *  op - feed       - The actor's own bell feed (delivered/digest rows) and unread count
+ *  op - summary    - The actor's bell cursor and total unread count
  *  op - mark_read  - Moves the actor's own read watermark forward
  *
  * The feed also checks imminent meetings for the actor between timer runs.
@@ -56,10 +57,11 @@ exports.doService = async jsonReq => {
                 return {...CONSTANTS.TRUE_RESULT,
                     ...await notifications.feedAsync(jsonReq.org, actor.person_id, {limit: jsonReq.limit})};
             }
-            case "mark_read": {
-                const read_until = await notifications.markReadAsync(jsonReq.org, actor.person_id, jsonReq.at);
-                return {...CONSTANTS.TRUE_RESULT, read_until};
-            }
+            case "summary":
+                return {...CONSTANTS.TRUE_RESULT, ...await notifications.summaryAsync(jsonReq.org, actor.person_id)};
+            case "mark_read":
+                return {...CONSTANTS.TRUE_RESULT,
+                    ...await notifications.markAndSummarizeAsync(jsonReq.org, actor.person_id, jsonReq)};
             default: return CONSTANTS.FALSE_RESULT;
         }
     } catch (err) {
@@ -75,5 +77,5 @@ const _actorAsync = async jsonReq => {
 }
 
 const validateRequest = jsonReq => jsonReq &&
-    ["notify", "brief", "set_volume", "settings", "stats", "feed", "mark_read"].includes(jsonReq.op) &&
+    ["notify", "brief", "set_volume", "settings", "stats", "feed", "summary", "mark_read"].includes(jsonReq.op) &&
     jsonReq.id && jsonReq.org;

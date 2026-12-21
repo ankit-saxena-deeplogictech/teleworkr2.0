@@ -48,6 +48,7 @@
     overflow-y: auto; background: var(--panel); border: 1px solid var(--stroke-2); border-radius: var(--r-md);
     box-shadow: var(--drop); padding: 8px; z-index: 95; display: none; }
 .notifpanel.on { display: block; animation: pop .16s var(--ease) both; }
+.badge[hidden] { display: none; }
 .notif-item.unread { background: var(--brand-w); border-radius: 8px; }
 .notif-item { padding: 7px 9px; border-radius: 8px; }
 

@@ -117,6 +117,12 @@ exports.alreadyRaisedRecentlyAsync = async function(org_id, recipient_person_id,
     return rows.length > 0;
 }
 
+// Allocate inside the write so concurrent workers cannot pick the same number.
+// The read watermark survives retention of the corresponding notification.
+const NEXT_DELIVERY = `(SELECT MAX(
+    COALESCE((SELECT MAX(delivery_seq) FROM notification), 0),
+    COALESCE((SELECT MAX(read_seq) FROM notification_read), 0)) + 1)`;
+
 async function _insertAsync(request, status) {
     const row = {notification_id: serverutils.generateUUID(false), org_id: request.org_id,
         recipient_person_id: request.recipient_person_id, category: request.category, status,
@@ -124,11 +130,12 @@ async function _insertAsync(request, status) {
         object_ref: request.object_ref || null, actor_person_id: request.actor_person_id || null,
         raised_at: _now(), delivered_at: status == STATUS.DELIVERED ? _now() : null};
     const insert = `INSERT INTO notification (notification_id, org_id, recipient_person_id, category, status,
-        payload, object_ref, actor_person_id, raised_at, delivered_at)`;
+        payload, object_ref, actor_person_id, raised_at, delivered_at, delivery_seq)`;
+    const delivery = status == STATUS.DELIVERED || status == STATUS.DIGEST ? NEXT_DELIVERY : "NULL";
     const values = [row.notification_id, row.org_id, row.recipient_person_id, row.category, row.status,
         row.payload, row.object_ref, row.actor_person_id, row.raised_at, row.delivered_at];
     if (!CATALOGUE[row.category].meeting) {
-        await dblayer.runCmdOrThrow(`${insert} VALUES (?,?,?,?,?,?,?,?,?,?)`, values);
+        await dblayer.runCmdOrThrow(`${insert} VALUES (?,?,?,?,?,?,?,?,?,?,${delivery})`, values);
         return row;
     }
 
@@ -138,7 +145,7 @@ async function _insertAsync(request, status) {
         "SELECT 1 FROM meeting_room WHERE org_id=? AND room_id=? AND ended_at IS NULL" :
         "SELECT 1 FROM meeting WHERE org_id=? AND meeting_id=? AND status='scheduled'";
     const claimed = await dblayer.runInTransactionAsync(async exec => {
-        await exec.runCmd(`${insert} SELECT ?,?,?,?,?,?,?,?,?,?
+        await exec.runCmd(`${insert} SELECT ?,?,?,?,?,?,?,?,?,?,${delivery}
             WHERE EXISTS (${current})
             AND EXISTS (SELECT 1 FROM employment WHERE org_id=? AND person_id=?
                 AND status IN ('active','probation','notice') AND valid_from<=date('now')
@@ -169,50 +176,86 @@ exports.ackBriefAsync = async function(org_id, person_id, notification_ids) {
     const targets = rows.filter(row => !notification_ids || notification_ids.includes(row.notification_id));
     for (const row of targets)
         await dblayer.runCmdOrThrow(
-            "UPDATE notification SET status='delivered', delivered_at=? WHERE notification_id=? AND status='brief'",
+            `UPDATE notification SET status='delivered', delivered_at=?, delivery_seq=${NEXT_DELIVERY}
+                WHERE notification_id=? AND status='brief'`,
             [_now(), row.notification_id]);
     return targets.length;
 }
 
-/** The person's own read watermark — everything is unread until first opened. */
-async function _readUntilAsync(org_id, person_id) {
-    const rows = await dblayer.getQueryOrThrow(
-        "SELECT read_until FROM notification_read WHERE org_id=? AND person_id=?", [org_id, person_id]);
-    return rows.length ? rows[0].read_until : 0;
+// Both the count and the page must exclude withdrawn meeting alerts.
+const VISIBLE = `n.status IN ('delivered','digest')
+    AND (n.category NOT IN ('meeting_scheduled','meeting_starting') OR EXISTS
+        (SELECT 1 FROM meeting m WHERE m.org_id=n.org_id AND m.meeting_id=n.object_ref AND m.status='scheduled'))
+    AND (n.category<>'meeting_started' OR EXISTS
+        (SELECT 1 FROM meeting_room r WHERE r.org_id=n.org_id AND r.room_id=n.object_ref AND r.ended_at IS NULL))`;
+
+// The cursor describes this snapshot. The stored read_seq describes what the
+// recipient has already seen. Count only newer deliveries, regardless of page size.
+async function _summaryAsync(org_id, person_id, query, limit) {
+    const [state] = await query(
+        `SELECT COALESCE(r.read_until, 0) AS read_until, COALESCE(r.read_seq, 0) AS read_seq,
+            MAX(COALESCE(r.read_seq, 0), COALESCE((SELECT MAX(n.delivery_seq) FROM notification n
+                WHERE n.org_id=a.org_id AND n.recipient_person_id=a.person_id), 0)) AS read_cursor,
+            (SELECT COUNT(*) FROM notification n
+                WHERE n.org_id=a.org_id AND n.recipient_person_id=a.person_id
+                    AND n.delivery_seq>COALESCE(r.read_seq, 0) AND ${VISIBLE}) AS unread_count
+        FROM (SELECT ? AS org_id, ? AS person_id) a
+        LEFT JOIN notification_read r ON r.org_id=a.org_id AND r.person_id=a.person_id`,
+        [org_id, person_id]);
+    const {read_seq, ...summary} = state;
+    if (limit !== undefined) {
+        const rows = await query(
+            `SELECT n.* FROM notification n WHERE n.org_id=? AND n.recipient_person_id=? AND ${VISIBLE}
+                ORDER BY n.delivery_seq DESC LIMIT ?`, [org_id, person_id, limit]);
+        summary.notifications = rows.map(row => ({...row, unread: row.delivery_seq > read_seq}));
+    }
+    return summary;
 }
 
-/**
- * The A9 bell's feed: delivered and digest rows only — brief-status rows
- * (task_assigned, comment_mention) are B4's own bucket, read via
- * briefQueueAsync instead, never duplicated here.
- *
- * @param {string} org_id The org
- * @param {string} person_id The recipient
- * @param {object} options {limit}
- * @returns {object} {notifications, read_until, unread_count}
- */
-exports.feedAsync = async function(org_id, person_id, options={}) {
-    const notificationRows = await dblayer.getQueryOrThrow(
-        `SELECT * FROM notification n WHERE org_id=? AND recipient_person_id=? AND status IN ('delivered','digest')
-            AND (n.category NOT IN ('meeting_scheduled','meeting_starting') OR EXISTS
-                (SELECT 1 FROM meeting m WHERE m.org_id=n.org_id AND m.meeting_id=n.object_ref AND m.status='scheduled'))
-            AND (n.category<>'meeting_started' OR EXISTS
-                (SELECT 1 FROM meeting_room r WHERE r.org_id=n.org_id AND r.room_id=n.object_ref AND r.ended_at IS NULL))
-            ORDER BY raised_at DESC LIMIT ?`,
-        [org_id, person_id, options.limit || 50]);
-    const read_until = await _readUntilAsync(org_id, person_id);
-    const unread_count = notificationRows.filter(row => row.raised_at > read_until).length;
-    return {notifications: notificationRows, read_until, unread_count};
+/** Lightweight poll, without reading payloads or raising meeting reminders. */
+exports.summaryAsync = (org_id, person_id) => _summaryAsync(org_id, person_id, dblayer.getQueryOrThrow);
+
+/** One SQLite snapshot for the page and totals, including other workers' writes. */
+exports.feedAsync = (org_id, person_id, options={}) => dblayer.runInTransactionAsync(
+    exec => _summaryAsync(org_id, person_id, exec.getQuery, options.limit || 50));
+
+const ADVANCE = `ON CONFLICT(org_id, person_id) DO UPDATE SET
+    read_until=MAX(read_until, excluded.read_until), read_seq=MAX(read_seq, excluded.read_seq)`;
+
+function _nonnegativeInteger(value) {
+    if (typeof value == "string" && /^\d+$/.test(value)) value = Number(value);
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid notification watermark.");
+    return value;
 }
 
-/** Moves the person's read watermark forward — a cursor, not a per-row flag. */
-exports.markReadAsync = async function(org_id, person_id, at) {
-    const read_until = at || _now();
-    await dblayer.runCmdOrThrow(
-        "INSERT OR REPLACE INTO notification_read (org_id, person_id, read_until) VALUES (?,?,?)",
-        [org_id, person_id, read_until]);
-    return read_until;
+/** Never acknowledge a newer arrival on behalf of a stale page or another tab. */
+exports.markAndSummarizeAsync = async function(org_id, person_id, {read_cursor, at}={}) {
+    const cursor = read_cursor === undefined ? undefined : _nonnegativeInteger(read_cursor);
+    if (cursor === 0) return exports.summaryAsync(org_id, person_id);
+    return dblayer.runInTransactionAsync(async exec => {
+        if (cursor !== undefined) {
+            await exec.runCmd(
+                `INSERT INTO notification_read (org_id, person_id, read_until, read_seq)
+                    SELECT org_id, recipient_person_id, COALESCE(delivered_at, raised_at), delivery_seq
+                    FROM notification WHERE org_id=? AND recipient_person_id=? AND delivery_seq=?
+                    ${ADVANCE}`, [org_id, person_id, cursor]);
+            if (!(await exec.getQuery("SELECT changes() AS updated"))[0].updated)
+                throw new Error("Invalid notification watermark.");
+        } else {
+            const until = _nonnegativeInteger(at ?? _now());
+            await exec.runCmd(
+                `INSERT INTO notification_read (org_id, person_id, read_until, read_seq)
+                    SELECT ?, ?, ?, COALESCE(MAX(delivery_seq), 0) FROM notification
+                    WHERE org_id=? AND recipient_person_id=? AND COALESCE(delivered_at, raised_at)<=?
+                    ${ADVANCE}`, [org_id, person_id, until, org_id, person_id, until]);
+        }
+        return _summaryAsync(org_id, person_id, exec.getQuery);
+    });
 }
+
+/** Existing timestamp callers still receive a number. */
+exports.markReadAsync = async (org_id, person_id, at) =>
+    (await exports.markAndSummarizeAsync(org_id, person_id, {at})).read_until;
 
 /** The recipient's volume for one category — defaults to live. */
 exports.volumeOfAsync = async function(org_id, person_id, category) {
