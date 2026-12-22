@@ -43,7 +43,7 @@ exports.boardAsync = async function(request) {
         clock.sessionAsync(org_id, person_id, day),
         _dueTodayAsync(org_id, person_id, day),
         brief.briefAsync({org_id, person_id}),
-        _presenceAsync(org_id, person_id, day),
+        exports.presenceAsync(org_id, person_id),
         _weekAsync(org_id, person_id, day)
     ]);
 
@@ -121,25 +121,27 @@ function _needsYouFrom(assembled) {
 }
 
 /**
- * Summarises rather than lists (the roster lives in E3): how many people with
- * employment in this org are inside their declared window right now, and a
- * handful of names to put faces to the count.
- *
- * There is no team entity yet, so the cohort is everyone employed in the org as
- * of today. Once teams or departments exist, this narrows to the person's own —
- * an org-wide count is a defensible default, not the intended long-run answer.
+ * Around now always reflects today's live clocks, even on a dated board.
+ * E3 checks employment and returns only eligible, non-pseudonymised people.
+ * Use working hours only to distinguish the two off-clock states.
  */
-async function _presenceAsync(org_id, person_id, day) {
-    const roster = (await spine.rosterAsOfAsync(org_id, day)).filter(row => row.person_id != person_id);
-    if (!roster.length) return {online: 0, total: 0, sample: []};
-
-    const checks = await Promise.all(roster.map(async row => ({row,
-        awake: (await windows.withinWindowAtAsync(org_id, row.person_id)).within})));
-    const online = checks.filter(check => check.awake);
-
-    return {online: online.length, total: roster.length,
-        sample: online.slice(0, PRESENCE_SAMPLE).map(check =>
-            ({person_id: check.row.person_id, display_name: check.row.display_name}))};
+exports.presenceAsync = async function(org_id, person_id) {
+    const today = _today();
+    const roster = (await spine.rosterAsOfAsync(org_id, today)).filter(row => row.person_id != person_id);
+    const states = await calendar.teamPresenceAsync(org_id, person_id, roster.map(row => row.person_id), today);
+    const counts = {working: 0, break: 0, not_clocked_in: 0, offline: 0};
+    const sample = [];
+    const now = Math.floor(Date.now()/1000);
+    await Promise.all(roster.map(async row => {
+        let status = states?.[row.person_id];
+        if (!Object.hasOwn(counts, status)) return;
+        if (status == "not_clocked_in" && !(await windows.withinWindowAtAsync(org_id, row.person_id, now)).within)
+            status = "offline";
+        counts[status]++;
+        if (status == "working" && sample.length < PRESENCE_SAMPLE)
+            sample.push({person_id: row.person_id, display_name: row.display_name});
+    }));
+    return {online: counts.working, total: Object.keys(states || {}).length, counts, sample};
 }
 
 /**

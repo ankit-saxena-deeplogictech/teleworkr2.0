@@ -61,12 +61,25 @@ export async function render(root) {
         ${reconstructHtml}
         <div class="db-grid">
             ${_needsYou(board)}
-            ${_presence(board)}
+            <div class="db-card" data-db-presence aria-live="polite">${_presence(board.presence)}</div>
         </div>
         ${_weekFooter(board)}
     </div>`;
 
     _wire(root, board);
+    const card = root.querySelector("[data-db-presence]");
+    let refreshing = false;
+    root.querySelector(".day-board").addEventListener("clockrefresh", async () => {
+        if (refreshing || !card.isConnected) return;
+        refreshing = true;
+        let response;
+        try {
+            response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_DAYBOARD}`, "GET",
+                {op: "presence", ..._me()}, true);
+        } catch { /* The rest of Day remains usable while live presence is down. */ }
+        finally { refreshing = false; }
+        if (card.isConnected) card.innerHTML = _presence(response?.result && response.presence);
+    });
     root.querySelector('[data-db="reconstruct"]')?.addEventListener("click", async _ => {
         const changed = await gapFiller.open({date: board.date});
         if (changed) render(root);
@@ -323,17 +336,19 @@ function _wireBrief(root, board) {
         button.addEventListener("click", _ => button.closest("li")?.remove());
 }
 
-function _presence(board) {
-    const p = board.presence;
-    return `<div class="db-card">
-        <div class="up t3">${trUI("Around now")}</div>
+function _presence(p) {
+    const title = `<div class="up t3">${trUI("Around now")}</div>`;
+    if (!p?.counts) return `${title}<p class="t2">${trUI("Live status unavailable")}</p>`;
+    const labels = {working: trUI("Working"), break: trUI("Break"),
+        not_clocked_in: trUI("Not Clocked In"), offline: trUI("Offline")};
+    return `${title}
         <p style="margin-top:8px"><span class="mono" style="font-size:18px">${p.online}</span>
             <span class="t2"> ${trUI`of ${p.total} online`}</span></p>
         <div class="row wrap" style="gap:6px;margin-top:8px">
-            ${p.sample.map(person => `<span class="chip">${states.esc(person.display_name||"someone")}</span>`).join("")}
-            ${p.total > p.sample.length ? `<span class="chip">+${p.total - p.sample.length}</span>` : ""}
+            ${Object.entries(labels).map(([key,label]) => `<span class="chip" data-status="${key}">${label} · ${p.counts[key]}</span>`).join("")}
         </div>
-    </div>`;
+        ${p.online ? `<p class="t2 sm" style="margin-top:8px">${trUI("Working")} · ${p.sample.map(person =>
+            states.esc(person.display_name || trUI("someone"))).join(", ")}${p.online > p.sample.length ? ` +${p.online - p.sample.length}` : ""}</p>` : ""}`;
 }
 
 function _weekFooter(board) {

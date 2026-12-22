@@ -77,13 +77,14 @@ async function _buildWorld() {
     await permissions.assignRoleAsync(org.org_id, people.dave.person_id, "admin", from);
     await permissions.assignRoleAsync(org.org_id, people.erin.person_id, "employee", from);
 
-    // alice, bob, carol: full-day windows — always inside. dave, erin: a one-minute
-    // slot far from now — outside for the test's duration.
-    const nowMinutes = Math.floor(Date.now()/1000 % 86400) / 60;
-    const asleepStart = Math.floor((nowMinutes + 300) % 1440);
+    // Keep the first three inside their windows even during the last UTC minute.
+    // Dave and Erin have a one-minute slot far from now.
+    const nowMinutes = Math.floor(Date.now()/60000) % 1440;
+    const asleepStart = (nowMinutes + 300) % 1440;
     for (const who of ["alice", "bob", "carol"])
         await windows.setWindowAsync({org_id: org.org_id, person_id: people[who].person_id,
-            timezone: "Etc/GMT", start_minute: 0, end_minute: 1439, days: [1,2,3,4,5,6,7],
+            timezone: "Etc/GMT", start_minute: Math.max(0, nowMinutes-60), end_minute: (nowMinutes+60) % 1440,
+            days: [1,2,3,4,5,6,7],
             valid_from: "2026-01-01"});
     for (const who of ["dave", "erin"])
         await windows.setWindowAsync({org_id: org.org_id, person_id: people[who].person_id,
@@ -195,15 +196,48 @@ async function _testNeedsYou(w) {
 
 async function _testPresence(w) {
     LOG.console("\n presence summarises, it does not list\n");
-    const board = await dayboard.boardAsync({org_id: w.org_id, person_id: w.alice, date: DAY});
-    _check("presence excludes the viewer themselves",
-        !board.presence.sample.some(person => person.person_id == w.alice));
-    _check("total counts the rest of the org's roster", board.presence.total == 4, String(board.presence.total));
-    _check("bob and carol are awake by the fixture, dave and erin are not",
-        board.presence.online == 2, String(board.presence.online));
-    _check("the sample names people rather than only a count", board.presence.sample.length > 0);
-    _check("the sample is capped, not the full roster",
-        board.presence.sample.length <= board.presence.total);
+    const today = new Date().toISOString().slice(0, 10), now = Math.floor(Date.now()/1000);
+    const request = {op: "presence", id: w.aliceEmail, org: w.org_id};
+    const refresh = async () => (await dayboardapi.doService(request)).presence;
+    const bob = {org_id: w.org_id, person_id: w.bob, entry_date: today};
+    const dave = {...bob, person_id: w.dave};
+    const viewer = {...bob, person_id: w.alice};
+    await clock.clockInAsync({...viewer, at: now-480});
+    const initial = await dayboardapi.doService(request);
+    _check("presence polling excludes the working viewer and returns only a summary",
+        initial.result && initial.presence.total == 4 && initial.presence.sample.length == 0 && !initial.clock);
+    _check("scheduled colleagues are not online until they clock in and off-shift colleagues are offline",
+        initial.presence.online == 0 && initial.presence.counts.not_clocked_in == 2 &&
+        initial.presence.counts.offline == 2);
+
+    await clock.clockInAsync({...bob, at: now-420, note: "Private note"});
+    await clock.clockInAsync({...dave, at: now-360, task_ref: "TASK-99"});
+    const {presence} = await dayboard.boardAsync({org_id: w.org_id, person_id: w.alice, date: DAY});
+    _check("Around now uses live timers even for a different board date or an out-of-window worker",
+        presence.online == 2 && presence.counts.working == 2 && presence.counts.not_clocked_in == 1 &&
+        presence.counts.offline == 1 && presence.counts.break == 0);
+    _check("the sample names only the two working colleagues",
+        presence.sample.length == 2 && presence.sample.some(p => p.person_id == w.bob && p.display_name == "bob") &&
+        presence.sample.some(p => p.person_id == w.dave && p.display_name == "dave"));
+    await clock.startBreakAsync({...bob, at: now-300, reason: "Private break"});
+    const paused = await refresh();
+    _check("breaks immediately leave the online count and sample",
+        paused.online == 1 && paused.counts.working == 1 && paused.counts.break == 1 &&
+        paused.sample.length == 1 && paused.sample[0].person_id == w.dave);
+    _check("no colleague's task, note or break reason is included",
+        !/Private note|TASK-99|Private break/.test(JSON.stringify([presence, paused])));
+    await clock.endBreakAsync({...bob, at: now-240, resume_task_ref: "TASK-99"});
+    const resumed = await refresh();
+    _check("resuming replaces the break with a working clock", resumed.online == 2 && resumed.counts.break == 0);
+    await clock.clockOutAsync({...bob, at: now-180});
+    await clock.clockOutAsync({...dave, at: now-120});
+    await clock.clockOutAsync({...viewer, at: now-60});
+    const stopped = await refresh();
+    _check("clock-out restores not-clocked-in and offline counts and clears stale names",
+        stopped.online == 0 && stopped.counts.not_clocked_in == 2 && stopped.counts.offline == 2 &&
+        stopped.sample.length == 0);
+    const denied = await dayboardapi.doService({...request, org: "outside-" + w.org_id});
+    _check("a viewer outside the organisation cannot poll its clock states", !denied.result && !denied.presence);
 }
 
 async function _testWeek(w) {

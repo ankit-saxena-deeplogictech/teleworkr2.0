@@ -522,7 +522,7 @@ async function _refreshClock() {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET", {op: "status", ..._me()}, true);
     } catch (err) {response = null;}
 
-    document.querySelector("#surface .page.tm")?.dispatchEvent(new Event("clockrefresh"));
+    document.querySelector("#surface .page:is(.tm, .day-board)")?.dispatchEvent(new Event("clockrefresh"));
     if (!response || !response.result) {   // the header degrades, the page does not
         document.querySelector("#clock").classList.add("idle");
         document.querySelector("#clock-task").textContent = trUI("clock unavailable");
