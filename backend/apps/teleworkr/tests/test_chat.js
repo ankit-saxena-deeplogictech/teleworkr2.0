@@ -41,6 +41,7 @@ exports.runTestsAsync = async function(argv) {
         await _testChannels(w);
         await _testMentionsAndMute(w);
         await _testEditDeleteAndUnread(w);
+        await _testLiveEdits(w);
         await _testLiveDeletion(w);
         await _testNoOutsideReads(w);
         await _testGroupModeration(w);
@@ -198,6 +199,40 @@ async function _testEditDeleteAndUnread(w) {
     const after = await chat.messagesAsync({org_id: w.org_id, actor_person_id: w.bob, conversation_id: w.dm, after_seq: 1});
     _check("polling after a seq returns only newer messages, in order", after.messages.length >= 1 &&
         after.messages.every((m, i) => m.seq > 1 && (i == 0 || m.seq > after.messages[i-1].seq)));
+}
+
+async function _testLiveEdits(w) {
+    const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/chat.js`);
+    const owner = {org_id: w.org_id, actor_person_id: w.alice, conversation_id: w.group};
+    const send = async body => (await chat.sendAsync({...owner, body})).message;
+    const edit = (message, body) => chat.editAsync({...owner, message_id: message.message_id, body});
+    const older = await send("search result"), gap = await send("outside view"), newest = await send("draft");
+    const poll = extra => api.doService({op: "messages", org: w.org_id, id: `bob.${w.stamp}@example.invalid`,
+        conversation_id: w.group, after_seq: String(newest.seq), visible_from_seq: String(newest.seq), ...extra});
+    const initial = await poll();
+    await edit(newest, "first edit");
+    await edit(newest, "final @bob");
+    const update = await poll(), [changed] = update.edited_messages;
+    _check("an idle poll replaces only the edited row with its latest text and mentions",
+        update.result && !update.messages.length && update.edited_messages.length == 1 && changed.edited &&
+        changed.message_id == newest.message_id && changed.body == "final @bob" && changed.mentions_me && !changed.is_mine);
+    _check("edits leave the sequence and read cursor unchanged",
+        update.latest_seq == initial.latest_seq && update.last_read_seq == initial.last_read_seq);
+    const own = await poll({id: `alice.${w.stamp}@example.invalid`});
+    _check("the sender receives the same correction with their own flags", own.edited_messages[0].is_mine &&
+        !own.edited_messages[0].mentions_me && own.edited_messages[0].body == changed.body);
+    await edit(older, "corrected result");
+    await edit(gap, "unrelated correction");
+    const next = await send("new message");
+    const mixed = await poll({older_seq: older.seq});
+    _check("a new send and a deep-linked edit coexist without the hidden history in between",
+        mixed.messages.length == 1 && mixed.messages[0].seq == next.seq && mixed.edited_messages.length == 2 &&
+        mixed.edited_messages[0].seq == older.seq && mixed.edited_messages[1].seq == newest.seq);
+    _check("invalid older ranges are refused", !(await poll({older_seq: next.seq})).result);
+    await chat.deleteAsync({...owner, message_id: older.message_id});
+    const removed = await poll({older_seq: older.seq});
+    _check("deleting an edited deep link suppresses its old text", removed.deleted_seqs.includes(older.seq) &&
+        !removed.edited_messages.some(m => m.message_id == older.message_id));
 }
 
 async function _testLiveDeletion(w) {

@@ -265,11 +265,15 @@ async function _open(conversation_id, item) {
 async function _pollThread() {
     const thread = state.root.querySelector("#ch-msgs"), last = state.latestSeq;
     if (!thread || state.loading) return;
+    const request = state.threadRequest = Symbol();
+    const first = state.messages[0];
     const response = await _call(API, "messages", {conversation_id: state.activeId, after_seq: last,
-        visible_from_seq: state.messages[0]?.seq ?? last + 1}, true);
-    if (!response || !thread.isConnected) return;
+        ...(first?.olderResult ? {older_seq: first.seq} : {}),
+        visible_from_seq: state.messages[first?.olderResult ? 1 : 0]?.seq ?? last + 1}, true);
+    if (!response || !thread.isConnected || state.threadRequest !== request) return;
     const deleted = new Set(response.deleted_seqs);
     const removed = _removeMessages(m => deleted.has(m.seq));
+    _applyEdits(thread, response.edited_messages || []);
     // A Send and a timer tick can have requested the same page.
     const added = response.messages.filter(m => m.seq > state.latestSeq);
     if (added.length) {
@@ -279,6 +283,37 @@ async function _pollThread() {
         await _markRead();
     }
     if (removed && thread.isConnected) await _loadConversations(true);
+}
+
+// Edits do not advance the read cursor. Patch only the changed rows, leaving
+// the composer, another open editor, keyboard focus and scroll position intact.
+function _applyEdits(thread, edits) {
+    if (!edits.length) return;
+    const updates = new Map(edits.map(m => [m.message_id, m]));
+    for (const message of state.messages) {
+        const changed = updates.get(message.message_id);
+        if (!changed || (message.edited && message.body === changed.body &&
+            JSON.stringify(message.mentions) == JSON.stringify(changed.mentions))) continue;
+        Object.assign(message, changed);
+        const row = thread.querySelector(`[data-message="${CSS.escape(message.message_id)}"]`);
+        if (row) {
+            const text = row.querySelector(".ch-text");
+            if (text) text.innerHTML = _bodyHtml(message);
+            row.classList.toggle("mention", Boolean(message.mentions_me));
+            row.querySelector(".ch-when").textContent = _time(message.created_at) + trUI(" · edited");
+        }
+        _updatePreview(message);
+    }
+}
+
+function _updatePreview(message) {
+    if (state.messages.at(-1) !== message) return;
+    const conversation = state.conversations.find(c => c.conversation_id == state.activeId);
+    if (!conversation) return;
+    state.listRequest++; // an older list response must not restore the previous text
+    conversation.last_message = {...message, preview: message.body.slice(0, 90)};
+    const preview = state.root.querySelector(".ch-conv.on .ch-prev");
+    if (preview) preview.textContent = (message.is_mine ? trUI("You: ") : "") + conversation.last_message.preview;
 }
 
 function _removeMessages(matches) {
@@ -321,6 +356,7 @@ function _renderMessages(stickToBottom) {
     if (!host) return;
     const nearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 80;
     const draft = host.querySelector("#ch-edit-input");
+    const focused = draft && document.activeElement == draft;
     const canModerate = state.conversations.find(c => c.conversation_id == state.activeId)?.can_moderate;
     let lastDay = null;
     host.innerHTML = state.messages.length ? state.messages.map((message, index) => {
@@ -345,6 +381,7 @@ function _renderMessages(stickToBottom) {
     if (draft && editor && draft.dataset.id == editor.dataset.id) {
         editor.value = draft.value;
         editor.setSelectionRange(draft.selectionStart, draft.selectionEnd);
+        if (focused) editor.focus({preventScroll: true});
     }
     if (stickToBottom && (nearBottom || state.messages.length <= 50)) host.scrollTop = host.scrollHeight;
 
@@ -352,11 +389,16 @@ function _renderMessages(stickToBottom) {
         state.editingId = button.getAttribute("data-edit"); _renderMessages();});
     for (const button of host.querySelectorAll("[data-cancel]")) button.addEventListener("click", _ => {state.editingId = null; _renderMessages();});
     for (const button of host.querySelectorAll("[data-save]")) button.addEventListener("click", async _ => {
-        const body = host.querySelector("#ch-edit-input").value;
-        if (await _call(API, "edit", {message_id: button.getAttribute("data-save"), body: _text(body)}) && host.isConnected) {
-            const target = state.messages.find(m => m.message_id == button.getAttribute("data-save"));
-            if (target) {target.body = body.trim(); target.edited = true;}
-            state.editingId = null; _renderMessages();}
+        const editor = host.querySelector("#ch-edit-input"), body = editor.value, message_id = button.dataset.save;
+        button.disabled = editor.readOnly = true;
+        const saved = await _call(API, "edit", {message_id, body: _text(body)});
+        button.disabled = editor.readOnly = false;
+        if (!saved || !host.isConnected) return;
+        const target = state.messages.find(m => m.message_id == message_id);
+        if (!target) return;
+        _applyEdits(host, [{...target, body: body.trim(), edited: true}]);
+        if (state.editingId == message_id) {state.editingId = null; _renderMessages();}
+        await _pollThread(); // Reconcile server-resolved mentions immediately.
     });
     for (const button of host.querySelectorAll("[data-del]")) button.addEventListener("click", async _ => {
         if (button.hasAttribute("data-moderate") &&
