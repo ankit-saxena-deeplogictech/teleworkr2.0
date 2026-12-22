@@ -14,6 +14,8 @@ const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 const planner = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetingplanner.js`);
 
 const STATUSES = Object.freeze({SCHEDULED: "scheduled", CANCELLED: "cancelled"});
+const MEETING_COLUMNS = `m.meeting_id, m.org_id, m.owner_person_id, m.title, m.agenda, m.starts_at,
+    m.ends_at, m.attendees, m.status, m.created_at, m.updated_at`;
 const STARTING_SOON_WINDOW_SECONDS = 600;      // meeting_starting: "10m_before" in the catalogue
 
 const _now = _ => Math.floor(Date.now()/1000);
@@ -27,6 +29,9 @@ exports.createAsync = request => _createAsync(request);
 exports.scheduleAsync = async function(request) {
     if (typeof request.title != "string" || !request.title.trim() || request.title.trim().length > 120)
         throw new Error("Enter a meeting title of up to 120 characters.");
+    if (request.client_request_id != null && (typeof request.client_request_id != "string" ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(request.client_request_id)))
+        throw new Error("Invalid meeting request ID.");
     const {participants} = await planner.previewAsync(request, true);
     return _createAsync(request, participants);
 }
@@ -57,14 +62,33 @@ async function _createAsync(request, participants) {
     const now = _now();
     const meeting = {meeting_id, org_id, owner_person_id, title, agenda, starts_at, ends_at, attendees,
         status: STATUSES.SCHEDULED, created_at: now, updated_at: now};
-    await dblayer.runInTransactionAsync(async exec => {
+    const key = participants ? request.client_request_id ?? null : null;
+    const saved = await dblayer.runInTransactionAsync(async exec => {
+        // Insert first so competing writers serialize before checking the key.
+        // Only the winning transaction reserves the slot and raises invitations.
         await exec.runCmd(
             `INSERT INTO meeting (meeting_id, org_id, owner_person_id, title, agenda, starts_at, ends_at, attendees,
-                status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+                status, created_at, updated_at, client_request_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(org_id, owner_person_id, client_request_id) DO NOTHING`,
             [meeting_id, org_id, owner_person_id, title, agenda, starts_at, ends_at, JSON.stringify(attendees),
-                STATUSES.SCHEDULED, now, now]);
+                STATUSES.SCHEDULED, now, now, key]);
+        if (key) {
+            const [row] = await exec.getQuery(
+                `SELECT ${MEETING_COLUMNS} FROM meeting m WHERE org_id=? AND owner_person_id=? AND client_request_id=?`,
+                [org_id, owner_person_id, key]);
+            if (row.meeting_id != meeting_id) {
+                const previous = JSON.parse(row.attendees);
+                if (row.title !== title || row.agenda !== agenda || row.starts_at !== starts_at || row.ends_at !== ends_at ||
+                    previous.length != attendees.length || !previous.every(id => attendees.includes(id)))
+                    throw new Error("This request already scheduled a different meeting. Review the meeting details.");
+                if (row.status != STATUSES.SCHEDULED) throw new Error("This meeting has already been cancelled.");
+                return {...row, attendees: previous};
+            }
+        }
         if (participants) await planner.checkBookingAsync(exec, meeting, participants);
+        return meeting;
     });
+    if (saved.meeting_id != meeting_id) return saved;
     if (ends_at > now) for (const id of attendees)
         if (id != owner_person_id) await _notifyAsync(meeting, id, "meeting_scheduled");
     return meeting;
@@ -80,7 +104,7 @@ async function _notifyAsync(meeting, recipient_person_id, category) {
 
 // Only the meeting attendees receive a conference URL. Keep it out of
 // meeting titles, public availability projections and push payloads.
-const CALENDAR_EVENTS = `SELECT m.*, p.meeting_url FROM meeting m LEFT JOIN panel_assignment p
+const CALENDAR_EVENTS = `SELECT ${MEETING_COLUMNS}, p.meeting_url FROM meeting m LEFT JOIN panel_assignment p
     ON p.org_id=m.org_id AND p.meeting_id=m.meeting_id WHERE m.org_id=?`;
 
 /**

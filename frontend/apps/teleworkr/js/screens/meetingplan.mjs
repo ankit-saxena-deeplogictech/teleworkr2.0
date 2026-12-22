@@ -17,9 +17,14 @@ const slotLabel = epoch => new Date(epoch*1000).toLocaleDateString(uiLanguage,
 
 // POST preserves attendee arrays and keeps the agenda out of request URLs.
 async function request(op, fields={}) {
-    const response = await apimanager.rest(APP_CONSTANTS.API_PATH + "/meetingpost", "POST",
-        {op, id: session.get(APP_CONSTANTS.USERID)?.toString(), org: session.get(APP_CONSTANTS.USERORG)?.toString(), ...fields}, true);
-    if (!response?.result) throw new Error(response?.reason || trUI("Could not reach the meeting service. Try again."));
+    const response = await apimanager.rest({url: APP_CONSTANTS.API_PATH + "/meetingpost", type: "POST",
+        req: {op, id: session.get(APP_CONSTANTS.USERID)?.toString(), org: session.get(APP_CONSTANTS.USERORG)?.toString(), ...fields},
+        sendToken: true, sendErrResp: true, timeout: 20000});
+    if ([401, 403].includes(response?.respErr?.status)) throw new Error(trUI("Sign in again to check meeting access."));
+    if (!response || response.respErr) throw Object.assign(new Error(op == "schedule" ?
+        trUI("Scheduling could not be confirmed. Retry to check and complete this meeting.") :
+        trUI("Could not reach the meeting service. Try again.")), {retry: true});
+    if (!response.result) throw new Error(trUI(response.reason || "Could not reach the meeting service. Try again."));
     return response;
 }
 
@@ -144,9 +149,26 @@ export async function renderMeetingScheduler(host, saved) {
     </form>`;
     const form = host.querySelector("form"), error = form.querySelector('[role="alert"]');
     const check = wireMeetingPlan(form);
-    form.oninput = () => {error.textContent = "";};
+    const submit = form.querySelector('[data-meet="create"]');
+    let pending;
+    form.oninput = () => {
+        pending = null;
+        error.textContent = "";
+        submit.textContent = trUI("Review meeting");
+    };
+    async function schedule() {
+        try {await request("schedule", pending);}
+        catch (err) {
+            if (err.retry) submit.textContent = trUI("Retry");
+            else {pending = null; submit.textContent = trUI("Review meeting");}
+            throw err;
+        }
+        pending = null;
+        if (form.isConnected) await saved();
+    }
     form.onsubmit = async event => {
         event.preventDefault();
+        if (form.inert) return;
         const title = form.querySelector("#meet-title").value.trim();
         if (!title) {error.textContent = trUI("Enter a meeting title."); return;}
         const agenda = form.querySelector("#meet-agenda").value.trim();
@@ -157,6 +179,9 @@ export async function renderMeetingScheduler(host, saved) {
         form.inert = true;
         error.textContent = "";
         try {
+            // A lost acknowledgement can make our own booking look like a
+            // conflict. Replay only the exact, already reviewed request.
+            if (pending) return await schedule();
             const reviewed = await check();
             if (!reviewed || !form.isConnected || host.hidden) return;
             const {choice, participants, rows, cost} = reviewed;
@@ -166,8 +191,10 @@ export async function renderMeetingScheduler(host, saved) {
             const confirmed = await states.confirmAction({title: trUI`Schedule “${title}”?`,
                 body: `${slotLabel(choice.starts_at)} · ${cost}`, collateral: rows, confirmLabel: trUI("Schedule meeting")});
             if (!confirmed || !form.isConnected) return;
-            await request("schedule", {...choice, title, agenda});
-            if (form.isConnected) await saved();
+            const client_request_id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                n => n.toString(16).padStart(2, "0")).join("");
+            pending = {...choice, title, agenda, client_request_id};
+            await schedule();
         } catch (err) {error.textContent = err.message;}
         finally {form.inert = false;}
     };

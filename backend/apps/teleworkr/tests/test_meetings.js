@@ -183,6 +183,7 @@ async function _testScheduler(w) {
     _check("the entire duration must fit each shift to avoid a warning",
         late.participants.filter(p => p.outside_hours).length == 1 && late.participants.find(p => p.outside_hours).person_id == w.bob);
     for (const [label, fields, reason] of [
+        ["invalid request ID", {client_request_id: " "}, /request ID/],
         ["missing agenda over 30 minutes", {ends_at: start+1860, agenda: "   "}, /agenda is required/],
         ["non-text agenda", {ends_at: start+3600, agenda: {}}, /agenda may contain/],
         ["oversized agenda", {agenda: "a".repeat(2001)}, /agenda may contain/],
@@ -216,6 +217,20 @@ async function _testScheduler(w) {
     _check("suggestions skip approved leave", (await call("suggest")).slots[0].starts_at == start+86400);
     _check("a longer call with an agenda can be reserved", (await call("schedule", {
         starts_at: start+86400, ends_at: start+86400+3600, agenda: "Discuss next steps"})).result);
+    const retry = {client_request_id: "retry_1", starts_at: start+2*86400, ends_at: start+2*86400+1800};
+    const [first, second] = await Promise.all([call("schedule", retry), call("schedule", retry)]);
+    const replay = await call("schedule", retry);
+    _check("concurrent and delayed retries receive the original booking", first.result && second.result && replay.result &&
+        first.meeting.meeting_id == second.meeting.meeting_id && first.meeting.meeting_id == replay.meeting.meeting_id &&
+        Array.isArray(replay.meeting.attendees) && replay.meeting.attendees.includes(w.bob));
+    const alerts = await dblayer.getQueryOrThrow(
+        "SELECT 1 FROM notification WHERE org_id=? AND category='meeting_scheduled' AND object_ref=?",
+        [w.org_id, first.meeting.meeting_id]);
+    _check("retries do not raise duplicate invitations", alerts.length == 1);
+    const changed = await call("schedule", {...retry, title: "A different booking"});
+    _check("a changed booking cannot reuse a request ID", !changed.result && /different meeting/.test(changed.reason));
+    await meetings.cancelAsync({org_id: w.org_id, actor_person_id: w.alice, meeting_id: first.meeting.meeting_id});
+    _check("a stale retry cannot resurrect a cancelled booking", /cancelled/.test((await call("schedule", retry)).reason));
 }
 
 async function _buildWorld() {

@@ -19,7 +19,7 @@ exports.doService = async request => {
             case "preview": return {...CONSTANTS.TRUE_RESULT, ...await planner.previewAsync(event)};
             case "suggest": return {...CONSTANTS.TRUE_RESULT, slots: await planner.suggestAsync(event)};
             case "schedule": return {...CONSTANTS.TRUE_RESULT, meeting: await meetings.scheduleAsync(
-                {...event, title: request.title, agenda: request.agenda})};
+                {...event, title: request.title, agenda: request.agenda, client_request_id: request.client_request_id})};
             default: return CONSTANTS.FALSE_RESULT;
         }
     } catch (err) {

@@ -4,7 +4,7 @@
     "headers": {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "POST, GET",
-        "Access-Control-Allow-Headers": "*",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type, Content-Encoding, X-API-Key, *",
         "Access-Control-Expose-Headers": "*",
         "Access-Control-Max-Age": 86400
     },

@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Sign in again to check meeting access.": ["बैठक की अनुमति जाँचने के लिए फिर से साइन इन करें।","再度サインインして会議の権限を確認してください。"],
+    "Scheduling could not be confirmed. Retry to check and complete this meeting.": ["बैठक की पुष्टि नहीं हो सकी। जाँच और पुष्टि के लिए फिर कोशिश करें।","会議の予約を確認できませんでした。再試行して確認し、予約を完了してください。"],
     "(72h limit)": ["(72 घंटे की सीमा)","（72時間以内）"],
     "(SLA {0}d{1})": ["(SLA {0} दिन{1})","（SLA {0}日{1}）"],
     "(leave unchanged to reuse)": ["(दोबारा इस्तेमाल के लिए न बदलें)","（再利用する場合は変更不要）"],
