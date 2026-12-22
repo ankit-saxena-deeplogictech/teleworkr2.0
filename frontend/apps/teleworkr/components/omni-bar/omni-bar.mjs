@@ -4,6 +4,7 @@
  */
 import {trUI, uiLanguage} from "../../js/messages.mjs";
 import {apiman} from "../../js/apiclient.mjs";
+import {clientEventId} from "../../js/clientevent.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../../js/states.mjs";
 import {actions, localDate, parseCommand, suggest, matchesTarget} from "./commands.mjs";
@@ -18,7 +19,7 @@ const _me = () => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
 async function _call(api, op, extra={}) {
     const search = api == "search";
     const result = await apiman.rest(APP_CONSTANTS.API_PATH + "/" + api, search ? "POST" : "GET",
-        {..._me(), ...(search ? {} : {op}), ...extra}, true);
+        {..._me(), ...(search ? {} : {op}), ...extra}, true, false, false, false, false, 15000);
     if (!result?.result) throw new Error(result?.reason || trUI("The service did not respond."));
     return result;
 }
@@ -74,7 +75,7 @@ function _open(options) {
         const button = document.createElement("button");
         button.className = "btn sm";
         button.textContent = trUI("Retry");
-        button.onclick = retry;
+        button.onclick = () => {input.focus(); retry();};
         status.append(button);
     }
 
@@ -222,7 +223,7 @@ async function _execute(command, options) {
     if (minutes !== undefined && (!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440))
         throw new Error(trUI("Use a duration between 1 minute and 24 hours."));
     if (action == "clock" || (action == "log" && task && minutes)) {
-        command.eventId ||= crypto.randomUUID();
+        command.eventId ||= clientEventId();
         const params = {client_event_id: command.eventId};
         if (task) {
             params.task_ref = task.id;

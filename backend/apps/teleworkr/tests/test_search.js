@@ -59,7 +59,15 @@ exports.runTestsAsync = async function(argv) {
         const {message} = await chat.sendAsync({...base, conversation_id, body: "Atlas is ready"});
         const dm = await chat.openDmAsync({...base, other_person_id: outsider.person_id});
         await chat.sendAsync({...base, conversation_id: dm.conversation.conversation_id, body: "Confidential"});
-        check("no private message or count", JSON.stringify((await request("Confidential")).items) == "[]");
+        // Compare the complete response. Checking items alone would miss a
+        // total or per-type count leaking the existence of a restricted hit.
+        const absent = await request("quartz floater");
+        const noLeak = async (query, extra) => JSON.stringify(await request(query, extra)) == JSON.stringify(absent);
+        check("no private message or count", absent.result && !absent.items.length && await noLeak("Confidential"));
+        check("hidden task IDs and transposed titles are indistinguishable from a miss",
+            await noLeak(hidden.task_ref) && await noLeak("restrcited draft"));
+        check("uninvited rooms and unpublished or restricted file names leak no counts",
+            await noLeak("discussion", {id: outsider.email}) && await noLeak("Poster") && await noLeak("unpublished"));
         check("cannot spoof the actor", !(await request("Confidential", {actor_person_id: owner.person_id})).items.length);
         check("memberships protect both page titles and embedded names", !(await find("playbook")).length && !(await find("Poster")).length);
         await wiki.addSpaceMemberAsync({...base, space_id, person_id: actor.person_id});
@@ -104,6 +112,8 @@ exports.runTestsAsync = async function(argv) {
         for (const capability of ["task.read", "telemeet.join"]) await permissions.grantAsync({org_id,
             person_id: actor.person_id, scope_type: "org", capability, effect: "deny", granted_by: owner.person_id});
         check("explicit deny hides scoped groups", (await find("atlas")).map(r => r.type).join(",") == "person,app");
+        check("denied tasks and rooms expose no counts even for an assignee or invitee",
+            await noLeak(task.task_ref) && await noLeak("discussion"));
         const unmatched = await request("quartz floater");
         check("an unmatched query never creates a task", unmatched.result && !unmatched.items.length &&
             (await tasks.listTasksAsync(base)).total == 9);

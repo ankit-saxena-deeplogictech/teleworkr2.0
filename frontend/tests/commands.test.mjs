@@ -3,6 +3,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {actions, localDate, matchesTarget, parseCommand, suggest} from "../apps/teleworkr/components/omni-bar/commands.mjs";
 
+import {clientEventId} from "../apps/teleworkr/js/clientevent.mjs";
+
+test("clock and log commands work on origins without randomUUID", () => {
+    assert.equal(clientEventId({randomUUID: () => "native-id"}), "native-id");
+    assert.equal(clientEventId({getRandomValues: bytes => bytes.fill(10)}), "0a".repeat(16));
+});
+
 const all = Object.keys(actions);
 const commands = (text, allowed=all) => suggest(text, parseCommand(text), allowed);
 

@@ -19,6 +19,7 @@
 
 import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
+import {clientEventId} from "../clientevent.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {gapFiller} from "../../components/gap-filler/gap-filler.mjs";
@@ -141,9 +142,9 @@ function _logForm(root, draft, editable) {
     </form>`);
     const form = totals.nextElementSibling, error = form.querySelector('[role="alert"]');
     const minutes = form.querySelector("#log-minutes");
-    let client_event_id = crypto.randomUUID();
+    let client_event_id = clientEventId();
     form.querySelector('[type="button"]').onclick = () => form.remove();
-    form.oninput = () => {error.textContent = ""; client_event_id = crypto.randomUUID();};
+    form.oninput = () => {error.textContent = ""; client_event_id = clientEventId();};
     form.onsubmit = async event => {
         event.preventDefault();
         if (form.inert) return;
