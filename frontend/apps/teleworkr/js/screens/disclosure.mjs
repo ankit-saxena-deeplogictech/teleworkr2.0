@@ -15,6 +15,7 @@
  */
 
 import {trUI, englishSuffix} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -193,7 +194,7 @@ const _keepLabel = value => {
 };
 const _pretty = key => {const s = key.replace(/_/g, " "); return s.charAt(0).toUpperCase() + s.slice(1);};
 const _hhmm = minute => `${String(Math.floor(minute/60)).padStart(2, "0")}:${String(minute%60).padStart(2, "0")}`;
-const _hm = totalSeconds => `${Math.floor(totalSeconds/3600)}h ${String(Math.floor((totalSeconds%3600)/60)).padStart(2, "0")}m`;
+const _hm = locale.formatDuration;
 
 async function _rest(op, extra={}) {
     let response;

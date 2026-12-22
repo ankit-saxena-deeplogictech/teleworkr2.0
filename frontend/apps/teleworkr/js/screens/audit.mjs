@@ -15,6 +15,7 @@
  */
 
 import {trUI, uiLanguage} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -23,7 +24,7 @@ const API = "audit";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 const _when = ts => ts ? new Date(ts*1000).toLocaleString(uiLanguage) : "—";
-const _hm = seconds => seconds == null ? "—" : `${Math.floor(seconds/3600)}h ${Math.floor((seconds%3600)/60)}m`;
+const _hm = seconds => seconds == null ? "—" : locale.formatDuration(seconds);
 
 /** A handful of common, real actions get a real sentence; everything else falls back honestly. */
 const TEMPLATES = {

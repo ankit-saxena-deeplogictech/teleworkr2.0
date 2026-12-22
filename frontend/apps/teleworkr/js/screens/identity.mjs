@@ -203,7 +203,7 @@ function _renderMovement(root, {joiners, movers, leavers}) {
             <div class="up t3" style="color:var(--ember)">${trUI("Leavers — notice, suspended or ended")}</div>
             ${leavers.length ? leavers.map(l => `<div class="tr-track-row">
                 <span class="grow">${states.esc(l.display_name || l.email)}</span>
-                <span class="sm t3">${trUI`${states.esc(l.status)} since ${states.esc(l.valid_from)}`}</span>
+                <span class="sm t3">${trUI`${states.esc(statusLabel(l.status))} since ${states.esc(l.valid_from)}`}</span>
             </div>`).join("") : `<div class="tr-empty">${trUI("Nobody currently in notice, suspended or ended.")}</div>`}
             <div class="sm t3" style="margin-top:6px">${trUI("Session revocation and the H3 offboarding chain are L4's job, not yet built — ending employment here closes the period, it doesn't touch a live sign-in.")}</div>
         </div>`;

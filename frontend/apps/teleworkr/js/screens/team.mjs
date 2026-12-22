@@ -4,7 +4,8 @@
  * License: See the enclosed LICENSE file.
  */
 
-import {trUI, uiLanguage} from "../messages.mjs";
+import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -38,7 +39,7 @@ async function _view(item) {
     if (!loading.isConnected) return;
     if (!boardResponse) return _error(root);
 
-    const shared = boardResponse.shared_minutes ? _hm(boardResponse.shared_minutes) : null;
+    const shared = boardResponse.shared_minutes ? locale.formatDuration(boardResponse.shared_minutes*60) : null;
     const spanLabel = boardResponse.span ? `${_clock(state.date, boardResponse.span.from)} – ${
         _clock(state.date, boardResponse.span.to)}` : null;
 
@@ -136,7 +137,7 @@ function _personRow(person, board, names) {
     } else if (stateRow?.workday) chip = "";
     else if (stateRow?.reason == "off_day") {chip = `<span class="tm-chip off">${trUI("off day")}</span>`; detail = trUI("not a working day for them");}
     else if (stateRow?.reason == "undeclared") {chip = `<span class="tm-chip undeclared">${trUI("undeclared")}</span>`; detail = trUI("no window declared — named, not guessed");}
-    else {chip = `<span class="tm-chip undeclared">${trUI("unavailable")}</span>`; detail = stateRow?.reason || "";}
+    else {chip = `<span class="tm-chip undeclared">${trUI("unavailable")}</span>`; detail = states.esc(statusLabel(stateRow?.reason) || "");}
     return `<div class="tm-row" data-person="${states.esc(person.person_id)}">
         <span class="grow"><b>${states.esc(names[person.person_id] || person.person_id)}</b></span>
         <span class="t2 sm">${detail}</span>
@@ -168,6 +169,5 @@ const _clock = (date, epochMinutes) => {
     const minutes = ((epochMinutes - midnight) % 1440 + 1440) % 1440;
     return `${String(Math.floor(minutes/60)).padStart(2, "0")}:${String(Math.round(minutes%60)).padStart(2, "0")}`;
 };
-const _hm = minutes => `${Math.floor(minutes/60)}h ${String(Math.round(minutes%60)).padStart(2, "0")}m`;
 const _longDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
     {timeZone: "UTC", weekday: "long", day: "numeric", month: "long"});

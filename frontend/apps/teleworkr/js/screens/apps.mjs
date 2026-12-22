@@ -104,8 +104,8 @@ function _render(root) {
         </div>
 
         ${state.catalogue.running_task_ref ? `<div class="tr-panel" style="margin-top:10px">
-            ${trUI("Timer is running on")} <b>${states.esc(state.catalogue.running_task_ref)}</b>. Anything you open from here
-            attributes its session to that task — you'll confirm it later in reconstruct my day, never silently.
+            ${trUI("Timer is running on")} <b>${states.esc(state.catalogue.running_task_ref)}</b>.
+            ${trUI("Sessions you start here are linked to that task. You can confirm the time later in Reconstruct my day.")}
         </div>` : ""}
 
         <div class="tr-card" style="margin-top:10px">
@@ -269,7 +269,7 @@ function _adminFormHtml(editing) {
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <label class="sm"><input type="checkbox" id="ap-f-requires"${a.requires_request ? " checked" : ""}> ${trUI("Needs a request")}</label>
-            <input class="inp" id="ap-f-cost" type="number" placeholder="Cost/seat (minor units)" value="${a.cost_per_seat_minor ?? ""}" style="width:180px">
+            <input class="inp" id="ap-f-cost" type="number" placeholder="${trUI("Cost/seat (minor units)")}" value="${a.cost_per_seat_minor ?? ""}" style="width:180px">
             <input class="inp" id="ap-f-currency" placeholder="GBP" value="${states.esc(a.cost_currency||"")}" style="width:70px">
             <select class="inp" id="ap-f-approver" style="width:190px">
                 <option value="">${trUI("No named approver")}</option>

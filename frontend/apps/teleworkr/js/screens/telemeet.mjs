@@ -18,7 +18,7 @@
  * License: See the enclosed LICENSE file.
  */
 
-import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
+import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -36,7 +36,7 @@ const _initial = name => (name||"?").trim()[0]?.toUpperCase() || "?";
 /** The server JSON-parses every GET value, so free text is sent JSON-encoded and arrives exactly as typed. */
 const _text = value => JSON.stringify(String(value ?? ""));
 const _clock = epoch => new Date(epoch*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
-const _meetingDate = new Intl.DateTimeFormat(undefined, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
+const _meetingDate = new Intl.DateTimeFormat(uiLanguage, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
 const _mins = seconds => trUI`${Math.max(1, Math.round(seconds/60))} min`;
 
 let state = null;    // the screen
@@ -685,7 +685,7 @@ function _renderSide(full) {
 
     const notes = side.querySelector("#tmt-notes");
     notes.innerHTML = data.notes.length ? data.notes.map(n => `<div class="tmt-line" data-line="${states.esc(n.line_id)}">
-        <span class="tmt-kind ${n.kind}">${n.kind}</span>
+        <span class="tmt-kind ${n.kind}">${states.esc(statusLabel(n.kind))}</span>
         <span style="flex:1;word-break:break-word">${states.esc(n.text)}${n.assignee_person_id ? ` <span class="t3">→ ${states.esc(_nameOf(n.assignee_person_id))}</span>` : ""}</span>
         <span class="tmt-actions"><button data-edit="${states.esc(n.line_id)}">${trUI("Edit")}</button><button data-remove="${states.esc(n.line_id)}">✕</button></span></div>`).join("") :
         `<div class="sm t3">${trUI("Nothing yet. Type a note, or mark a line as an Action or a Decision.")}</div>`;
@@ -765,7 +765,7 @@ async function _finishCall(why) {
         <h2 class="disp" style="font-size:16px">${why == "dropped" ? trUI("You were disconnected") : trUI("You left the call")}${room?.room?.ended_at ? trUI(" — the call has ended") : ""}</h2>
         <div class="sm">${seconds >= 60 ? trUI`${_mins(seconds)} on the call${room?.room?.task_ref ? trUI` was logged to ${states.esc(room.room.task_ref)}` : trUI(" was logged to your timesheet")}.` : trUI("Calls under a minute aren't logged.")}</div>
         ${notes.length ? `<div class="up t3">${trUI`Notes${room.room.ended_at ? "" : trUI(" so far")}`}</div><div class="tmt-notes">${notes.map(n => `<div class="tmt-line">
-            <span class="tmt-kind ${n.kind}">${n.kind}</span><span style="flex:1">${states.esc(n.text)}${n.assignee_person_id ? ` <span class="t3">→ ${states.esc(_nameOf(n.assignee_person_id))}</span>` : ""}${
+            <span class="tmt-kind ${n.kind}">${states.esc(statusLabel(n.kind))}</span><span style="flex:1">${states.esc(n.text)}${n.assignee_person_id ? ` <span class="t3">→ ${states.esc(_nameOf(n.assignee_person_id))}</span>` : ""}${
                 n.task_ref_created ? ` <span class="chip">${trUI`became ${states.esc(n.task_ref_created)}`}</span>` : ""}</span></div>`).join("")}</div>` : ""}
         <div class="row"><button class="btn pri" id="tmt-again">${trUI("Back to calls")}</button>
             ${!room?.room?.ended_at ? `<button class="btn" id="tmt-rejoin">${trUI("Rejoin")}</button>` : ""}</div></div></div>`;

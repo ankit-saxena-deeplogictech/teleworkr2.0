@@ -20,7 +20,7 @@ test("switching screens preserves the same call until logout", async () => {
     const surface = {parentElement: {}, replaceChildren() {}}, root = element(), dock = element();
     const {showCall, render, stopCall} = runInNewContext(source +
         "\nstate = screen; rtc = call; ({showCall, render, stopCall});", {
-        screen: {surface, root, dock}, call, window: {}, clearInterval: id => stopped.push(id),
+        screen: {surface, root, dock}, call, window: {}, uiLanguage: "ja", clearInterval: id => stopped.push(id),
         session: {get: () => "viewer"}, APP_CONSTANTS: {API_PATH: "/apps/teleworkr"},
         apiman: {rest: async (url, method, req) => requests.push([req.op, req.room_id])}
     });

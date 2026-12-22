@@ -18,6 +18,7 @@
  */
 
 import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -34,7 +35,7 @@ const DAY_LABELS = {1: "M", 2: "T", 3: "W", 4: "T", 5: "F", 6: "S", 7: "S"};
 const _hhmm = minutes => minutes == null ? "" :
     `${String(Math.floor(minutes/60)).padStart(2, "0")}:${String(minutes%60).padStart(2, "0")}`;
 const _minutesFromHHMM = value => {const [h, m] = (value||"0:0").split(":").map(Number); return h*60 + (m||0);};
-const _hm = minutes => `${Math.floor(minutes/60)}h ${minutes%60}m`;
+const _hm = minutes => locale.formatDuration(minutes*60);
 
 let state = null;
 

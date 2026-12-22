@@ -56,6 +56,8 @@ function _testCatalogueShape() {
     LOG.console("\n the catalogue's own shape\n");
     const REQUIRED = ["label", "reaches", "channels", "timing", "breaks_window", "mutable"];
     for (const [name, entry] of Object.entries(notifications.CATALOGUE)) {
+        for (const language of ["hi", "ja"]) _check(`${name} has a ${language} label`,
+            notifications.presentation({category: name}, language).label !== entry.label);
         _check(`${name} declares every required field`, REQUIRED.every(field => field in entry), JSON.stringify(entry));
         _check(`${name}'s channels is a non-empty array`, Array.isArray(entry.channels) && entry.channels.length > 0);
     }
@@ -104,6 +106,12 @@ async function _testFeedAndRead(w) {
     _check("Japanese interview updates localize the system title",
         notifications.presentation({category: "meeting_scheduled", payload: {interview_event: "moved",
             title: "Interview rescheduled"}}, "ja").body.includes("面接"));
+    const title = "Interview · Screen";
+    _check("the interview reminder prefix is localized, leaving the round name intact",
+        notifications.presentation({category: "meeting_starting", payload: {title, generated_interview: 1}}, "hi").body ==
+            "साक्षात्कार · Screen");
+    _check("a lookalike user-written meeting title remains unchanged",
+        notifications.presentation({category: "meeting_starting", payload: {title}}, "ja").body == title);
     _check("the feed carries delivered and digest rows",
         feed1.notifications.some(n => n.notification_id == incident1.notification_id) &&
         feed1.notifications.some(n => n.notification_id == digestOne.notification_id));

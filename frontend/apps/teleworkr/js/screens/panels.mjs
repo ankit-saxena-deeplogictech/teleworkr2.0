@@ -4,7 +4,7 @@
  * then rechecks the selected instants at offer and booking time.
  * (C) 2026 TekMonks. All rights reserved.
  */
-import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
+import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {states} from "../states.mjs";
 import {clientEventId} from "../clientevent.mjs";
 import {joinLink, localTime, localZone, meetingUrl, safeZone, slotEpoch, slotText} from "../interview.mjs";
@@ -24,7 +24,7 @@ export function panelsHtml(round, record, state) {
         <h3>${trUI`Interviews · ${esc(round.title)}`}</h3>
         ${panels.map(panel => `<div class="tr-card" data-panel="${esc(panel.panel_assignment_id)}">
             <div class="row wrap"><b class="sm">${esc(slotText(panel, zone))}</b>
-                <span class="chip">${esc(panel.status.replaceAll("_"," "))}</span>
+                <span class="chip">${esc(statusLabel(panel.status.replaceAll("_"," ")))}</span>
                 ${panel.status == "scheduled" ? joinLink(panel.meeting_url) : ""}
             </div>
             <div class="sm t2">${panel.interviewers.map(person => esc(person.name)).join(", ")}
@@ -103,7 +103,7 @@ function composerHtml(record, state, moving) {
 }
 
 function resultsHtml(result, zone, roster, multiple) {
-    const {load, slots, suggestion, next_date} = result;
+    const {load, slots, next_date} = result;
     const days = new Map();
     for (const slot of slots) {
         const {date} = localTime(slot.scheduled_start, zone);
@@ -115,8 +115,11 @@ function resultsHtml(result, zone, roster, multiple) {
         ${load.map(row => `<p class="sm">${trUI`${esc(names.get(row.person_id) || row.person_id)}
             ${row.timezone ? " · " + esc(row.timezone) : ""} · ${esc(row.panels)} panel${englishSuffix(row.panels)}
             · ${Math.floor(row.seconds/3600)}h ${Math.floor(row.seconds%3600/60)}m`}</p>`).join("")}
-        ${!slots.length ? `<div class="tr-note">${trUI`No common slot in these seven days. ${esc(suggestion ||
-            trUI("Try a different start date or split the panel."))}
+        ${!slots.length ? `<div class="tr-note">${trUI`No common slot in these seven days. ${esc([
+            next_date ? trUI`Next common date is ${next_date}.` : trUI("No common slot in the next five weeks."),
+            load.length > 1 ? trUI("Split the panel or choose another interviewer.") :
+                trUI("Choose another interviewer or adjust the search dates.")
+        ].join(" "))}
             ${next_date ? `<button class="btn sm" data-pc-next>${trUI`Check from ${esc(next_date)}`}</button>` : ""}`}</div>` :
         `<p class="sm"><b>${trUI`Everyone free · ${esc(zone)}`}</b> ${trUI`· Select one slot to book${multiple ? trUI(" or up to 10 to offer.") : "."}`}</p>
         ${[...days.entries()].map(([date, day], i) => `<details${!i ? " open" : ""}>

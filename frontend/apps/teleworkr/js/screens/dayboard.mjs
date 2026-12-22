@@ -16,7 +16,7 @@
  * License: See enclosed LICENSE file.
  */
 
-import {trUI, englishSuffix} from "../messages.mjs";
+import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -180,7 +180,8 @@ function _needsYou(board) {
         <div class="db-list">${items.map(item => `<div class="db-row">
             <span class="db-dot ${item.other_availability?.online_now?"awake":""}"></span>
             <div class="grow">
-                <div class="sm">${states.esc(item.action || item.bucket)}${item.task_ref?` · ${states.esc(item.task_ref)}`:""}</div>
+                <div class="sm">${states.esc(item.action ? statusLabel(item.action.replace(/^task\./, "").replaceAll("_", " ")) :
+                    BUCKET_LABELS[item.bucket] || item.bucket)}${item.task_ref?` · ${states.esc(item.task_ref)}`:""}</div>
                 <div class="xs t3">${states.esc(item.by_name)} · ${states.esc(_ago(item.at))}</div>
             </div>
         </div>`).join("")}</div>
@@ -276,7 +277,7 @@ function _briefRowHtml(item) {
     return `<div class="db-row">
         <span class="db-dot ${item.other_availability?.online_now?"awake":""}"></span>
         <div class="grow">
-            <div class="sm">${states.esc(trUI(item.why))}</div>
+            <div class="sm">${states.esc(item.why)}</div>
             <div class="xs t3">${states.esc(item.by_name)}${item.task_ref?` · ${states.esc(item.task_ref)}`:""} · ${states.esc(_ago(item.at))}</div>
         </div>
     </div>`;

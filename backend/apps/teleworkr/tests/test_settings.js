@@ -82,6 +82,9 @@ async function _testLanguage(w) {
     }
     _check("a supplied person id cannot change another account",
         (await bootstrap({id: `bob.settings.${w.stamp}@example.invalid`})).language === null);
+    const pending = await bootstrap();
+    _check("restoring a language grants no access to a user awaiting roles",
+        pending.language === "ja" && !pending.tabs.length && !pending.capabilities.length && !pending.home);
     _check("unknown languages do not overwrite the last supported choice",
         !(await save("fr")).result && !(await save(["en"])).result && (await bootstrap()).language === "ja");
     const other = await spine.createOrgAsync({name: "Other language workspace"});

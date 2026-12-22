@@ -528,8 +528,8 @@ function _renderBanners() {
         const level = {blocked: "block", degraded: "warn", read_only: "warn",
             local_only: "info", queued: "queued"}[banner.level] || "info";
         return `<div class="banner ${level}" role="status">
-            <span>${states.esc(banner.message)}</span>
-            ${banner.what_to_do ? `<span class="what">${states.esc(banner.what_to_do)}</span>` : ""}
+            <span>${states.esc(trUI(banner.message))}</span>
+            ${banner.what_to_do ? `<span class="what">${states.esc(trUI(banner.what_to_do))}</span>` : ""}
         </div>`;
     }).join("");
 }
@@ -621,7 +621,13 @@ async function toggleClock() {
             title: trUI`Clock out at ${_time(preview.at)}?`,
             body: trUI`${locale.formatDuration(preview.session_seconds)} will be recorded for today, bringing the day to ${
                 locale.formatDuration(preview.today_total_seconds)}.`,
-            collateral: preview.warnings.map(warning => warning.message),
+            collateral: preview.warnings.map(warning => {
+                if (warning.kind === "timer_running") return preview.running?.task_ref ?
+                    trUI`The timer is running on ${preview.running.task_ref}.` : trUI("The timer is running.");
+                if (warning.kind === "tasks_in_progress") return warning.count === 1 ?
+                    trUI("1 task is still in progress.") : trUI`${warning.count} tasks are still in progress.`;
+                return trUI(warning.message);
+            }),
             confirmLabel: trUI("Clock out")});
         if (!confirmed) return;
 

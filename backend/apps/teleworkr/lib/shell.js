@@ -250,7 +250,8 @@ exports.projectAsync = async function(request) {
     const held = active ? await exports.heldCapabilitiesAsync(org_id, person_id, asOf) : [];
     if (!held.length) return {          // Shared surfaces also require admission.
         access_required: (!employment || active) && (await joinRequests.membershipAsync(org_id, person_id)).eligible,
-        person: _person(person), language: null, employment: null, capabilities: [], tabs: [], consoles: [], home: null,
+        person: _person(person), language: active ? await languages.preferenceAsync(org_id, person_id) : null,
+        employment: null, capabilities: [], tabs: [], consoles: [], home: null,
         coverage: {visible: 0, total: Object.keys(SURFACES).length},
         banners: [{level: "blocked", source: "employment",
             message: "No employment is in force for you in this organisation on this date.",

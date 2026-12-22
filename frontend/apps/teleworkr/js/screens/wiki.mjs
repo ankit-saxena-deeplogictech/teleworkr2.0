@@ -119,7 +119,7 @@ function _renderBrowse(root, pages) {
                 <span class="grow"><b>${states.esc(page.title)}</b>
                     ${page.status == "deprecated" ? ` <span class="sm t3">${trUI("— deprecated")}</span>` : ""}
                     <br><span class="sm t3">${states.esc(page.owner_person_id ? "" : trUI("no owner · "))}${
-                        states.esc(statusLabel(page.visibility) || trUI("inherits space"))} · ${states.esc(_status(page.status))}</span></span>
+                        states.esc(_audience(page.visibility) || trUI("inherits space"))} · ${states.esc(_status(page.status))}</span></span>
             </div>`).join("") : `<div class="tr-empty">${trUI("No pages here yet.")}</div>`}
         </div>
         <div id="wk-drawer"></div>`;
@@ -184,7 +184,7 @@ function _creationHtml(space) {
             <button type="submit" class="btn pri" data-wk="do-new-${kind}">${space ? trUI("Create") : trUI("Create draft")}</button>
         </fieldset>
         <div class="sm" role="alert"></div>
-        ${space ? "" : `<div class="sm t3" style="margin-top:6px">${trUI`Templates: ${(state.templates||[]).join(" · ")}`}</div>`}
+        ${space ? "" : `<div class="sm t3" style="margin-top:6px">${trUI`Templates: ${(state.templates||[]).map(t => states.esc(trUI(t))).join(" · ")}`}</div>`}
     </form>`;
 }
 
@@ -274,7 +274,7 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
         <div class="row wrap">
             <div><div class="up t3">${states.esc(page.title)}</div>
                 <span class="sm t3">${states.esc(space.name)} · ${states.esc(_status(page.status))} · ${
-                    states.esc(page.visibility || trUI`inherits ${space.default_visibility}`)}${
+                    states.esc(_audience(page.visibility) || trUI`inherits ${_audience(space.default_visibility)}`)}${
                     page.owner_person_id ? "" : trUI(" · no owner")}</span></div>
             <div class="push row wrap" style="gap:6px">
                 <button class="btn" data-wk="toggle-watch">${data.watching ? trUI("Watching") : trUI("Watch")}</button>
@@ -292,7 +292,7 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
         ${_reviewHtml(data, isOwner)}
 
         <div class="sm t3" style="margin-top:8px">${trUI`Reviewed ${page.last_reviewed_at ?
-            new Date(page.last_reviewed_at*1000).toLocaleDateString(uiLanguage) : "never"} by ${states.esc(page.last_reviewed_by || "—")}
+            new Date(page.last_reviewed_at*1000).toLocaleDateString(uiLanguage) : trUI("never")} by ${states.esc(page.last_reviewed_by || "—")}
             · review every ${page.review_cadence_months || "—"} month(s)`}</div>
 
         ${taskRefs.length ? `<div class="sm t3" style="margin-top:6px">${trUI`Linked tasks: ${taskRefs.map(t => states.esc(t)).join(", ")}`}</div>` : ""}
@@ -373,7 +373,7 @@ function _wireEditor(drawer, data) {
     });
 }
 
-const _status = value => ({draft: trUI("Draft"), in_review: trUI("In review"), published: trUI("Published")}[value] || value);
+const _status = value => ({draft: trUI("Draft"), in_review: trUI("In review"), published: trUI("Published")}[value] || statusLabel(value));
 
 function _reviewHtml(data, isOwner) {
     const {page, reviews = [], reviewers = [], version_history = []} = data;

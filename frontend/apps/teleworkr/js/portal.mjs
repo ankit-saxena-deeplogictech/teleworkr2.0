@@ -11,7 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
-import {trUI, uiLanguage} from "./messages.mjs";
+import {trUI, uiLanguage, statusLabel} from "./messages.mjs";
 import {APP_CONSTANTS} from "./constants.mjs";
 import {states} from "./states.mjs";
 import {joinLink, localZone, meetingUrl, safeZone, slotEpoch, slotText} from "./interview.mjs";
@@ -266,7 +266,7 @@ function _myRecordHtml(record) {
     if (!state.editingRecord) return `<div class="tr-card">
         <div class="up t3">${trUI("Your record")}</div>
         <p class="sm">${states.esc(record.full_name)} · ${states.esc(record.email)}${record.phone ? ` · ${states.esc(record.phone)}` : ""}</p>
-        <p class="sm t3">${trUI`Source: ${states.esc(record.source)}${record.resume_ref ? trUI` · Résumé: ${states.esc(record.resume_ref)}` : ""}
+        <p class="sm t3">${trUI`Source: ${states.esc(statusLabel(record.source))}${record.resume_ref ? trUI` · Résumé: ${states.esc(record.resume_ref)}` : ""}
             · Applied ${new Date(record.applied_at*1000).toLocaleDateString(uiLanguage)}`}</p>
         <button class="btn sm" data-pt="edit-record-open" style="margin-top:6px">${trUI("Correct this")}</button>
     </div>`;

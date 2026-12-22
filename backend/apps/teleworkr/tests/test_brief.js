@@ -15,6 +15,7 @@ const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 const brief = require(`${TELEWORKR_CONSTANTS.LIBDIR}/brief.js`);
 const notificationsapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/notifications.js`);
 
@@ -148,6 +149,19 @@ async function _testBrief(w) {
         /Unblock/.test(morning.suggested_order[0].action),
         JSON.stringify(morning.suggested_order));
     _check("a normal morning is named normal", morning.state == "normal");
+    for (const [language, unblock, review, reassigned] of [["hi", "रुकावट", "समीक्षा में", "सौंपा"],
+        ["ja", "ブロックを解除", "レビュー中", "担当者"]]) {
+        await languages.setOwnAsync(w.org_id, w.alice, language);
+        const localized = await brief.briefAsync({org_id: w.org_id, person_id: w.alice});
+        const why = bucket => localized.items.find(item => item.bucket == bucket)?.why;
+        _check(`${language} brief actions and statuses use the current preference`,
+            localized.suggested_order[0].action.includes(unblock) && localized.suggested_order[0].action.includes(t1.task_ref) &&
+            why("moved").includes(review) && why("decided").includes(reassigned) &&
+            localized.notifications.every(n => n.language == language));
+        _check(`${language} leaves user-written reasons and comments intact`,
+            why("blocks_you") == "the schema migration failed" && why("needs_reply") == "Is the pricing strip shipping without the annual toggle?");
+    }
+    await languages.setOwnAsync(w.org_id, w.alice, "en");
     // task_assigned now fires for real on both t1 and t3 (dave assigned each to
     // alice, A10-era notification wiring) and comment_mention fires for real on
     // bob's comment on t1 (alice is t1's assignee, not the commenter) — this
@@ -243,6 +257,7 @@ async function _cleanup(w) {
     if (!w?.org_id) return;
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification_setting WHERE org_id=?", [w.org_id]);
+    await dblayer.runCmdBestEffortAsync("DELETE FROM language_preference WHERE org_id=?", [w.org_id]);
     for (const table of ["task_relation", "task_watcher", "task_comment", "task_event", "task"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM working_window WHERE org_id=?", [w.org_id]);

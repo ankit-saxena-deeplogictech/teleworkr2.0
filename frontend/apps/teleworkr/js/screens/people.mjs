@@ -11,6 +11,7 @@
  */
 
 import {trUI, englishSuffix} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {apimanager} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -118,7 +119,7 @@ function _checklist(root) {
         button.addEventListener("click", async _ => {
             const step = button.getAttribute("data-pe-mark"), status = button.getAttribute("data-status");
             if (!(await _rest("mark", {step, status}))) return;
-            states.toast({message: trUI`Marked ${status.replace("_", " ")}.`});
+            states.toast({message: trUI`Marked ${STATUS_LABELS[status] || status}.`});
             state.status = null; await _view();
         });
 }
@@ -153,7 +154,7 @@ function _importBalances(root) {
         <div class="pe-card">
             <div class="up t3">${trUI("Opening leave balances")}</div>
             <div class="sm t3 mt">${trUI("Each row becomes a single dated ledger entry, attributed to the source system —\n                never a stored balance (A6). CSV with a header row:")} <span class="mono xs">${BALANCE_COLUMNS.join(",")}</span>.
-                Import people first; a balance row needs a person to attach to.</div>
+                ${trUI("Import people first. A balance row needs a person to attach to.")}</div>
             <label class="col sm t3" style="margin-top:8px;max-width:220px">${trUI("Cutover date")}
                 <input class="inp" type="date" id="pe-cutover" value="${states.esc(imp.cutover)}"></label>
             <textarea class="inp pe-csv" id="pe-balances-csv" rows="8"
@@ -240,10 +241,7 @@ function _parseCSV(text, columns) {
     });
 }
 
-const _hm = totalSeconds => {
-    const h = Math.floor(totalSeconds/3600), m = Math.floor((totalSeconds%3600)/60);
-    return h > 0 ? `${h}h ${m}m` : `${m}m`;
-};
+const _hm = locale.formatDuration;
 
 async function _rest(op, extra={}) {
     let response;

@@ -12,6 +12,9 @@ const recruitment = require(`${TELEWORKR_CONSTANTS.APIDIR}/recruitment.js`);
 const staff = require(`${TELEWORKR_CONSTANTS.APIDIR}/recruitmentpost.js`);
 const portal = require(`${TELEWORKR_CONSTANTS.APIDIR}/portalpost.js`);
 const calendar = require(`${TELEWORKR_CONSTANTS.APIDIR}/meetings.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
+const meetings = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetings.js`);
+const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 
 exports.runTestsAsync = async function(argv) {
     if (argv[0]?.toLowerCase() != "interviews") return true;
@@ -136,6 +139,9 @@ exports.runTestsAsync = async function(argv) {
             event.attendees.join() == interviewer_person_ids.join() && event.starts_at == panel.scheduled_start &&
             event.meeting_url == meeting_url && teammateEvents[0].meeting_url == meeting_url);
         check("non-attendee cannot read the event", !(await events("hr")).length);
+        await languages.setOwnAsync(org_id, people.lead, "ja");
+        check("only the system prefix follows the calendar viewer's language",
+            (await events("lead"))[0].title == "面接 · Screen" && (await events("employee"))[0].title == "Interview · Screen");
         await refused("owner cannot cancel through calendar", call(calendar, "lead", "cancel", {meeting_id: event.meeting_id}), /Recruitment/);
         const move = (slot, key=token) => candidate("reschedule", {token: key, panel_assignment_id, ...slot});
         await refused("unrelated candidate cannot move the panel", move(slots[3], alternate.token));
@@ -186,6 +192,15 @@ exports.runTestsAsync = async function(argv) {
         const notices = await db.getQueryOrThrow(`SELECT DISTINCT recipient_person_id FROM notification
             WHERE org_id=? AND object_ref=? AND category='meeting_scheduled'`, [org_id, bookedAgain.panel.meeting_id]);
         check("both interviewers notified", interviewer_person_ids.every(id => notices.some(n => n.recipient_person_id == id)));
+        // Bring the event into the reminder window without changing the scheduled panel.
+        await db.runCmdOrThrow("UPDATE meeting SET starts_at=? WHERE org_id=? AND meeting_id=?",
+            [Math.floor(Date.now()/1000)+300, org_id, bookedAgain.panel.meeting_id]);
+        await meetings.raiseStartingSoonNotificationsAsync(org_id, people.lead);
+        const reminder = async () => (await notifications.feedAsync(org_id, people.lead)).notifications.find(
+            row => row.category == "meeting_starting" && row.object_ref == bookedAgain.panel.meeting_id);
+        check("upcoming interview reminder shows the localized calendar title", (await reminder())?.body == "面接 · Screen");
+        await languages.setOwnAsync(org_id, people.lead, "hi");
+        check("existing reminders reflect a language change", (await reminder())?.body == "साक्षात्कार · Screen");
         await hire("transition", {application_id: other.application_id, round_id, kind: "rejected", reason: "Closing this round"});
         check("closing the round releases calendar time", !(await events("lead")).length);
         await refused("a closed offer cannot book on a stale page", candidate("choose_slot", {token: waiting.portal_token,
@@ -203,7 +218,7 @@ exports.runTestsAsync = async function(argv) {
     } finally {
         TELEWORKR_CONSTANTS.CONF.invitations = invitations;
         for (const table of ["interview_delivery","interview_slot_offer","candidate_portal_link","panel_assignment",
-            "meeting","notification","stage_transition","application","candidate","requisition","workflow_pointer",
+            "meeting","notification","language_preference","stage_transition","application","candidate","requisition","workflow_pointer",
             "workflow_version","working_window","audit_event","capability_grant","role_capability","role","employment","org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org_id]);
         for (const id of Object.values(people)) await db.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [id]);

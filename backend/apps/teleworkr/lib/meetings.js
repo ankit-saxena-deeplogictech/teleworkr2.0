@@ -11,6 +11,7 @@ const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
+const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 const planner = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetingplanner.js`);
 
 const STATUSES = Object.freeze({SCHEDULED: "scheduled", CANCELLED: "cancelled"});
@@ -98,13 +99,22 @@ async function _notifyAsync(meeting, recipient_person_id, category) {
     const {org_id, meeting_id, owner_person_id, title, starts_at, ends_at} = meeting;
     try {
         await notifications.notifyAsync({org_id, category, recipient_person_id,
-            actor_person_id: owner_person_id, object_ref: meeting_id, payload: {title, starts_at, ends_at, meeting_id}});
+            actor_person_id: owner_person_id, object_ref: meeting_id, payload: {title, starts_at, ends_at, meeting_id,
+                generated_interview: meeting.generated_interview || undefined}});
     } catch (err) {LOG.error(`Could not raise ${category} for ${meeting_id}: ${err}`);}
 }
 
+// Only the prefix added by interviews._book is interface copy. Compare the
+// original round name so a user-authored "Interview · ..." is never rewritten.
+const GENERATED_INTERVIEW = `CASE WHEN p.meeting_id IS NOT NULL AND m.title LIKE 'Interview · %' THEN EXISTS (
+    SELECT 1 FROM application a JOIN workflow_version v ON v.org_id=a.org_id AND v.workflow_version_id=a.workflow_version_id
+        JOIN json_each(v.rounds) r WHERE a.org_id=p.org_id AND a.application_id=p.application_id
+        AND json_extract(r.value,'$.id')=p.round_id AND json_extract(r.value,'$.title') NOT LIKE '%interview%'
+    ) END AS generated_interview`;
+
 // Only the meeting attendees receive a conference URL. Keep it out of
 // meeting titles, public availability projections and push payloads.
-const CALENDAR_EVENTS = `SELECT ${MEETING_COLUMNS}, p.meeting_url FROM meeting m LEFT JOIN panel_assignment p
+const CALENDAR_EVENTS = `SELECT ${MEETING_COLUMNS}, p.meeting_url, ${GENERATED_INTERVIEW} FROM meeting m LEFT JOIN panel_assignment p
     ON p.org_id=m.org_id AND p.meeting_id=m.meeting_id WHERE m.org_id=?`;
 
 /**
@@ -156,17 +166,22 @@ exports.forRangeAsync = async function(org_id, person_id, from_date, to_date) {
     return _forParticipant(rows, person_id);
 }
 
-function _forParticipant(rows, person_id) {
-    return rows.map(row => ({...row, attendees: JSON.parse(row.attendees), is_owner: row.owner_person_id == person_id}))
+async function _forParticipant(rows, person_id) {
+    const visible = rows.map(row => ({...row, attendees: JSON.parse(row.attendees), is_owner: row.owner_person_id == person_id}))
         .filter(row => row.owner_person_id == person_id || row.attendees.includes(person_id));
+    const language = visible.some(row => row.generated_interview) && await languages.preferenceAsync(visible[0].org_id, person_id);
+    return visible.map(({generated_interview, ...row}) => generated_interview ?
+        {...row, title: notifications.interviewTitle(row.title, language)} : row);
 }
 
 /** The timer covers all attendees. A feed read checks just its own recipient. */
 exports.raiseStartingSoonNotificationsAsync = async function(org_id, person_id) {
     const now = _now();
     const rows = await dblayer.getQueryOrThrow(
-        `SELECT m.org_id, m.owner_person_id, m.meeting_id, m.title, m.starts_at, m.ends_at, a.value AS recipient
+        `SELECT m.org_id, m.owner_person_id, m.meeting_id, m.title, m.starts_at, m.ends_at, a.value AS recipient,
+                ${GENERATED_INTERVIEW}
             FROM meeting m JOIN json_each(m.attendees) a
+            LEFT JOIN panel_assignment p ON p.org_id=m.org_id AND p.meeting_id=m.meeting_id
             WHERE m.status=? AND m.starts_at BETWEEN ? AND ?
             ${org_id ? "AND m.org_id=?" : ""} ${person_id ? "AND a.value=?" : ""}
             AND NOT EXISTS (SELECT 1 FROM meeting_room r WHERE r.org_id=m.org_id

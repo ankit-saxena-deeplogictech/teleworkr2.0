@@ -109,6 +109,9 @@ const LABELS = {
     }
 };
 
+const INTERVIEW = {hi: "साक्षात्कार", ja: "面接", en: "Interview"};
+exports.interviewTitle = (title, language) => title.replace(/^Interview · /, (INTERVIEW[language] || INTERVIEW.en) + " · ");
+
 // Resolve copy at display time. The event and any user-written title keep
 // their original values when the recipient switches languages.
 exports.presentation = function(row, language) {
@@ -120,7 +123,9 @@ exports.presentation = function(row, language) {
         body = typeof payload?.title == "string" ? payload.title : null;
     if (row.category == "interview_cancelled") body = label;
     if (row.category == "meeting_scheduled" && payload?.interview_event == "booked")
-        body = {hi: "साक्षात्कार", ja: "面接", en: "Interview"}[language];
+        body = INTERVIEW[language];
+    if (row.category == "meeting_starting" && payload?.generated_interview && body)
+        body = exports.interviewTitle(body, language);
     if (row.category == "meeting_scheduled" && payload?.interview_event == "moved")
         body = {hi: "साक्षात्कार का समय बदल गया है", ja: "面接の日時が変更されました", en: "Interview rescheduled"}[language];
     if (row.category == "task_assigned" && typeof payload?.task_ref == "string")
@@ -236,12 +241,12 @@ async function _insertAsync(request, status) {
 }
 
 /** The rows waiting in the person's brief bucket (B4 merges these). */
-exports.briefQueueAsync = async function(org_id, person_id) {
+exports.briefQueueAsync = async function(org_id, person_id, language) {
     const rows = await dblayer.getQueryOrThrow(
         `SELECT * FROM notification WHERE org_id=? AND recipient_person_id=? AND status='brief'
             ORDER BY raised_at ASC`,
         [org_id, person_id]);
-    const language = await languages.preferenceAsync(org_id, person_id);
+    language ||= await languages.preferenceAsync(org_id, person_id);
     return rows.map(row => ({...row, ...exports.presentation(row, language)}));
 }
 

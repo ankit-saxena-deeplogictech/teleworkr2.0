@@ -14,7 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
-import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
+import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -198,7 +198,7 @@ function _renderThreadShell() {
         <div class="ch-thread-head">
             <button class="btn" data-ch="back" style="display:none" id="ch-back">‹</button>
             <h2 class="disp">${conversation.kind == "channel" ? "# " : ""}${states.esc(conversation.title || "")}</h2>
-            <span class="chip">${conversation.kind}</span>
+            <span class="chip">${conversation.kind == "dm" ? trUI("Direct message") : states.esc(statusLabel(conversation.kind))}</span>
             <span class="push"></span>
             <button class="btn" data-ch="mute">${conversation.muted ? trUI("Unmute") : trUI("Mute")}</button>
             ${conversation.kind != "dm" ? `<button class="btn" data-ch="leave">${trUI("Leave")}</button>` : ""}

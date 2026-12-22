@@ -11,7 +11,8 @@
  * License: See the enclosed LICENSE file.
  */
 
-import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
+import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -22,7 +23,9 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
 const _today = _ => new Date().toISOString().substring(0, 10);
 const _daysAgo = n => new Date(Date.now() - n*86400000).toISOString().substring(0, 10);
 const _when = ts => ts ? new Date(ts*1000).toLocaleString(uiLanguage) : "—";
-const _hm = seconds => `${Math.floor((seconds||0)/3600)}h ${String(Math.floor(((seconds||0)%3600)/60)).padStart(2, "0")}m`;
+// CSV durations retain the existing machine-readable units.
+const _csvDuration = seconds => `${Math.floor((seconds||0)/3600)}h ${String(Math.floor(((seconds||0)%3600)/60)).padStart(2, "0")}m`;
+const _hm = seconds => locale.formatDuration(seconds || 0);
 
 const SIGNAL_LABELS = {new_device: trUI("new device"), outside_declared_window: trUI("outside declared working window")};
 const TIER_COLOR = {review: "var(--warn, #b45309)", quiet: "var(--t3, #6b7280)"};
@@ -110,14 +113,14 @@ function _renderLogins(view, result) {
             <span class="grow"><b>${states.esc(s.display_name || s.email)}</b> — ${states.esc(trUI(s.device_label))} · ${states.esc(s.ip || trUI("unknown address"))}
                 <br><span class="sm t3">${_when(s.signed_in_at)}${s.revoked_at ? trUI` · signed out ${_when(s.revoked_at)}` : ""} ·
                     ${states.esc(s.signals.length ? s.signals.map(x => SIGNAL_LABELS[x] || x).join(", ") : trUI("no signals"))}</span></span>
-            <span class="sm" style="color:${TIER_COLOR[s.tier]}">${states.esc(s.tier)}</span>
+            <span class="sm" style="color:${TIER_COLOR[s.tier]}">${states.esc(statusLabel(s.tier))}</span>
         </div>`).join("") : `<div class="tr-empty">${trUI("No sign-ins in this range.")}</div>`}
         ${result.truncated ? `<div class="sm t3">${trUI("Showing the newest 1000. Narrow the range or pick a person.")}</div>` : ""}</div>`;
 }
 
 function _renderPeople(view, result) {
     state.rows = result.days.map(d => ({date: d.date, sign_ins: d.sign_ins, devices: d.devices.join(" | "),
-        flagged_sign_ins: d.flagged_sign_ins, worked: _hm(d.worked_seconds), billable: _hm(d.billable_seconds),
+        flagged_sign_ins: d.flagged_sign_ins, worked: _csvDuration(d.worked_seconds), billable: _csvDuration(d.billable_seconds),
         reconstructed_entries: d.reconstructed_entries, breaks: d.breaks,
         app_launches: Object.entries(d.app_launches).map(([n, c]) => `${n} x${c}`).join(" | "),
         timesheet: d.timesheet_status || ""}));
@@ -132,7 +135,7 @@ function _renderPeople(view, result) {
                     · ${d.sign_ins} sign-in${englishSuffix(d.sign_ins)}${d.flagged_sign_ins ? trUI` (${d.flagged_sign_ins} to review)` : ""}
                     · ${d.breaks} break${englishSuffix(d.breaks)}${d.reconstructed_entries ? trUI` · ${d.reconstructed_entries} reconstructed` : ""}
                     ${apps.length ? `<br><span class="sm t3">${trUI`Apps: ${apps.map(([n, c]) => `${states.esc(n)} ×${c}`).join(", ")}`}</span>` : ""}`}</span>
-                <span class="sm t3">${states.esc(d.timesheet_status || "")}</span>
+                <span class="sm t3">${states.esc(statusLabel(d.timesheet_status) || "")}</span>
             </div>`;}).join("")}</div>`;
 }
 

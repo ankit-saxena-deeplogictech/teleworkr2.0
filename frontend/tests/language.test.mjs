@@ -1,6 +1,7 @@
 /** Run with node --test frontend/tests/language.test.mjs */
 import test from "node:test";
 import assert from "node:assert/strict";
+import {readdirSync, readFileSync} from "node:fs";
 import {messages} from "../apps/teleworkr/i18n/messages.mjs";
 import {i18n as en} from "../apps/teleworkr/i18n/i18n_en.mjs";
 import {i18n as hi} from "../apps/teleworkr/i18n/i18n_hi.mjs";
@@ -30,6 +31,35 @@ async function fresh(language) {
         else delete globalThis.sessionStorage;
     }
 }
+
+test("literal interface labels in the shell and screens have both translations", async () => {
+    const screens = new URL("../apps/teleworkr/js/", import.meta.url);
+    const labels = new Set();
+    for (const file of readdirSync(screens, {recursive: true}).filter(path => path.endsWith(".mjs"))) {
+        const source = readFileSync(new URL(file, screens), "utf8");
+        for (const [, literal] of source.matchAll(/\btrUI\(("(?:[^"\\]|\\.)*")\)/g)) {
+            const text = JSON.parse(literal);
+            if (/[a-z]/i.test(text)) labels.add(text);
+        }
+    }
+    for (const code of ["hi", "ja"]) {
+        const {trUI} = await fresh(code);
+        const missing = [...labels].filter(text => trUI(text) === text && !Object.hasOwn(messages, text.trim()));
+        assert.deepEqual(missing, [], code);
+    }
+});
+
+test("clock-out warnings and activity tiers use the selected language", async () => {
+    for (const code of ["hi", "ja"]) {
+        const {trUI, statusLabel} = await fresh(code);
+        assert.notEqual(statusLabel("quiet"), "quiet");
+        assert.notEqual(trUI("The timer is running."), "The timer is running.");
+        const ref = "TASK-123";
+        const timer = trUI`The timer is running on ${ref}.`;
+        assert.ok(timer.includes(ref) && !timer.includes("timer"));
+        assert.ok(!trUI`${5} tasks are still in progress.`.includes("progress"));
+    }
+});
 
 test("language is restored on load, preserving literal data and enum values", async () => {
     for (const [code, tasks] of [["en", "Tasks"], ["hi", "कार्य"], ["ja", "タスク"], ["unknown", "Tasks"]]) {

@@ -17,6 +17,7 @@
  */
 
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -129,7 +130,7 @@ function _renderRequisitions(root, response, workflows) {
 const _requisitionRow = requisition => `
     <div class="tr-track-row sv-manage-row" data-req-row="${states.esc(requisition.requisition_id)}">
         <span class="grow"><b>${states.esc(requisition.title)}</b> ·
-            <span class="chip">${states.esc(requisition.status.replace(/_/g, " "))}</span>${
+            <span class="chip">${states.esc(statusLabel(requisition.status.replace(/_/g, " ")))}</span>${
                 requisition.blind_review ? ` <span class="chip">${trUI("Blind review")}</span>` : ""}</span>
         <span class="sm t3">${trUI`${states.esc(requisition.team || "—")} · ${requisition.positions} position${
             englishSuffix(requisition.positions)} · ${states.esc(requisition.band || trUI("no band"))} ·
@@ -543,7 +544,7 @@ const _loadHtml = load => `<div class="tr-card">
     ${load.interviewers.length ? load.interviewers.map(row => `<div class="tr-track-row">
         <span class="grow"><b>${states.esc(row.name)}</b></span>
         <span class="sm t3">${trUI`${row.panels} panel${englishSuffix(row.panels)}${row.completed ?
-            trUI` · ${row.completed} held` : ""} · ${_hm(row.seconds)}`}</span></div>`).join("") :
+            trUI` · ${row.completed} held` : ""} · ${locale.formatDuration(row.seconds)}`}</span></div>`).join("") :
         `<div class="tr-empty">${trUI("No panels scheduled this week.")}</div>`}
 </div>`;
 
@@ -605,7 +606,7 @@ async function _renderDrawer(root, focus=false) {
         <div class="tr-card-top">
             <div class="grow"><h2 style="font-size:16px">${states.esc(candidate.full_name)}</h2>
                 <p class="sm t2">${trUI`${states.esc(candidate.email)}${candidate.phone ? ` · ${states.esc(candidate.phone)}` : ""} ·
-                    source: ${states.esc(candidate.source)}${candidate.referrer_person_id ?
+                    source: ${states.esc(statusLabel(candidate.source))}${candidate.referrer_person_id ?
                         trUI` · referred` : ""}`}</p></div>
             <button class="btn" data-rc="close-drawer">${trUI("Close")}</button>
         </div>
@@ -627,7 +628,7 @@ async function _renderDrawer(root, focus=false) {
                 const color = round.status == "passed" ? "var(--mint)" : round.status == "rejected" ? "var(--ember)" :
                     round.status == "held" ? "var(--dawn)" : "var(--t3)";
                 return `<span class="mono sm" style="padding:3px 8px;border-radius:6px;background:var(--raise);color:${color}">
-                    ${states.esc(round.title)} · ${states.esc(round.status.replace(/_/g, " "))}</span>`;
+                    ${states.esc(round.title)} · ${states.esc(statusLabel(round.status.replace(/_/g, " ")))}</span>`;
             }).join("<span class=\"sm t3\">→</span>")}
         </div>
         ${record.terminal ? `<div class="tr-note">${record.terminal.kind == "completed" ?
@@ -644,7 +645,7 @@ async function _renderDrawer(root, focus=false) {
         ${record.evaluations.map(evaluation => `<div class="tr-panel">
             <div class="sm"><b>${states.esc(evaluation.title)}</b> ${trUI`· ${evaluation.scorecard_count} scorecard${englishSuffix(evaluation.scorecard_count)}`}</div>
             ${evaluation.visible ? evaluation.scorecards.map(card => `<div class="sm">
-                <b>${states.esc(card.recommendation)}</b>${card.score != null ? ` · ${card.score}` : ""} — ${states.esc(card.evidence || "")}</div>`).join("") :
+                <b>${states.esc(statusLabel(card.recommendation))}</b>${card.score != null ? ` · ${card.score}` : ""} — ${states.esc(card.evidence || "")}</div>`).join("") :
                 `<div class="sm t3">${trUI("Not visible until you submit your own for this round.")}</div>`}
         </div>`).join("")}
 
@@ -736,13 +737,13 @@ function _wireCurrentRound(block, root, record) {
         const reason = block.querySelector("[data-tr-reason]")?.value.trim();
         const review_date = block.querySelector("[data-tr-review]")?.value;
         if (["rejected", "held", "cancelled"].includes(kind) && !reason) {
-            states.toast({message: trUI`${kind} needs a reason.`}); return;}
+            states.toast({message: trUI`${statusLabel(kind)} needs a reason.`}); return;}
         if (kind == "held" && !review_date) {states.toast({message: trUI("A hold needs a review date.")}); return;}
         const result = await _rest("transition", {application_id: record.application.application_id, round_id: roundId,
             kind, reason: reason || undefined, review_date: review_date || undefined,
             client_event_id: crypto.randomUUID()});
         if (!result) return;
-        states.toast({message: trUI`Recorded — ${kind}.`}); await _pipeline(root);
+        states.toast({message: trUI`Recorded — ${statusLabel(kind)}.`}); await _pipeline(root);
     };
     block.querySelector("[data-rc=\"advance\"]")?.addEventListener("click", _ => doTransition("advanced"));
     block.querySelector("[data-rc=\"reject\"]")?.addEventListener("click", _ => doTransition("rejected"));
@@ -800,14 +801,14 @@ function _offerSectionHtml(record) {
         ${state.offerComposerOpen ? _offerComposerHtml(current) : ""}
         ${history.length ? `<div class="tr-panel">
             <div class="up t3">${trUI("Earlier versions")}</div>
-            ${history.map(o => `<div class="sm t3">v${o.version} · ${states.esc(o.status.replace(/_/g, " "))} ·
-                ${_money(o.fixed_amount)}${o.decline_reason ? ` · ${states.esc(o.decline_reason.replace(/_/g, " "))}` : ""}</div>`).join("")}
+            ${history.map(o => `<div class="sm t3">v${o.version} · ${states.esc(statusLabel(o.status.replace(/_/g, " ")))} ·
+                ${_money(o.fixed_amount)}${o.decline_reason ? ` · ${states.esc(statusLabel(o.decline_reason.replace(/_/g, " ")))}` : ""}</div>`).join("")}
         </div>` : ""}`;
 }
 
 function _offerCardHtml(offer) {
     const pct = offer.percentile;
-    return `<div class="sm"><b>v${offer.version} · ${states.esc(offer.status.replace(/_/g, " "))}</b> ·
+    return `<div class="sm"><b>v${offer.version} · ${states.esc(statusLabel(offer.status.replace(/_/g, " ")))}</b> ·
             ${_money(offer.fixed_amount)}${offer.variable_amount ? trUI` + ${_money(offer.variable_amount)} variable` : ""}${
             offer.joining_bonus ? trUI` + ${_money(offer.joining_bonus)} joining bonus` : ""}</div>
         <div class="sm t3">${trUI`Start ${states.esc(offer.start_date)} · expires ${states.esc(offer.expires_on)}`}</div>
@@ -822,7 +823,7 @@ function _offerCardHtml(offer) {
             offer.approvers?.length ? ` — ${offer.approvers.map(name => states.esc(name)).join(", ")}` : ""}${
             offer.approved_by_actor ? trUI(" · you've approved this") : ""}`}</div>` : ""}
         ${offer.status == "declined" && offer.decline_reason ? `<div class="sm t3">${trUI`Declined — ${
-            states.esc(offer.decline_reason.replace(/_/g, " "))}${
+            states.esc(statusLabel(offer.decline_reason.replace(/_/g, " ")))}${
             offer.decline_detail ? `: ${states.esc(offer.decline_detail)}` : ""}`}</div>` : ""}
         ${offer.status == "withdrawn" && offer.withdrawn_reason ? `<div class="sm t3">${trUI`Withdrawn — ${
             states.esc(offer.withdrawn_reason)}`}</div>` : ""}`;
@@ -840,7 +841,7 @@ function _offerActionsHtml(current, recommendations, declineReasons) {
         buttons.push(`<button class="btn" data-rc="offer-negotiate">${trUI("Negotiate")}</button>`,
             `<button class="btn pri" data-rc="offer-accept">${trUI("Accept")}</button>`,
             `<select class="inp" data-offer-decline-reason style="width:160px"><option value="">${trUI("decline reason…")}</option>${
-                (declineReasons || []).map(reason => `<option value="${reason}">${states.esc(reason.replace(/_/g, " "))}</option>`).join("")}</select>`,
+                (declineReasons || []).map(reason => `<option value="${reason}">${states.esc(statusLabel(reason.replace(/_/g, " ")))}</option>`).join("")}</select>`,
             `<button class="btn danger" data-rc="offer-decline">${trUI("Decline")}</button>`,
             `<input class="inp" data-offer-withdraw-reason placeholder="${trUI("withdraw reason")}" style="width:160px">`,
             `<button class="btn danger" data-rc="offer-withdraw">${trUI("Withdraw")}</button>`);
@@ -1030,13 +1031,13 @@ function _renderAnalytics(root, workflows, funnel, overview, load) {
 
             <div class="tr-card grow">
                 <div class="up t3">${trUI("Interviewer load · last 12 months")}</div>
-                <div class="sm t3">${trUI`${_hm(totalSeconds)} across ${load.interviewers.length} interviewer${
+                <div class="sm t3">${trUI`${locale.formatDuration(totalSeconds)} across ${load.interviewers.length} interviewer${
                     englishSuffix(load.interviewers.length)}.${load.concentration_pct != null ?
                         trUI` ${load.concentration_pct}% sat with the busiest ${load.concentration_headcount}.` : ""}`}</div>
                 <div class="sm t3" style="margin-top:4px">${trUI("Reported as distribution, never as a ranking.")}</div>
                 ${load.interviewers.length ? load.interviewers.map(row => `<div class="tr-track-row">
                     <span class="grow">${states.esc(row.name)}</span>
-                    <span class="sm t3">${trUI`${row.panels} panel${englishSuffix(row.panels)} · ${_hm(row.seconds)}`}</span></div>`).join("") :
+                    <span class="sm t3">${trUI`${row.panels} panel${englishSuffix(row.panels)} · ${locale.formatDuration(row.seconds)}`}</span></div>`).join("") :
                     `<div class="tr-empty">${trUI("No panels in this window.")}</div>`}
             </div>
         </div>
@@ -1045,7 +1046,7 @@ function _renderAnalytics(root, workflows, funnel, overview, load) {
             <div class="tr-card grow">
                 <div class="up t3">${trUI("Sources")}</div>
                 ${overview.sources.length ? overview.sources.map(s => `<div class="tr-track-row">
-                    <span class="grow">${states.esc(s.source)}</span>
+                    <span class="grow">${states.esc(statusLabel(s.source))}</span>
                     <span class="sm t3">${trUI`${s.applicant_pct}% of applicants · ${s.hire_pct}% of hires`}</span></div>`).join("") :
                     `<div class="tr-empty">${trUI("No applications in this window.")}</div>`}
                 <div class="sm t3" style="margin-top:8px">${trUI("Compared on hires, not on raw applicant counts.")}</div>
@@ -1053,7 +1054,7 @@ function _renderAnalytics(root, workflows, funnel, overview, load) {
             <div class="tr-card grow">
                 <div class="up t3">${trUI("Why offers fail")}</div>
                 ${overview.declines.length ? overview.declines.map(d => `<div class="tr-track-row">
-                    <span class="grow">${states.esc(d.decline_reason)}</span>
+                    <span class="grow">${states.esc(statusLabel(d.decline_reason))}</span>
                     <span class="sm t3">${d.count}</span></div>`).join("") :
                     `<div class="tr-empty">${trUI("No declines in this window.")}</div>`}
                 <div class="sm t3" style="margin-top:8px">${trUI`${overview.offers_total} offer${
@@ -1247,7 +1248,7 @@ function _renderFairness(root, workflows, report) {
             </select>
             <select class="inp" id="rc-fair-dimension">
                 ${["gender", "ethnicity", "disability_status"].map(d => `<option value="${d}"${
-                    d == state.fairnessDimension ? " selected" : ""}>${states.esc(d.replace(/_/g, " "))}</option>`).join("")}
+                    d == state.fairnessDimension ? " selected" : ""}>${states.esc(statusLabel(d.replace(/_/g, " ")))}</option>`).join("")}
             </select>
         </div>
         <p class="sm t3" style="margin-top:6px">${trUI`Self-reported, optional, and shown only above a minimum group size.
@@ -1286,7 +1287,6 @@ function _wireFairness(root, workflows) {
 }
 
 // ---------------------------------------------------------------------------
-const _hm = seconds => `${Math.floor(seconds/3600)}h ${String(Math.floor(seconds%3600/60)).padStart(2, "0")}m`;
 const _today = _ => new Date().toISOString().substring(0, 10);
 const _tomorrow = _ => new Date(Date.now() + 86400000).toISOString().substring(0, 10);
 

@@ -12,6 +12,7 @@
  */
 
 import {trUI, englishSuffix} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -24,7 +25,7 @@ const _addDays = (iso, days) => {
     const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days);
     return d.toISOString().substring(0, 10);
 };
-const _hm = seconds => `${Math.floor(seconds/3600)}h ${String(Math.floor((seconds%3600)/60)).padStart(2, "0")}m`;
+const _hm = locale.formatDuration;
 
 let state = null;
 

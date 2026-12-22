@@ -16,7 +16,8 @@
  * License: See the enclosed LICENSE file.
  */
 
-import {trUI, uiLanguage} from "../messages.mjs";
+import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -267,7 +268,7 @@ function _renderDetail(root, drawer, detail, caps) {
         </div>` : ""}
 
         <div class="tk-drawer-section">
-            <div class="up t3">${trUI("Time on this task —")} <span class="mono">${_hm(detail.logged_seconds)}</span></div>
+            <div class="up t3">${trUI("Time on this task —")} <span class="mono">${locale.formatDuration(detail.logged_seconds)}</span></div>
             ${_timeLog(detail.time_log)}
         </div>
 
@@ -288,7 +289,7 @@ function _renderDetail(root, drawer, detail, caps) {
             <div class="up t3">${trUI("Comments")}</div>
             ${(detail.comments || []).length ? detail.comments.map(comment => `
                 <div class="tk-comment sm">${states.esc(comment.body)}
-                    <span class="t3 xs"> · ${states.esc(comment.display_name || "someone")} · ${_ago(comment.created_at)}</span></div>`).join("") :
+                    <span class="t3 xs"> · ${states.esc(comment.display_name || trUI("someone"))} · ${_ago(comment.created_at)}</span></div>`).join("") :
                 `<p class="t3 sm">${trUI("No comments yet.")}</p>`}
             <div class="row" style="margin-top:8px">
                 <input class="inp grow" id="tk-comment" placeholder="${trUI("Add a comment")}">
@@ -304,7 +305,7 @@ function _renderDetail(root, drawer, detail, caps) {
         <div class="tk-drawer-section">
             <div class="up t3">${trUI("Activity")}</div>
             ${(detail.events || []).slice().reverse().map(event => `
-                <div class="tk-event sm">${states.esc((event.action || trUI("Task activity")).replace(/^task\./, "").replaceAll("_", " "))}
+                <div class="tk-event sm">${states.esc(event.action ? statusLabel(event.action.replace(/^task\./, "").replaceAll("_", " ")) : trUI("Task activity"))}
                     <span class="t3 xs">${event.display_name ? " · " + states.esc(event.display_name) : ""} · ${_ago(event.created_at)}</span></div>`).join("") || trUI("No activity yet.")}
         </div>
 
@@ -394,7 +395,7 @@ function _timeLog(entries) {
     if (!current.length) return `<p class="t3 sm">${trUI("No time logged on this task yet.")}</p>`;
     return current.map(entry => `<div class="row sm">
         <span class="mono">${_hms(entry.duration_seconds ?? 0)}</span>
-        <span class="grow t2">${states.esc(entry.source)}${entry.note ? " · " + states.esc(entry.note) : ""}${entry.category ? ` · ${states.esc(entry.category)}` : ""}</span>
+        <span class="grow t2">${states.esc(statusLabel(entry.source))}${entry.note ? " · " + states.esc(entry.note) : ""}${entry.category ? ` · ${states.esc(entry.category)}` : ""}</span>
         <span class="t3 xs">${states.esc(entry.entry_date)} ${entry.started_at ? new Date(entry.started_at*1000).toLocaleString(uiLanguage, {hour:"2-digit", minute:"2-digit"}) : ""}</span>
     </div>`).join("");
 }
@@ -420,7 +421,6 @@ async function _call(api, op, extra={}) {
     return response;
 }
 
-const _hm = total => `${Math.floor(total/3600)}h ${String(Math.floor((total%3600)/60)).padStart(2,"0")}m`;
 const _hms = total => {
     const h = Math.floor(total/3600), m = Math.floor((total%3600)/60), s = Math.floor(total%60);
     return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}`;

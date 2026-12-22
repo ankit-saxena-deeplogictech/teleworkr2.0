@@ -316,7 +316,7 @@ async function _verify(row) {
         {op: "verify", code: row.verification_code}, true);}
     catch {response = null;}
     states.toast({message: response?.result && response.exists ?
-        trUI`Code verifies: ${row.title} v${row.version}, ${response.state}.` :
+        trUI`Code verifies: ${row.title} v${row.version}, ${statusLabel(response.state)}.` :
         trUI("That code does not verify."), ms: 8000});
 }
 

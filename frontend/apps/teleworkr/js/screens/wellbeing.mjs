@@ -13,6 +13,7 @@
  */
 
 import {trUI} from "../messages.mjs";
+import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -306,7 +307,7 @@ function _openSignalEditor(root, result, signal_code) {
 
 // ---------------------------------------------------------------------------
 
-const _hm = seconds => `${Math.floor(seconds/3600)}h ${String(Math.floor(seconds%3600/60)).padStart(2, "0")}m`;
+const _hm = locale.formatDuration;
 const _today = _ => new Date().toISOString().substring(0, 10);
 function _isoAddDays(iso, days) {
     const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days);
