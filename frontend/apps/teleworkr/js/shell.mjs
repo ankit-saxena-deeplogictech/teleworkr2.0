@@ -37,6 +37,7 @@ import {render as renderRecruitment} from "./screens/recruitment.mjs";
 import {render as renderWellbeing} from "./screens/wellbeing.mjs";
 import {render as renderWiki} from "./screens/wiki.mjs";
 import {render as renderAccess} from "./screens/access.mjs";
+import {renderJoinRequest, stopJoinRequest} from "./screens/joinrequests.mjs";
 import {render as renderData} from "./screens/data.mjs";
 import {render as renderIdentity} from "./screens/identity.mjs";
 import {render as renderSecurity} from "./screens/security.mjs";
@@ -81,6 +82,9 @@ const A11Y_KEY = "__teleworkr_a11y_prefs";   // I2 slice 1 — client-local, sam
 const CATEGORY_META = {
     security_incident: {label: trUI("Security incident affecting you"), mutable: false},
     account_deprovisioned: {label: trUI("Your account was deprovisioned"), mutable: false},
+    access_requested: {label: trUI("New access request"), mutable: true},
+    access_approved: {label: trUI("Your access request was approved."), mutable: true},
+    access_rejected: {label: trUI("Your access request was rejected."), mutable: true},
     approval_sla: {label: trUI("Approval waiting past SLA"), mutable: true},
     became_blocker: {label: trUI("You became the blocker"), mutable: true},
     leave_decision: {label: trUI("Leave decision on your request"), mutable: false},
@@ -106,13 +110,11 @@ async function initShell() {
     document.documentElement.lang = uiLanguage;
     _applyTheme(session.get(THEME_KEY)?.toString());
     _applyA11yPrefs(_a11yPrefs());
-    _wireChrome();
-
     document.querySelector("#surface").innerHTML = states.loading({rows: 4});
+    if (!await refreshProjection()) return;
+    _wireChrome();
     _paintWhen();
     setInterval(_paintWhen, 30000);
-
-    if (!await refreshProjection()) return;
 
     // B2: first sign-in, no working window declared yet. Skippable — the
     // ongoing nag lives in the banner projectAsync now populates, not in
@@ -194,6 +196,11 @@ async function refreshProjection() {
         return false;
     }
     projection = response;
+    if (projection.access_required) {
+        document.querySelector(".hdr").classList.add("awaiting-access");
+        await renderJoinRequest(document.querySelector("#surface"));
+        return false;
+    }
     if (projection.org_missing) {
         // First-run, decided by the server: the org the IdP named does not
         // exist. Render the creation form regardless of what the login result
@@ -432,9 +439,8 @@ function setSurface(surfaceId, item) {
     if (!projection) return;
     if (!_canReach(surfaceId)) {
         const root = document.querySelector("#surface");
-        root.innerHTML = states.denied({title: trUI("That surface is not part of your product"),
-            who_can: trUI("Your administrator can grant the capability it needs.")});
-        states.bind(root, {request: _ => states.toast({message: trUI("Access requests are not built yet.")})});
+        root.innerHTML = states.denied({title: trUI("Permission denied"),
+            who_can: trUI("Your administrator can grant the capability it needs."), actions: []});
         return;
     }
 
@@ -773,10 +779,14 @@ function _renderNotifFeed(body, feed) {
         <div class="notif-item${row.unread ? " unread" : ""}">
             <div class="sm">${states.esc(row.label || trUI(CATEGORY_META[row.category]?.label) || statusLabel(row.category))}</div>
             ${meeting ? `<button class="btn sm" data-notif="meeting">${states.esc(meeting.body)}</button>` : ""}
+            ${row.category == "access_requested" && _canReach("permissions") ?
+                `<button class="btn sm" data-notif="join">${trUI("Access requests")}</button>` : ""}
             <div class="sm t3">${_relativeTime(row.raised_at)}</div>
         </div>`;
     }).join("") : `<div class="tr-empty">${trUI("Nothing yet.")}</div>`;
     for (const button of body.querySelectorAll("[data-notif=meeting]")) button.onclick = _openMeetings;
+    for (const button of body.querySelectorAll("[data-notif=join]"))
+        button.onclick = () => setSurface("permissions", {type: "requests"});
 }
 
 function _closeNotifPanel() {
@@ -958,6 +968,7 @@ function _showShortcutSheet() {
 
 /** Stops the timers, so a signed-out shell does not keep polling. */
 function stopShell() {
+    stopJoinRequest();
     watchMeetings(null);
     notifWatch = null;
     document.removeEventListener("visibilitychange", _syncVisibleBell);

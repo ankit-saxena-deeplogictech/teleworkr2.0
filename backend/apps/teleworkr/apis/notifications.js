@@ -27,8 +27,8 @@ exports.doService = async jsonReq => {
         const actor = await _actorAsync(jsonReq);
         switch (jsonReq.op) {
             case "notify": {
-                if (notifications.CATALOGUE[jsonReq.category]?.meeting)
-                    throw new Error("Only the meeting service can send meeting alerts.");
+                if (notifications.CATALOGUE[jsonReq.category]?.meeting || notifications.CATALOGUE[jsonReq.category]?.system)
+                    throw new Error("Only the originating service can send these alerts.");
                 const raised = await notifications.notifyAsync({org_id: jsonReq.org,
                     category: jsonReq.category, recipient_person_id: jsonReq.recipient_person_id || actor.person_id,
                     actor_person_id: actor.person_id, payload: jsonReq.payload, object_ref: jsonReq.object_ref});

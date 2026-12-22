@@ -140,6 +140,16 @@ exports.provisionFromAssertionAsync = async function(result) {
     if (!person) person = await spine.createPersonAsync(
         {email, display_name: result.display_name || null, home_timezone: result.home_timezone || null});
 
+    // An updated IdP assertion must not bypass an outstanding or refused
+    // application. Keep the verified person available for the request screen.
+    const [request] = await dblayer.getQueryOrThrow(
+        "SELECT status FROM join_request WHERE org_id=? AND person_id=?", [org_id, person.person_id]);
+    if (request && request.status != "approved") {
+        result.person_id = person.person_id;
+        result.provisioning_status = request.status;
+        return false;
+    }
+
     let employment = await spine.getOpenEmploymentAsync(org_id, person.person_id);
     if (!employment) {
         const missing = REQUIRED_ASSERTION_ATTRIBUTES.filter(attr => !result[attr]);

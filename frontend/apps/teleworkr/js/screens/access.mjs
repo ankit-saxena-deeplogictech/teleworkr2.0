@@ -17,6 +17,7 @@ import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {renderPendingRequests} from "./joinrequests.mjs";
 
 const API = "access", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
@@ -26,8 +27,9 @@ const _today = _ => new Date().toISOString().substring(0, 10);
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
-    state = {root, tab: "matrix", roster: null, newRoleOpen: false, newRoleCaps: [], grantOpen: false, whoCanCapability: null};
+export async function render(root, item) {
+    state = {root, tab: item?.type == "requests" ? "requests" : "matrix", roster: null,
+        newRoleOpen: false, newRoleCaps: [], grantOpen: false, whoCanCapability: null};
     await _view();
 }
 
@@ -36,6 +38,7 @@ async function _view() {
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">
             <button class="tr-tab${state.tab == "matrix" ? " on" : ""}" data-ac="tab" data-tab="matrix">${trUI("Matrix")}</button>
+            <button class="tr-tab${state.tab == "requests" ? " on" : ""}" data-ac="tab" data-tab="requests">${trUI("Access requests")}</button>
             <button class="tr-tab${state.tab == "roles" ? " on" : ""}" data-ac="tab" data-tab="roles">${trUI("Roles")}</button>
             <button class="tr-tab${state.tab == "elevations" ? " on" : ""}" data-ac="tab" data-tab="elevations">${trUI("Elevations")}</button>
             <button class="tr-tab${state.tab == "whocan" ? " on" : ""}" data-ac="tab" data-tab="whocan">${trUI("Who can…")}</button>
@@ -47,6 +50,7 @@ async function _view() {
 
     const view = root.querySelector("#ac-view");
     try {
+        if (state.tab == "requests") return await renderPendingRequests(view, _view);
         if (!state.roster) state.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
         if (state.tab == "roles") return await _roles(view);
         if (state.tab == "elevations") return await _elevations(view);

@@ -25,6 +25,7 @@ const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const capabilities = require(`${TELEWORKR_CONSTANTS.LIBDIR}/capabilities.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
+const joinRequests = require(`${TELEWORKR_CONSTANTS.LIBDIR}/joinrequests.js`);
 
 /**
  * A7 classifies every screen, because the classification decides where the gating
@@ -245,14 +246,16 @@ exports.projectAsync = async function(request) {
     if (!person) throw new Error(`No person ${person_id}.`);
 
     const employment = await spine.employmentAsOfAsync(org_id, person_id, asOf);
-    if (!employment) return {          // signed in, but nothing is in force for them here
+    const active = ["active", "probation", "notice"].includes(employment?.status);
+    const held = active ? await exports.heldCapabilitiesAsync(org_id, person_id, asOf) : [];
+    if (!held.length) return {          // Shared surfaces also require admission.
+        access_required: (!employment || active) && (await joinRequests.membershipAsync(org_id, person_id)).eligible,
         person: _person(person), language: null, employment: null, capabilities: [], tabs: [], consoles: [], home: null,
         coverage: {visible: 0, total: Object.keys(SURFACES).length},
         banners: [{level: "blocked", source: "employment",
             message: "No employment is in force for you in this organisation on this date.",
             what_to_do: "Your administrator can check your start date and provisioning."}]};
 
-    const held = await exports.heldCapabilitiesAsync(org_id, person_id, asOf);
     const heldSet = new Set(held);
 
     const visible = Object.entries(SURFACES)

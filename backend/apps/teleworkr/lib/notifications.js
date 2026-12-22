@@ -32,6 +32,12 @@ const STATUS = Object.freeze({DELIVERED: "delivered", BRIEF: "brief", DIGEST: "d
  * a person outside their working window.
  */
 const CATALOGUE = Object.freeze({
+    access_requested: {label: "Workspace access requested · Review in Permissions", reaches: "admin", system: true,
+        channels: ["in_app", "digest"], timing: "immediate", breaks_window: false, mutable: true},
+    access_approved: {label: "Your workspace access request was approved", reaches: "requester", system: true,
+        channels: ["in_app", "digest"], timing: "immediate", breaks_window: false, mutable: true},
+    access_rejected: {label: "Your workspace access request was rejected", reaches: "requester", system: true,
+        channels: ["in_app", "digest"], timing: "immediate", breaks_window: false, mutable: true},
     security_incident: {label: "Security incident affecting you", reaches: "person",
         channels: ["push", "email"], timing: "immediate", breaks_window: true, mutable: false},
     account_deprovisioned: {label: "Your account was deprovisioned", reaches: "person",
@@ -65,6 +71,9 @@ const CATALOGUE = Object.freeze({
 const LABELS = {
     hi: {
         security_incident: "आपको प्रभावित करने वाली सुरक्षा घटना",
+        access_requested: "कार्यस्थल में प्रवेश का अनुरोध मिला है। अनुमतियाँ खोलें।",
+        access_approved: "कार्यस्थल में प्रवेश का अनुरोध स्वीकार हुआ।",
+        access_rejected: "कार्यस्थल में प्रवेश का अनुरोध अस्वीकार हुआ।",
         account_deprovisioned: "आपका खाता निष्क्रिय कर दिया गया है",
         approval_sla: "अनुमोदन की समय सीमा बीत गई है",
         became_blocker: "आपके काम पर एक और काम निर्भर है",
@@ -81,6 +90,9 @@ const LABELS = {
     },
     ja: {
         security_incident: "あなたに影響するセキュリティインシデント",
+        access_requested: "ワークスペースへのアクセス申請があります。権限画面で確認してください。",
+        access_approved: "ワークスペースへのアクセス申請が承認されました。",
+        access_rejected: "ワークスペースへのアクセス申請が却下されました。",
         account_deprovisioned: "アカウントが無効になりました",
         approval_sla: "承認期限を過ぎています",
         became_blocker: "あなたの作業の完了を待っているタスクがあります",

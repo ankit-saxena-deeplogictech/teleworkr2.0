@@ -53,6 +53,14 @@
 .notif-item { padding: 7px 9px; border-radius: 8px; }
 
 /* ── first-run: create the org the IdP named ── */
+.hdr.awaiting-access > :not(.mark) { display: none; }
+.join-request { overflow-wrap: anywhere; }
+.join-request [hidden] { display: none; }
+.join-request .row { flex-wrap: wrap; }
+.join-request .col { gap: 5px; }
+.join-request .inp { min-width: 0; }
+.join-request [role=alert] { color: var(--ember); }
+.join-request [role=alert]:empty { display: none; }
 .orgboot { max-width: 480px; margin: 24px auto; background: var(--panel);
     border: 1px solid var(--stroke-2); border-radius: var(--r-lg); padding: 22px 24px;
     display: flex; flex-direction: column; gap: 10px; }
