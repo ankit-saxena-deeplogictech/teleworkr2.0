@@ -753,7 +753,7 @@ function _validateCourse(request) {
         throw new Error("validity_years, when set, must be a positive integer.");
     return {title, modules, kind: request.kind, validity_years: request.validity_years,
         pass_mark: hasQuestions ? request.pass_mark : null,
-        jurisdictions: _courseTargets(request.jurisdictions, "Jurisdictions"),
+        jurisdictions: [...new Set(_courseTargets(request.jurisdictions, "Jurisdictions").map(code => code.toUpperCase()))],
         recommended_roles: _courseTargets(request.recommended_roles, "Recommended roles")};
 }
 
@@ -785,7 +785,10 @@ function _recommendationReason(version, learner) {
     const jurisdictions = JSON.parse(version.jurisdictions || "[]");
     if (!roles.length && !jurisdictions.length) return "Open to everyone in your organisation";
     if (roles.some(role => learner.roles.has(role))) return "Recommended for your role";
-    if (learner.jurisdiction && jurisdictions.includes(learner.jurisdiction))
+    // Legacy publishers stored codes as entered. Match those the same way
+    // in the catalogue, course details and enrolment without altering history.
+    if (learner.jurisdiction && jurisdictions.some(code => typeof code == "string" &&
+        code.trim().toUpperCase() === learner.jurisdiction.trim().toUpperCase()))
         return "Recommended for your jurisdiction";
     return null;
 }

@@ -16,9 +16,9 @@
 
 import {trUI, englishSuffix, statusLabel} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
+import {locale} from "../../js/locale.mjs";
 
 const _esc = states.esc;
-const _hm = total => `${Math.floor(total/3600)}h ${String(Math.floor((total%3600)/60)).padStart(2,"0")}m`;
 
 /**
  * Render both lists with consistent duration and progress details.
@@ -26,11 +26,12 @@ const _hm = total => `${Math.floor(total/3600)}h ${String(Math.floor((total%3600
  * @returns {string} HTML
  */
 function card(row) {
-    const overdue = row.state != "passed" && row.due_date && row.effective_due < new Date().toISOString().substring(0, 10);
+    const due = row.effective_due || row.due_date;
+    const overdue = row.state != "passed" && due && due < new Date().toISOString().substring(0, 10);
     return `<div class="cc-card ${overdue ? "overdue" : ""}" data-cc="row">
         <div class="cc-top">
             <span class="cc-kind">${_esc(statusLabel(row.kind || "required"))}</span>
-            ${row.due_date ? `<span class="cc-due ${overdue ? "late" : ""}">${trUI`Due ${_esc(row.effective_due)}${row.leave_days ?
+            ${due ? `<span class="cc-due ${overdue ? "late" : ""}">${trUI`Due ${_esc(due)}${row.leave_days ?
                 trUI` · paused ${row.leave_days}d for leave` : ""}`}</span>` : ""}
             <span class="push"></span>
             <span class="cc-rule">${_esc(row.source_rule || row.recommendation_reason || row.reason?.replaceAll("_"," ") || trUI("Assigned"))}</span>
@@ -39,9 +40,9 @@ function card(row) {
             <div class="grow">
                 <h3>${_esc(row.title)}</h3>
                 <p class="t2 sm">${trUI`${row.modules_total} module${englishSuffix(row.modules_total)} · ${
-                    row.minutes ? trUI`~${row.minutes} min · ` : ""}${row.validity_years ?
+                    row.minutes != null ? trUI`~${row.minutes} min · ` : ""}${row.validity_years ?
                     trUI`Certificate valid for ${row.validity_years}y · ` : ""}${
-                    row.logged_seconds ? trUI`${_hm(row.logged_seconds)} logged · ` : ""}${
+                    row.logged_seconds ? trUI`${locale.formatDuration(row.logged_seconds)} logged · ` : ""}${
                     _progressLabel(row)}`}</p>
             </div>
             ${_cta(row)}
@@ -67,8 +68,7 @@ const _progressLabel = row => {
 };
 
 const _cta = row => {
-    if (row.state == "passed") return `<span class="cc-pass">${trUI("Passed")}</span>`;
-    const label = row.state == "in_progress" ? trUI("Resume") : trUI("Start");
+    const label = row.state == "passed" ? trUI("View") : row.state == "in_progress" ? trUI("Resume") : trUI("Start");
     return `<button class="btn pri" data-cc="open" data-course="${_esc(row.course_code)}">${label}</button>`;
 };
 

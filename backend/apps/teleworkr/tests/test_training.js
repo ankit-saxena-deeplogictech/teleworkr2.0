@@ -164,6 +164,20 @@ async function _testCatalogue(w) {
     await _checkThrows("the catalogue requires employment in the requested organisation",
         _ => training.catalogueForPersonAsync(w.org_id, "unaffiliated"));
 
+    const local = await training.publishCourseAsync({org_id: w.org_id, actor_person_id: w.carol,
+        course_code: "local", title: "Local workshop", kind: "optional", jurisdictions: ["in", " IN "],
+        modules: [{id: "l1", title: "Setup", minutes: 5, questions: []}]});
+    const editor = await training.editCourseAsync(w.org_id, w.carol, "local");
+    _check("new jurisdiction codes are normalized and deduplicated", editor.course.jurisdictions.join() === "IN");
+    await dblayer.runCmdOrThrow("UPDATE course_version SET jurisdictions=? WHERE org_id=? AND course_version_id=?",
+        [JSON.stringify([" in "]), w.org_id, local.course_version_id]);
+    const unassigned = await training.catalogueForPersonAsync(w.org_id, w.erin);
+    _check("a learner without assignments sees eligible legacy courses only",
+        !unassigned.required.length && unassigned.recommended.some(row => row.course_code == "local") &&
+        !unassigned.recommended.some(row => ["other-jurisdiction", "hcd"].includes(row.course_code)));
+    _check("opening a recommendation uses the same eligibility rule",
+        (await training.courseDetailAsync(w.org_id, w.erin, "local")).course.title == "Local workshop");
+
     const detail = await training.courseDetailAsync(w.org_id, w.alice, "hcd");
     _check("detail includes the module list and effective due date without grading keys",
         detail.modules.length == 2 && !("answer" in detail.modules[0].questions[0]) &&

@@ -1,5 +1,6 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Statutory courses appear under Required only after assignment. Use Optional for catalogue recommendations.": ["वैधानिक पाठ्यक्रम सौंपे जाने के बाद ही अनिवार्य सूची में आते हैं। सुझावों के लिए वैकल्पिक चुनें।","法定コースは割り当て後にのみ必須コースに表示されます。おすすめに表示する場合は任意を選択してください。"],
     "Back to courses": ["पाठ्यक्रमों पर वापस जाएँ","コース一覧に戻る"],
     "Import people first. A balance row needs a person to attach to.": ["पहले लोगों को आयात करें। हर शेष राशि को किसी व्यक्ति से जोड़ना ज़रूरी है।","先にユーザーをインポートしてください。残高の各行には対応するユーザーが必要です。"],
     "Sessions you start here are linked to that task. You can confirm the time later in Reconstruct my day.": ["यहाँ शुरू किए गए सत्र उस काम से जुड़े हैं। आप बाद में दिन की गतिविधियों की समीक्षा करते समय अवधि की पुष्टि कर सकते हैं।","ここで開始したセッションはそのタスクに紐付きます。後で一日の記録を振り返る際に時間を確認できます。"],

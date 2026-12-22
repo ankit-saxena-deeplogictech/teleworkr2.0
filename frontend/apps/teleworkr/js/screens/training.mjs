@@ -17,6 +17,7 @@
 
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
+import {clientEventId} from "../clientevent.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {courseCard} from "../../components/course-card/course-card.mjs";
@@ -82,6 +83,7 @@ async function _view() {
 async function _catalogue(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 4})}</div>`;
     const response = await _rest("catalogue");
+    if (!root.isConnected) return;
     if (!Array.isArray(response?.required) || !Array.isArray(response?.recommended))
         throw new Error(trUI("The course catalogue is unavailable. Try again."));
 
@@ -94,21 +96,27 @@ async function _catalogue(root) {
             </div>
             <input type="search" class="inp" aria-label="${trUI("Search courses")}" placeholder="${trUI("Search courses")}"
                 value="${states.esc(state.search)}">
+            <button class="btn sm" data-tr="clear-filters">${trUI("Clear filters")}</button>
+            <button class="btn sm" data-tr="refresh">${trUI("Refresh")}</button>
         </div>
         <div class="tr-note">${trUI("Training counts as paid working time and appears on your timesheet.")}</div>
         <div class="tr-band" data-catalogue aria-live="polite"></div>`;
     const results = root.querySelector("[data-catalogue]");
     const filters = root.querySelectorAll("[data-filter]");
+    const search = root.querySelector("input[type=search]");
+    const clear = root.querySelector('[data-tr="clear-filters"]');
+    const normalize = text => text.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase(uiLanguage);
     function update() {
         for (const button of filters) {
             const selected = button.dataset.filter == state.filter;
             button.setAttribute("aria-pressed", String(selected));
             button.classList.toggle("pri", selected);
         }
-        const query = state.search.trim().toLocaleLowerCase();
+        const query = normalize(state.search);
+        clear.hidden = !query && state.filter == "all";
         const band = (key, title, empty) => {
             if (state.filter != "all" && state.filter != key) return "";
-            const items = response[key].filter(course => course.title.toLocaleLowerCase().includes(query));
+            const items = response[key].filter(course => normalize(course.title).includes(query));
             return `<section class="tr-band" data-band="${key}">
                 <div class="tr-band-title"><span class="code">${title}</span>
                     <span class="sm t2">${items.length}</span></div>
@@ -121,7 +129,9 @@ async function _catalogue(root) {
         courseCard.wire(results, code => {state.course = code; state.player = null; _view();});
     }
     for (const button of filters) button.onclick = () => {state.filter = button.dataset.filter; update();};
-    root.querySelector("input[type=search]").oninput = event => {state.search = event.target.value; update();};
+    search.oninput = event => {state.search = event.target.value; update();};
+    clear.onclick = () => {state.filter = "all"; state.search = search.value = ""; update();};
+    root.querySelector('[data-tr="refresh"]').onclick = () => _view();
     update();
 }
 
@@ -242,7 +252,7 @@ async function _player(root) {
             const feedback = root.querySelector("#tr-feedback");
             const elapsedSeconds = Math.max(1, Math.floor((performance.now() - state.player.started_at)/1000));
             const attempt = await _rest("save_attempt", {course_code: code, module_id: moduleId,
-                answers, elapsed_seconds: elapsedSeconds, client_event_id: crypto.randomUUID()});
+                answers, elapsed_seconds: elapsedSeconds, client_event_id: clientEventId()});
             if (!attempt) return;
             if (attempt.passed) {
                 feedback.innerHTML = `<div class="tr-pass">${trUI`Passed — ${attempt.score}%.
@@ -260,7 +270,7 @@ async function _player(root) {
 async function _completeModule(code, moduleId) {
     const elapsedSeconds = Math.max(1, Math.floor((performance.now() - state.player.started_at)/1000));
     const done = await _rest("complete_module", {course_code: code, module_id: moduleId,
-        elapsed_seconds: elapsedSeconds, client_event_id: crypto.randomUUID()});
+        elapsed_seconds: elapsedSeconds, client_event_id: clientEventId()});
     if (!done) return;
     states.toast({message: trUI`Module complete — ${_ms(elapsedSeconds)} logged under training.`});
 
@@ -523,7 +533,7 @@ function _courseComposerHtml(draft, board) {
             ${Object.keys(draft.roles).map(role => `<label class="build-check">
                 <input type="checkbox" data-tc-role="${states.esc(role)}"${draft.roles[role] ? " checked" : ""}> ${states.esc(statusLabel(role))}</label>`).join("")}
         </div>
-        <span class="sm t3">${trUI("Leave both fields empty to recommend an optional course to everyone.")}</span>
+        <span class="sm t3" id="tc-audience"></span>
 
         ${existing ? `
         <div class="up t3">${trUI`Changes to v${existing.version}`}</div>
@@ -581,6 +591,12 @@ function _courseQuestionHtml(q, mi, qi) {
 }
 
 function _wireCourseComposer(root, board) {
+    const kind = root.querySelector("#tc-kind");
+    const audience = () => root.querySelector("#tc-audience").textContent = kind.value == "statutory" ?
+        trUI("Statutory courses appear under Required only after assignment. Use Optional for catalogue recommendations.") :
+        trUI("Leave both fields empty to recommend an optional course to everyone.");
+    kind.onchange = audience;
+    audience();
     root.querySelector("[data-tr=\"composer-close\"]").addEventListener("click", _ => {
         state.draft = null; _renderCourses(root, board);});
     root.querySelector("#tc-invalidates")?.addEventListener("change", _ => {
@@ -739,6 +755,8 @@ async function _rest(op, extra={}) {
             response = await apiman.rest({url, type: "GET", req, sendToken: true, sendErrResp: true, timeout: 20000});
         else response = await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`Training op ${op} failed: ${err}`);}
+    // The catalogue has its own retry panel. A separate toast survives a successful retry.
+    if (op === "catalogue" && !response?.result) return null;
     if (!response?.result) {states.toast({message: response?.reason || trUI("The training service did not respond."), ms: 8000}); return null;}
     return response;
 }
