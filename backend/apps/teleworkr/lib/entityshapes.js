@@ -163,6 +163,8 @@ const REGISTER = Object.freeze({
         note: "A deliberate, scoped disclosure the person made about themselves (M2 item 5) — anchored to created_at. Shares themselves expire in about two weeks; six months is runway past that, not a claim the share is still live."},
 
     // --- wiki (N) ---
+    wiki_creation: {shape: SHAPES.EDGE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
+        note: "Retry records belong to the creating account and can be erased independently of the content."},
     wiki_space: {shape: SHAPES.MUTABLE, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
         note: "The permission and publishing boundary, not personal data about any one person."},
     wiki_space_member: {shape: SHAPES.EDGE, erasure: ERASURE.ERASE, keep: "7y", anchor: ANCHORS.EMPLOYMENT_ENDED,

@@ -48,6 +48,8 @@ exports.doService = async jsonReq => {
             case "create_space": {
                 const result = await wiki.createSpaceAsync({org_id: jsonReq.org, actor_person_id: actor.person_id,
                     name: jsonReq.name, slug: jsonReq.slug, description: jsonReq.description, kind: jsonReq.kind,
+                    owner_person_id: jsonReq.owner_person_id, member_person_ids: jsonReq.member_person_ids,
+                    client_event_id: jsonReq.client_event_id,
                     default_visibility: jsonReq.default_visibility, public_approver_person_id: jsonReq.public_approver_person_id});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
@@ -73,6 +75,8 @@ exports.doService = async jsonReq => {
             case "create_page": {
                 const result = await wiki.createPageDraftAsync({org_id: jsonReq.org, actor_person_id: actor.person_id,
                     space_id: jsonReq.space_id, parent_page_id: jsonReq.parent_page_id, title: jsonReq.title,
+                    review_cadence_months: jsonReq.review_cadence_months, review_date: jsonReq.review_date,
+                    client_event_id: jsonReq.client_event_id,
                     slug: jsonReq.slug, requires_acknowledgement: jsonReq.requires_acknowledgement});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }

@@ -74,6 +74,8 @@ async function _testExportIsolation(w) {
     _check("alice's export includes her leave ledger entry", aliceExport.leave_ledger.some(e => e.leave_ledger_entry_id == w.leaveLedgerId));
     _check("alice's export includes her wellbeing signal", aliceExport.wellbeing_signals.some(s => s.signal_ledger_entry_id == w.signalLedgerId));
     _check("alice's export includes the wiki page she owns", aliceExport.wiki_pages.some(p => p.page_id == w.wikiPageId));
+    _check("export preserves the review schedule", aliceExport.wiki_pages.some(p => p.page_id == w.wikiPageId &&
+        p.review_cadence_months == 6 && p.review_date));
 
     const bobExport = await disclosure.exportMyDataAsync({org_id: w.org_id, person_id: w.bob});
     _check("bob's export carries none of alice's leave requests", !bobExport.leave_requests.some(r => r.leave_request_id == w.leaveRequestId));
@@ -201,6 +203,8 @@ async function _testExecute(w) {
     _check("task_watcher rows are gone", watchers.length == 0, JSON.stringify(watchers));
     const members = await dblayer.getQueryOrThrow("SELECT * FROM wiki_space_member WHERE org_id=? AND person_id=?", [w.org_id, w.alice]);
     _check("wiki_space_member rows are gone", members.length == 0, JSON.stringify(members));
+    _check("wiki creation retry records are gone", !(await dblayer.getQueryOrThrow(
+        "SELECT 1 FROM wiki_creation WHERE org_id=? AND actor_person_id=?", [w.org_id, w.alice])).length);
     const ledger = await dblayer.getQueryOrThrow("SELECT * FROM signal_ledger_entry WHERE org_id=? AND person_id=?", [w.org_id, w.alice]);
     _check("signal_ledger_entry rows are gone", ledger.length == 0, JSON.stringify(ledger));
     const sessionRows = await dblayer.getQueryOrThrow("SELECT * FROM session WHERE org_id=? AND person_id=?", [w.org_id, w.alice]);
@@ -285,20 +289,22 @@ async function _seedData(w) {
     // wiki_space_member (alice becomes a member automatically as the space's owner) and wiki_page
     w.wikiSpace = await wiki.createSpaceAsync({org_id: w.org_id, actor_person_id: w.alice,
         name: `Alice's space ${w.stamp}`, slug: `alice-space-${w.stamp}`});
-    w.wikiPageId = `wp-${w.stamp}`;
-    await dblayer.runCmdOrThrow(
-        `INSERT INTO wiki_page (page_id, org_id, space_id, title, slug, owner_person_id, status, created_at, created_by)
-            VALUES (?,?,?,?,?,?,?,?,?)`,
-        [w.wikiPageId, w.org_id, w.wikiSpace.space_id, "Alice's page", `alices-page-${w.stamp}`, w.alice, "draft", _now(), w.alice]);
+    w.wikiPageId = (await wiki.createPageDraftAsync({org_id: w.org_id, actor_person_id: w.alice,
+        title: "Alice's page", slug: `alices-page-${w.stamp}`, space_id: w.wikiSpace.space_id,
+        review_cadence_months: 6, client_event_id: `draft-${w.stamp}`})).page_id;
 
     // task (no other participant) — erasable
     w.t1 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, title: `Alice's own draft ${w.stamp}`});
-    // task (bob comments on it) — retained, named
-    w.t2 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, title: `Alice's task, bob weighs in ${w.stamp}`});
+    // Only a current participant can comment or watch. Return both tasks to their creators afterwards.
+    w.t2 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, assignee_person_id: w.bob,
+        title: `Alice's task, bob weighs in ${w.stamp}`});
     await tasks.addCommentAsync({org_id: w.org_id, actor_person_id: w.bob, task_ref: w.t2.task_ref, body: "Bob's input."});
+    await tasks.assignTaskAsync({org_id: w.org_id, actor_person_id: w.alice, task_ref: w.t2.task_ref, assignee_person_id: w.alice});
     // task_watcher — alice watches a task she neither created nor owns
-    w.t3 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.bob, title: `Bob's task, alice watches ${w.stamp}`});
+    w.t3 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.bob, assignee_person_id: w.alice,
+        title: `Bob's task, alice watches ${w.stamp}`});
     await tasks.addWatcherAsync({org_id: w.org_id, actor_person_id: w.alice, task_ref: w.t3.task_ref});
+    await tasks.assignTaskAsync({org_id: w.org_id, actor_person_id: w.bob, task_ref: w.t3.task_ref, assignee_person_id: w.bob});
 
     // session (L4) — the "device list" the wireframe's own erasure preview names
     w.sessionId = `ses-${w.stamp}`;
@@ -311,7 +317,7 @@ async function _seedData(w) {
 async function _cleanup(w) {
     if (!w?.org_id) return;
     for (const table of ["audit_event", "capability_grant", "role_capability", "role", "employment",
-        "task_watcher", "task_comment", "task_event", "task", "wiki_space_member", "wiki_page", "wiki_space",
+        "task_watcher", "task_comment", "task_event", "task", "wiki_space_member", "wiki_creation", "wiki_page", "wiki_space",
         "leave_request", "leave_ledger_entry", "signal_ledger_entry", "session", "language_preference", "legal_hold", "data_request", "erasure_run"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);

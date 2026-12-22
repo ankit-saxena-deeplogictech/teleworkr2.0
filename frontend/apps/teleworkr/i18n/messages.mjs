@@ -1,5 +1,15 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Choose a valid review date on or after today.": ["आज या इसके बाद की मान्य समीक्षा तिथि चुनें।","本日以降の有効なレビュー日を選択してください。"],
+    "Choose active wiki users in this organization.": ["इस संगठन के सक्रिय विकी उपयोगकर्ता चुनें।","この組織の有効な Wiki ユーザーを選択してください。"],
+    "This space slug is already in use. Choose a different slug.": ["यह स्पेस स्लग पहले से उपयोग में है। दूसरा स्लग चुनें।","このスペースのスラッグは既に使用されています。別のスラッグを選択してください。"],
+    "Choose a review cadence of 3, 6 or 12 months.": ["3, 6 या 12 महीने का समीक्षा अंतराल चुनें।","レビュー間隔を 3、6、12 か月から選択してください。"],
+    "URL slug": ["यूआरएल स्लग","URL スラッグ"],
+    "Default visibility": ["डिफ़ॉल्ट दृश्यता","既定の公開範囲"],
+    "Members": ["सदस्य","メンバー"],
+    "Audience": ["दर्शक","閲覧対象"],
+    "Review date": ["समीक्षा की तारीख","レビュー日"],
+    "The Wiki service did not respond. Your entries are still here. Retry to check the save.": ["विकी सेवा ने जवाब नहीं दिया। आपकी जानकारी यहीं है। सेव की स्थिति जाँचने के लिए फिर कोशिश करें।","Wiki サービスから応答がありません。入力内容は保持されています。再試行して保存を確認してください。"],
     "Limit interview suggestions to my weekly availability": ["साक्षात्कार के लिए केवल मेरे चुने हुए दिन और समय सुझाएँ","面接候補を毎週の空き時間に限定する"],
     "Choose at least one day and an end time after the start time.": ["कम से कम एक दिन चुनें और समाप्ति का समय शुरू होने के समय के बाद रखें।","曜日を1つ以上選び、終了時刻を開始時刻より後に設定してください。"],
     "Media stays between participants. Everyone is notified of recordings. Your call continues when you change tabs in Teleworkr.": ["मीडिया प्रतिभागियों के बीच रहता है। रिकॉर्डिंग की सूचना सभी को मिलती है। Teleworkr में टैब बदलने पर कॉल जारी रहती है।","映像と音声は参加者間でのみ送受信されます。録画は全員に通知されます。Teleworkr 内でタブを切り替えても通話は続きます。"],

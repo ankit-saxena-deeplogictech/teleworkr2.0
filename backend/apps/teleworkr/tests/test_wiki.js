@@ -11,12 +11,14 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+const {randomUUID} = require("node:crypto");
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 const wiki = require(`${TELEWORKR_CONSTANTS.LIBDIR}/wiki.js`);
 const wikiapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/wiki.js`);
+const wikipost = require(`${TELEWORKR_CONSTANTS.APIDIR}/wikipost.js`);
 
 let passed = 0, failed = 0;
 
@@ -40,6 +42,7 @@ exports.runTestsAsync = async function(argv) {
     let w;
     try {
         w = await _buildWorld();
+        await _testCreation(w);
         await _testPublishDiscipline(w);
         await _testReviewWorkflow(w);
         await _testSaveAndReload(w);
@@ -60,6 +63,58 @@ exports.runTestsAsync = async function(argv) {
         LOG.console(`\nWiki tests: ${passed} passed, ${failed} failed.\n`);
         return failed == 0;
     }
+}
+
+async function _testCreation(w) {
+    LOG.console("\n space and draft creation through the Wiki API\n");
+    const call = (api, who, op, args) => api.doService({org: w.org_id, id: `${who}.${w.stamp}@example.invalid`, op, ...args});
+    const spaces = who => call(wikiapi, who, "spaces");
+    const space = {name: "Support", slug: `support-${w.stamp}`, default_visibility: "space",
+        owner_person_id: w.dave, member_person_ids: [w.alice], client_event_id: randomUUID()};
+    const create = (changes, who = "carol") => call(wikipost, who, "create_space", {...space, ...changes});
+    _check("guests cannot create spaces", !(await create({}, "guest")).result);
+    _check("the owner must work in this organization", !(await create({owner_person_id: "unknown"})).result);
+    _check("unknown members prevent creation", !(await create({member_person_ids: [w.alice, "unknown"]})).result);
+    const before = await spaces("carol");
+    _check("writers can select active colleagues", before.can_write &&
+        before.candidates.some(p => p.person_id == w.alice && p.display_name == "alice"));
+    _check("rejected requests leave no space behind", !before.spaces.some(s => s.slug == space.slug));
+    const first = await create(), retry = await create();
+    const {space_id} = first;
+    _check("retrying space creation returns the original space", first.result && space_id && retry.result &&
+        retry.space_id == space_id, first.reason || retry.reason);
+    _check("a changed space cannot reuse a request ID", !(await create({name: "Renamed", slug: "renamed"})).result);
+    _check("different requests must choose distinct space slugs", !(await create({client_event_id: randomUUID()})).result);
+    const listed = (await spaces("alice")).spaces.filter(s => s.slug == space.slug);
+    _check("the member sees one writable space with the chosen owner and audience", listed.length == 1 &&
+        listed[0].space_id == space_id && listed[0].owner_person_id == w.dave &&
+        listed[0].default_visibility == "space" && listed[0].can_write);
+    const members = await dblayer.getQueryOrThrow("SELECT person_id FROM wiki_space_member WHERE org_id=? AND space_id=?",
+        [w.org_id, space_id]);
+    _check("owner, creator and selected member are enrolled exactly once", members.length == 3 &&
+        [w.dave, w.carol, w.alice].every(id => members.some(m => m.person_id == id)));
+
+    const review_date = new Date(Date.now() + 90*86400000).toISOString().slice(0,10);
+    const page = {space_id, title: "Triage", slug: "triage", review_cadence_months: 3, review_date,
+        client_event_id: randomUUID()};
+    const draft = (changes, who = "alice") => call(wikipost, who, "create_page", {...page, ...changes});
+    _check("a writer outside the space cannot create drafts", !(await draft({}, "erin")).result);
+    _check("unsupported cadence is refused", !(await draft({review_cadence_months: 5})).result);
+    _check("an impossible review date is refused", !(await draft({review_date: "2099-02-30"})).result);
+    const [created, repeated] = await Promise.all([draft(), draft()]);
+    const {page_id} = created;
+    _check("simultaneous draft requests return one page", created.result && page_id && repeated.result &&
+        repeated.page_id == page_id, created.reason || repeated.reason);
+    _check("a changed draft cannot reuse a request ID", !(await draft({title: "Other", slug: "other"})).result);
+    _check("different requests must choose distinct page slugs", !(await draft({client_event_id: randomUUID()})).result);
+    const loaded = await call(wikiapi, "alice", "page", {page_id});
+    _check("the empty draft retains owner, inherited visibility and review schedule", loaded.result &&
+        loaded.page.status == "draft" && loaded.page.owner_person_id == w.alice && loaded.page.visibility === null &&
+        loaded.page.review_cadence_months == 3 && loaded.page.review_date == review_date && !loaded.page.last_reviewed_at);
+    const browse = who => call(wikiapi, who, "search", {space_id, q: ""});
+    const visible = await browse("carol"), hidden = await browse("erin");
+    _check("space members can immediately find one draft", visible.result && visible.pages.length == 1 && visible.pages[0].page_id == page_id);
+    _check("space visibility excludes other writers", hidden.result && hidden.pages.length == 0);
 }
 
 async function _draftPage(w, spaceId, actor, title, slug) {
@@ -485,7 +540,7 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["wiki_acknowledgement", "wiki_page_watcher", "wiki_page_task_link", "wiki_share_link", "wiki_public_request",
+    for (const table of ["wiki_creation", "wiki_acknowledgement", "wiki_page_watcher", "wiki_page_task_link", "wiki_share_link", "wiki_public_request",
         "wiki_review", "wiki_page_version", "wiki_page_pointer", "wiki_page", "wiki_space_member", "wiki_space",
         "leave_policy_version", "leave_policy_pointer", "audit_event", "notification"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);

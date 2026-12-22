@@ -54,6 +54,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+const {createHash} = require("node:crypto");
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
@@ -84,15 +85,51 @@ async function _requireAsync(org_id, actor_person_id, capability, what) {
 // spaces
 // ---------------------------------------------------------------------------
 
+// Reserve the retry key inside the transaction that inserts the space/page.
+// Compare the original normalized inputs, even if the item has since been edited.
+async function _creationAsync(exec, request, kind, fields, object_id) {
+    const {org_id, actor_person_id, client_event_id} = request;
+    if (client_event_id == null) return;
+    if (typeof client_event_id != "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(client_event_id))
+        throw new Error("Invalid creation request ID.");
+    const key = [org_id, actor_person_id, client_event_id];
+    const hash = createHash("sha256").update(JSON.stringify([kind, fields])).digest("hex");
+    const [prior] = await exec.getQuery(`SELECT object_id, request_hash FROM wiki_creation
+        WHERE org_id=? AND actor_person_id=? AND client_event_id=?`, key);
+    if (prior) {
+        if (prior.request_hash !== hash) throw new Error("This request ID was used for a different creation.");
+        const read = kind == "space" ? _spaceRowAsync : _pageRowAsync;
+        const row = await read(org_id, prior.object_id, exec.getQuery);
+        if (!row) throw new Error("The original item is no longer available.");
+        return row;
+    }
+    await exec.runCmd(`INSERT INTO wiki_creation (org_id,actor_person_id,client_event_id,request_hash,object_id)
+        VALUES (?,?,?,?,?)`, [...key, hash, object_id]);
+}
+
+async function _spaceCandidatesAsync(org_id, getQuery = dblayer.getQueryOrThrow) {
+    const today = new Date().toISOString().slice(0, 10);
+    return await getQuery(`SELECT p.person_id, p.display_name FROM employment e
+        JOIN person p ON p.person_id=e.person_id
+        JOIN capability_grant g ON g.org_id=e.org_id AND g.person_id=e.person_id
+        WHERE e.org_id=? AND e.valid_from<=? AND (e.valid_to IS NULL OR e.valid_to>?)
+            AND e.status IN ('active','probation','notice') AND p.pseudonymised_at IS NULL
+            AND g.capability='wiki.read' AND g.scope_type='org' AND g.revoked_at IS NULL
+            AND g.valid_from<=? AND (g.valid_to IS NULL OR g.valid_to>?)
+        GROUP BY p.person_id,p.display_name
+        HAVING COUNT(*)=SUM(CASE WHEN g.effect='allow' THEN 1 ELSE 0 END)
+        ORDER BY p.display_name,p.person_id`, [org_id, today, today, today, today]);
+}
+
 /**
  * Creates a space — the permission and publishing boundary (N1 item 1).
  * @param {object} request {org_id, actor_person_id, name, slug, description,
- *      kind, default_visibility, public_approver_person_id}
+ *      kind, default_visibility, public_approver_person_id, owner_person_id, member_person_ids, client_event_id}
  */
 exports.createSpaceAsync = async function(request) {
     await _requireAsync(request.org_id, request.actor_person_id, "wiki.write", "create a space");
-    if (!request.name?.trim()) throw new Error("A space needs a name.");
-    if (!request.slug || !/^[a-z0-9-]{2,64}$/.test(request.slug)) throw new Error(
+    if (typeof request.name != "string" || !request.name.trim()) throw new Error("A space needs a name.");
+    if (typeof request.slug != "string" || !/^[a-z0-9-]{2,64}$/.test(request.slug)) throw new Error(
         "slug must be lowercase letters, digits and dashes (2-64).");
     const visibility = request.default_visibility || "space";
     if (!REVERSIBLE_VISIBILITIES.includes(visibility)) throw new Error(
@@ -100,19 +137,31 @@ exports.createSpaceAsync = async function(request) {
     const kind = request.kind || "team";
     if (!["team", "client"].includes(kind)) throw new Error("kind must be team or client.");
 
-    const row = {space_id: _uuid(), org_id: request.org_id, name: request.name.trim(), slug: request.slug,
+    const owner = request.owner_person_id ?? request.actor_person_id;
+    const members = request.member_person_ids ?? [];
+    if (!Array.isArray(members) || [owner, ...members].some(id => typeof id != "string" || !id))
+        throw new Error("Choose a valid space owner and members.");
+    const ids = [...new Set([owner, request.actor_person_id, ...members])].sort();
+    const fields = {name: request.name.trim(), slug: request.slug,
         description: request.description || null, kind, default_visibility: visibility,
-        public_approver_person_id: request.public_approver_person_id || null,
-        owner_person_id: request.actor_person_id, created_at: _now(), created_by: request.actor_person_id};
-    await dblayer.runCmdOrThrow(
-        `INSERT INTO wiki_space (space_id, org_id, name, slug, description, kind, default_visibility,
-            public_approver_person_id, owner_person_id, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        [row.space_id, row.org_id, row.name, row.slug, row.description, row.kind, row.default_visibility,
-            row.public_approver_person_id, row.owner_person_id, row.created_at, row.created_by]);
-    await dblayer.runCmdOrThrow(
-        "INSERT INTO wiki_space_member (org_id, space_id, person_id, added_at, added_by) VALUES (?,?,?,?,?)",
-        [row.org_id, row.space_id, row.owner_person_id, row.created_at, row.owner_person_id]);
-    return row;
+        public_approver_person_id: request.public_approver_person_id || null, owner_person_id: owner};
+    const row = {...fields, space_id: _uuid(), org_id: request.org_id, created_at: _now(), created_by: request.actor_person_id};
+    return await dblayer.runInTransactionAsync(async exec => {
+        const prior = await _creationAsync(exec, request, "space", {...fields, ids}, row.space_id);
+        if (prior) return prior;
+        const eligible = new Set((await _spaceCandidatesAsync(row.org_id, exec.getQuery)).map(p => p.person_id));
+        if (ids.some(id => !eligible.has(id))) throw new Error("Choose active wiki users in this organization.");
+        if ((await exec.getQuery("SELECT 1 FROM wiki_space WHERE org_id=? AND slug=?", [row.org_id, row.slug])).length)
+            throw new Error("This space slug is already in use. Choose a different slug.");
+        await exec.runCmd(
+            `INSERT INTO wiki_space (space_id, org_id, name, slug, description, kind, default_visibility,
+                public_approver_person_id, owner_person_id, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+            [row.space_id, row.org_id, row.name, row.slug, row.description, row.kind, row.default_visibility,
+                row.public_approver_person_id, row.owner_person_id, row.created_at, row.created_by]);
+        await exec.runCmd(`INSERT INTO wiki_space_member (org_id, space_id, person_id, added_at, added_by)
+            SELECT ?,?,value,?,? FROM json_each(?)`, [row.org_id, row.space_id, row.created_at, row.created_by, JSON.stringify(ids)]);
+        return row;
+    });
 }
 
 /**
@@ -150,8 +199,13 @@ exports.changeSpaceVisibilityAsync = async function(request) {
 
 exports.spacesAsync = async function(org_id, actor_person_id) {
     await _requireAsync(org_id, actor_person_id, "wiki.read", "read spaces");
-    return {spaces: await dblayer.getQueryOrThrow("SELECT * FROM wiki_space WHERE org_id=? ORDER BY name ASC", [org_id]),
-        templates: TEMPLATES};
+    const can_write = (await permissions.checkAsync({org_id, actor_person_id, capability: "wiki.write"})).allowed;
+    const spaces = await dblayer.getQueryOrThrow(`SELECT s.*, m.person_id AS member FROM wiki_space s
+        LEFT JOIN wiki_space_member m ON m.org_id=s.org_id AND m.space_id=s.space_id AND m.person_id=?
+        WHERE s.org_id=? ORDER BY s.name ASC`, [actor_person_id, org_id]);
+    return {spaces: spaces.map(({member, ...space}) => ({...space,
+        can_write: can_write && (!!member || space.owner_person_id == actor_person_id)})),
+        can_write, candidates: can_write ? await _spaceCandidatesAsync(org_id) : [], templates: TEMPLATES};
 }
 
 exports.addSpaceMemberAsync = async function(request) {
@@ -178,29 +232,47 @@ exports.removeSpaceMemberAsync = async function(request) {
 // pages & versions — draft, review, publish
 // ---------------------------------------------------------------------------
 
-/** @param {object} request {org_id, actor_person_id, space_id, parent_page_id, title, slug} */
+/** @param {object} request {org_id, actor_person_id, space_id, parent_page_id, title, slug,
+ *      review_cadence_months, review_date, client_event_id} */
 exports.createPageDraftAsync = async function(request) {
     await _requireAsync(request.org_id, request.actor_person_id, "wiki.write", "create a page");
-    const space = await _spaceRowAsync(request.org_id, request.space_id);
-    if (!space) throw new Error(`No space ${request.space_id}.`);
-    if (!(await _canWriteSpaceAsync(request.org_id, request.actor_person_id, space)))
-        throw new Error(`You are not a member of ${space.name}.`);
-    if (!request.title?.trim()) throw new Error("A page needs a title.");
-    if (!request.slug || !/^[a-z0-9-]{2,80}$/.test(request.slug)) throw new Error(
+    if (typeof request.title != "string" || !request.title.trim()) throw new Error("A page needs a title.");
+    if (typeof request.slug != "string" || !/^[a-z0-9-]{2,80}$/.test(request.slug)) throw new Error(
         "slug must be lowercase letters, digits and dashes (2-80).");
-
-    const row = {page_id: _uuid(), org_id: request.org_id, space_id: request.space_id,
+    const cadence = request.review_cadence_months ?? null;
+    if (cadence !== null && !REVIEW_CADENCES.includes(cadence))
+        throw new Error("Choose a review cadence of 3, 6 or 12 months.");
+    const fields = {space_id: request.space_id,
         parent_page_id: request.parent_page_id || null, title: request.title.trim(), slug: request.slug,
-        owner_person_id: request.actor_person_id, status: STATUS.DRAFT, visibility: null,
-        review_cadence_months: null, created_at: _now(), created_by: request.actor_person_id};
-    await dblayer.runCmdOrThrow(
-        `INSERT INTO wiki_page (page_id, org_id, space_id, parent_page_id, title, slug, owner_person_id,
-            status, visibility, review_cadence_months, requires_acknowledgement, created_at, created_by)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [row.page_id, row.org_id, row.space_id, row.parent_page_id, row.title, row.slug, row.owner_person_id,
-            row.status, row.visibility, row.review_cadence_months, request.requires_acknowledgement ? 1 : 0,
-            row.created_at, row.created_by]);
-    return row;
+        review_cadence_months: cadence, review_date: request.review_date ?? null,
+        requires_acknowledgement: request.requires_acknowledgement ? 1 : 0};
+    const row = {...fields, page_id: _uuid(), org_id: request.org_id, owner_person_id: request.actor_person_id,
+        status: STATUS.DRAFT, visibility: null, created_at: _now(), created_by: request.actor_person_id};
+    return await dblayer.runInTransactionAsync(async exec => {
+        const space = await _spaceRowAsync(row.org_id, row.space_id, exec.getQuery);
+        if (!space) throw new Error(`No space ${row.space_id}.`);
+        if (!(await _canWriteSpaceAsync(row.org_id, row.created_by, space, undefined, exec.getQuery)))
+            throw new Error(`You are not a member of ${space.name}.`);
+        const prior = await _creationAsync(exec, request, "page", fields, row.page_id);
+        if (prior) return prior;
+        const date = row.review_date;
+        if (date !== null && (typeof date != "string" || !/^\d{4}-\d\d-\d\d$/.test(date) ||
+            !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date ||
+            date < new Date().toISOString().slice(0, 10)))
+            throw new Error("Choose a valid review date on or after today.");
+        if (!date && cadence) row.review_date = new Date((row.created_at + cadence*30*86400)*1000).toISOString().slice(0, 10);
+        if ((await exec.getQuery("SELECT 1 FROM wiki_page WHERE org_id=? AND space_id=? AND slug=?",
+                [row.org_id, row.space_id, row.slug])).length)
+            throw new Error("This slug is already in use in this space. Choose a different slug.");
+        await exec.runCmd(
+            `INSERT INTO wiki_page (page_id, org_id, space_id, parent_page_id, title, slug, owner_person_id,
+                status, visibility, review_cadence_months, review_date, requires_acknowledgement, created_at, created_by)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+            [row.page_id, row.org_id, row.space_id, row.parent_page_id, row.title, row.slug, row.owner_person_id,
+                row.status, row.visibility, row.review_cadence_months, row.review_date, row.requires_acknowledgement,
+                row.created_at, row.created_by]);
+        return row;
+    });
 }
 
 /**
@@ -449,8 +521,8 @@ exports.pageAsync = async function(org_id, actor_person_id, page_id) {
     // — not pushed on a timer. Deduped against a 7-day window matching the
     // catalogue's own "weekly" timing, so re-opening the same page the same
     // week doesn't re-raise it.
-    // review_cadence_months/last_reviewed_at are only ever populated by
-    // publishPageAsync, so their presence alone is proof this page has a
+    // Drafts may have a planned review date and cadence. last_reviewed_at
+    // starts at publication, so its presence is proof this page has a
     // live published version to go stale — status itself isn't a reliable
     // signal here, since saving a new draft on top of a published page
     // resets wiki_page.status back to 'draft' even while the pointer keeps
@@ -994,10 +1066,10 @@ async function _latestVersionRowAsync(org_id, page_id, getQuery = dblayer.getQue
     return rows[0] || null;
 }
 
-async function _canWriteSpaceAsync(org_id, person_id, space, membership) {
+async function _canWriteSpaceAsync(org_id, person_id, space, membership, getQuery = dblayer.getQueryOrThrow) {
     if (space.owner_person_id == person_id) return true;
     if (membership !== undefined) return membership;
-    const member = await dblayer.getQueryOrThrow(
+    const member = await getQuery(
         "SELECT 1 FROM wiki_space_member WHERE org_id=? AND space_id=? AND person_id=?", [org_id, space.space_id, person_id]);
     return member.length > 0;
 }

@@ -11,6 +11,7 @@
  */
 
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
+import {clientEventId} from "../clientevent.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -77,11 +78,15 @@ async function _browse(root) {
     const spacesResponse = await _rest("spaces");
     if (!root.isConnected) return;
     if (!spacesResponse) return _loadFailed(root);
+    state.candidates = spacesResponse.candidates || [];
+    state.canWrite = spacesResponse.can_write;
     state.spaces = spacesResponse.spaces; state.templates = spacesResponse.templates;
     if (!state.spaces.some(space => space.space_id == state.selectedSpaceId)) {
         state.selectedSpaceId = state.spaces[0]?.space_id;
         state.selectedPageId = null;
     }
+    if (!_space()?.can_write) state.newPageOpen = false;
+    if (!state.canWrite) state.newSpaceOpen = false;
     const search = await _rest("search", {space_id: state.selectedSpaceId, q: state.searchQuery});
     if (!root.isConnected) return;
     if (!search) return _loadFailed(root);
@@ -104,11 +109,10 @@ function _renderBrowse(root, pages) {
                     s.space_id == state.selectedSpaceId ? " selected" : ""}>${states.esc(s.name)}</option>`).join("")}
             </select>
             <input class="inp" id="wk-search" placeholder="${trUI("Search this space…")}" value="${states.esc(state.searchQuery)}" style="width:220px">
-            <button class="btn pri push" data-wk="new-space">${state.newSpaceOpen ? trUI("Close") : trUI("+ New space")}</button>
-            <button class="btn" data-wk="new-page">${state.newPageOpen ? trUI("Close") : trUI("+ New page")}</button>
+            <button class="btn pri push" data-wk="new-space" ${state.canWrite ? "" : "disabled"}>${state.newSpaceOpen ? trUI("Close") : trUI("+ New space")}</button>
+            <button class="btn" data-wk="new-page" ${_space()?.can_write ? "" : "disabled"}>${state.newPageOpen ? trUI("Close") : trUI("+ New page")}</button>
         </div>
-        ${state.newSpaceOpen ? _newSpaceHtml() : ""}
-        ${state.newPageOpen ? _newPageHtml() : ""}
+        ${state.newSpaceOpen || state.newPageOpen ? _creationHtml(state.newSpaceOpen) : ""}
 
         <div class="tr-card" style="margin-top:10px">
             ${pages.length ? pages.map(page => `<div class="tr-track-row" data-wk="open-page" data-page="${states.esc(page.page_id)}" style="cursor:pointer">
@@ -128,8 +132,7 @@ function _renderBrowse(root, pages) {
         state.newSpaceOpen = !state.newSpaceOpen; state.newPageOpen = false; _renderBrowse(root, pages);});
     root.querySelector("[data-wk=\"new-page\"]").addEventListener("click", _ => {
         state.newPageOpen = !state.newPageOpen; state.newSpaceOpen = false; _renderBrowse(root, pages);});
-    if (state.newSpaceOpen) _wireNewSpace(root, pages);
-    if (state.newPageOpen) _wireNewPage(root, pages);
+    _wireCreation(root);
     for (const row of root.querySelectorAll("[data-wk=\"open-page\"]")) row.addEventListener("click", _ => {
         _selectPage(row.getAttribute("data-page")); _renderDrawer(root);
     });
@@ -143,58 +146,99 @@ function _selectPage(id, edit = false) {
     _remember();
 }
 
-const _newSpaceHtml = _ => `<div class="tr-card" style="margin-top:10px">
-    <div class="up t3">${trUI("New space")}</div>
-    <div class="row wrap" style="gap:6px;margin-top:6px">
-        <input class="inp" id="wk-space-name" placeholder="${trUI("Name")}">
-        <input class="inp" id="wk-space-slug" placeholder="slug-like-this" style="width:160px">
-        <select class="inp" id="wk-space-visibility">
-            <option value="space">${trUI("space members")}</option><option value="private">${trUI("private")}</option><option value="org">${trUI("whole org")}</option>
-        </select>
-        <button class="btn pri" data-wk="do-new-space">${trUI("Create")}</button>
-    </div>
-</div>`;
+const _space = () => state.spaces.find(s => s.space_id == state.selectedSpaceId);
+const _audience = value => ({space: trUI("space members"), private: trUI("private"), org: trUI("whole org")}[value] || statusLabel(value));
+const _owner = id => state.candidates.find(p => p.person_id == id)?.display_name || (id == _myId() ? trUI("You") : "—");
+const _reviewDate = months => new Date(Date.now() + months*30*86400000).toISOString().slice(0,10);
 
-function _wireNewSpace(root, pages) {
-    root.querySelector("[data-wk=\"do-new-space\"]").addEventListener("click", async _ => {
-        const name = root.querySelector("#wk-space-name").value.trim();
-        const slug = root.querySelector("#wk-space-slug").value.trim();
-        const default_visibility = root.querySelector("#wk-space-visibility").value;
-        if (!name || !slug) return;
-        const result = await _rest("create_space", {name, slug, default_visibility});
-        if (result) {states.toast({message: trUI("Space created.")}); state.newSpaceOpen = false;
-            state.selectedSpaceId = result.space_id; _selectPage(null); await _browse(root);}
-    });
+function _creationHtml(space) {
+    const kind = space ? "space" : "page";
+    const candidates = state.candidates.map(p => `<option value="${states.esc(p.person_id)}"${
+        p.person_id == _myId() ? " selected" : ""}>${states.esc(p.display_name)}</option>`).join("");
+    return `<form id="wk-create" class="tr-card" style="margin-top:10px">
+        <div class="up t3">${space ? trUI("New space") : trUI("New page")}</div>
+        <fieldset class="row wrap" style="gap:12px;border:0;padding:0;margin-top:8px">
+            <label class="sm">${space ? trUI("Name") : trUI("Title")}
+                <input class="inp" id="wk-${space ? "space-name" : "page-title"}" name="label" required pattern=".*\\S.*"></label>
+            <label class="sm">${trUI("URL slug")}
+                <input class="inp" id="wk-${kind}-slug" name="slug" required pattern="[a-z0-9\\-]{2,${space ? 64 : 80}}" placeholder="slug-like-this"></label>
+            ${space ? `<label class="sm">${trUI("Owner")}
+                    <select name="owner" id="wk-owner" class="inp" required>${candidates}</select></label>
+                <label class="sm">${trUI("Default visibility")}
+                    <select class="inp" name="visibility" id="wk-space-visibility">
+                        ${["space","private","org"].map(v => `<option value="${v}">${_audience(v)}</option>`).join("")}
+                    </select></label>
+                <details style="width:100%"><summary class="sm">${trUI("Members")}</summary>
+                    <div class="row wrap sm" style="gap:12px;max-height:160px;overflow:auto">
+                        ${state.candidates.map(p => `<label><input type="checkbox" name="member" value="${states.esc(p.person_id)}">
+                            ${states.esc(p.display_name)}</label>`).join("")}
+                    </div>
+                </details>` : `<div class="sm">${trUI("Owner")} · ${states.esc(_owner(_myId()))}<br>
+                    ${trUI("Audience")} · ${states.esc(_audience(_space().default_visibility))}</div>
+                <label class="sm">${trUI("Review cadence")}
+                    <select class="inp" id="wk-review-cadence" name="cadence">
+                        ${[3,6,12].map(m => `<option value="${m}">${trUI`Review every ${m} months`}</option>`).join("")}
+                    </select></label>
+                <label class="sm">${trUI("Review date")}
+                    <input class="inp" id="wk-review-date" type="date" name="review" required min="${_reviewDate(0)}" value="${_reviewDate(3)}"></label>`}
+            <button type="submit" class="btn pri" data-wk="do-new-${kind}">${space ? trUI("Create") : trUI("Create draft")}</button>
+        </fieldset>
+        <div class="sm" role="alert"></div>
+        ${space ? "" : `<div class="sm t3" style="margin-top:6px">${trUI`Templates: ${(state.templates||[]).join(" · ")}`}</div>`}
+    </form>`;
 }
 
-const _newPageHtml = _ => `<div class="tr-card" style="margin-top:10px">
-    <div class="up t3">${trUI("New page")}</div>
-    <div class="row wrap" style="gap:6px;margin-top:6px">
-        <input class="inp" id="wk-page-title" placeholder="${trUI("Title")}">
-        <input class="inp" id="wk-page-slug" placeholder="slug-like-this" style="width:160px">
-        <button class="btn pri" data-wk="do-new-page">${trUI("Create draft")}</button>
-    </div>
-    <div class="sm t3" style="margin-top:6px">${trUI`Templates: ${(state.templates||[]).join(" · ")}`}</div>
-</div>`;
-
-function _wireNewPage(root, pages) {
-    root.querySelector("[data-wk=\"do-new-page\"]").addEventListener("click", async _ => {
-        const title = root.querySelector("#wk-page-title").value.trim();
-        const slug = root.querySelector("#wk-page-slug").value.trim();
-        if (!title || !slug || !state.selectedSpaceId) return states.toast({message: trUI("Select a space and enter a title and slug.")});
-        if (state.creating) return;
-        if (pages.some(page => page.slug === slug)) return states.toast({
-            message: trUI("This slug is already in use in this space. Choose a different slug.")});
-        const screen = state;
-        const space_id = state.selectedSpaceId;
-        state.creating = true;
-        const result = await _rest("create_page", {space_id, title, slug});
-        screen.creating = false;
-        if (!root.isConnected || screen !== state) return;
-        if (space_id != state.selectedSpaceId) return;
-        if (result) {states.toast({message: trUI("Draft created.")}); state.newPageOpen = false;
-            state.searchQuery = ""; _selectPage(result.page_id, true); await _browse(root);}
-    });
+function _wireCreation(root) {
+    const form = root.querySelector("#wk-create");
+    if (!form) return;
+    const space = state.newSpaceOpen, fields = form.elements, screen = state;
+    const submit = form.querySelector("button"), alert = form.querySelector("[role=alert]");
+    const initial = submit.textContent;
+    let editedSlug = false, previous, key;
+    fields.slug.oninput = () => editedSlug = !!fields.slug.value;
+    fields.label.oninput = () => {
+        if (!editedSlug) fields.slug.value = fields.label.value.toLowerCase().replace(/[^a-z0-9]+/g, "-")
+            .slice(0, space ? 64 : 80).replace(/^-|-$/g, "");
+    };
+    if (space) {
+        const members = form.querySelectorAll("[name=member]");
+        const sync = () => {
+            for (const input of members) {
+                input.disabled = input.value == _myId() || input.value == fields.owner.value;
+                input.checked = input.disabled || input.dataset.selected == "true";
+                input.onchange = () => input.dataset.selected = String(input.checked);
+            }
+        };
+        fields.owner.onchange = sync;
+        sync();
+    } else fields.cadence.onchange = () => fields.review.value = _reviewDate(Number(fields.cadence.value));
+    form.oninput = () => {alert.textContent = ""; submit.textContent = initial;};
+    form.onsubmit = async event => {
+        event.preventDefault();
+        const group = form.querySelector("fieldset");
+        if (group.disabled) return;
+        const args = space ? {name: fields.label.value.trim(), default_visibility: fields.visibility.value,
+            owner_person_id: fields.owner.value, member_person_ids: [...form.querySelectorAll("[name=member]:checked")].map(m => m.value)} :
+            {space_id: screen.selectedSpaceId, title: fields.label.value.trim(),
+                review_cadence_months: Number(fields.cadence.value), review_date: fields.review.value};
+        args.slug = fields.slug.value.trim();
+        // Lost acknowledgement: retry the identical request, even after the server committed it.
+        const payload = JSON.stringify(args);
+        if (previous !== payload) {previous = payload; key = clientEventId();}
+        group.disabled = true;
+        alert.textContent = "";
+        const result = await _call(API, space ? "create_space" : "create_page", {...args, client_event_id: key},
+            error => alert.textContent = error);
+        group.disabled = false;
+        if (!form.isConnected || screen !== state) return;
+        if (!result) {submit.textContent = trUI("Retry"); return;}
+        states.toast({message: space ? trUI("Space created.") : trUI("Draft created.")});
+        state.newSpaceOpen = state.newPageOpen = false;
+        state.searchQuery = "";
+        if (space) state.selectedSpaceId = result.space_id;
+        _selectPage(space ? null : result.page_id, !space);
+        await _browse(root);
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -240,6 +284,10 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
             </div>
         </div>
 
+        ${page.review_date && !page.last_reviewed_at ? `<div class="sm t2" style="margin:8px 0">
+            ${trUI("Owner")} · ${states.esc(_owner(page.owner_person_id))} · ${trUI("Audience")} · ${states.esc(_audience(page.visibility || space.default_visibility))}
+            ${page.review_cadence_months ? " · " + trUI`Review every ${page.review_cadence_months} months` : ""}
+            · ${trUI("Review date")} · ${states.esc(page.review_date)}</div>` : ""}
         ${state.editMode ? _editorHtml(data) : _viewerHtml({...data, sections: data.viewSections})}
         ${_reviewHtml(data, isOwner)}
 
@@ -549,17 +597,20 @@ async function _standingReview(root) {
 
 const _rest = (op, extra = {}) => _call(API, op, extra);
 
-async function _call(api, op, extra = {}) {
+async function _call(api, op, extra = {}, onError) {
     let response;
     try {
         const req = Object.fromEntries(Object.entries({op, ..._me(), ...extra}).filter(([, value]) => value !== undefined));
         response = ["create_space", "create_page", "save_draft", "add_space_member", "request_review", "approve_review", "publish_page"].includes(op) ?
-            await apiman.rest({url: APP_CONSTANTS.API_PATH + "/wikipost", type: "POST", req, sendToken: true, sendErrResp: true}) :
+            await apiman.rest({url: APP_CONSTANTS.API_PATH + "/wikipost", type: "POST", req, sendToken: true, sendErrResp: true, timeout: 20000}) :
             await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        const failedInsert = op == "create_page" && /database write failed/i.test(response?.reason);
-        states.toast({message: failedInsert ? trUI("Draft creation failed. Check the slug is unique and try again.") : response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
+        if (onError) {
+            onError(response?.reason || trUI("The Wiki service did not respond. Your entries are still here. Retry to check the save."));
+            return null;
+        }
+        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;
