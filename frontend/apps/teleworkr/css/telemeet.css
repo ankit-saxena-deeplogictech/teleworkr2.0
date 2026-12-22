@@ -21,6 +21,10 @@
 .tmt-schedule #meet-preview { background: var(--raise); border-radius: var(--r-sm); padding: 10px 12px; line-height: 1.65; }
 
 /* the room */
+.tmt-dock:not([hidden]) { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 8px;
+    background: var(--panel); border-bottom: 1px solid var(--stroke); padding: 8px 16px; }
+.tmt-dock strong { flex: 1; min-width: 100px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.tmt-dock [data-call="leave"] { color: var(--ember); }
 .tmt-room { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
 .tmt-stage { background: var(--void); border: 1px solid var(--stroke); border-radius: var(--r-lg); padding: 12px;
     display: flex; flex-direction: column; gap: 12px; min-height: 420px; }

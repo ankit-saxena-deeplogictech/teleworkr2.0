@@ -383,6 +383,11 @@ async function _restMeetings(op, extra={}, silent=false) {
 /** Opens (or reuses) the Telemeet room for a meeting and hands it to the Telemeet screen. */
 async function _joinCall(button) {
     if (button.disabled) return;
+    const {shell} = await import("../shell.mjs");
+    if (document.querySelector(".tmt-room")) {
+        shell.setSurface("telemeet");
+        return;
+    }
     let room_id = button.dataset.room;
     if (!room_id) {
         button.disabled = true;
@@ -395,7 +400,6 @@ async function _joinCall(button) {
         if (!response?.result) {states.toast({message: response?.reason || trUI("The call could not be opened."), ms: 8000}); return;}
         room_id = response.room.room_id;
     }
-    const {shell} = await import("../shell.mjs");
     if (!button.isConnected) return;
     window.__tw_join_room = room_id;
     shell.setSurface("telemeet");

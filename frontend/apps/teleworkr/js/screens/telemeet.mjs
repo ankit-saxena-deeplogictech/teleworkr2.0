@@ -10,7 +10,7 @@
  * negotiation" pattern: the person with the larger id is the polite peer, and whoever joins makes the
  * first offers to the people already there.
  *
- * Leaving this screen leaves the call — the media lives in this page, and the room says so.
+ * The shell keeps a joined room mounted while people use other modules.
  * A person without a camera or microphone (or on plain http, where browsers withhold them) joins as a
  * listener and can still use the notes.
  *
@@ -42,16 +42,57 @@ const _mins = seconds => trUI`${Math.max(1, Math.round(seconds/60))} min`;
 let state = null;    // the screen
 let rtc = null;      // the live call, if any
 
+/** Keep the mounted media elements and peers outside the disposable screen. */
+function _mountCall() {
+    const {surface, root, shell, data} = state;
+    surface.after(root);
+    surface.hidden = true;
+    const dock = state.dock = document.createElement("div");
+    dock.className = "tmt-dock";
+    dock.hidden = true;
+    dock.innerHTML = `<strong>${states.esc(data.room.title)}</strong><span class="sm" role="status"></span>
+        <button class="btn pri sm" data-call="return">${trUI("Return to call")}</button>
+        <button class="btn sm" data-call="mic"></button><button class="btn sm" data-call="cam"></button>
+        <button class="btn sm" data-call="share">${trUI("Stop sharing")}</button>
+        <button class="btn sm" data-call="leave">${trUI("Leave")}</button>`;
+    dock.querySelector('[data-call="return"]').onclick = () => shell.setSurface("telemeet");
+    dock.querySelector('[data-call="mic"]').onclick = () => _toggle("audio");
+    dock.querySelector('[data-call="cam"]').onclick = () => _toggle("video");
+    dock.querySelector('[data-call="share"]').onclick = _stopShare;
+    dock.querySelector('[data-call="leave"]').onclick = _leaveClicked;
+    surface.parentElement.before(dock);
+}
+
+export function showCall(surface, foreground) {
+    if (!rtc || rtc.ended || surface !== state.surface) return false;
+    surface.hidden = foreground;
+    state.root.hidden = !foreground;
+    state.dock.hidden = foreground;
+    if (foreground) {
+        window.__tw_join_room = null;
+        surface.replaceChildren();
+        surface.parentElement.scrollTop = 0;
+    }
+    return true;
+}
+
+export function stopCall() {
+    if (!state) return;
+    state.dock?.remove();
+    state.root.remove();
+    state.surface.hidden = false;
+    return _teardownCall(false);
+}
+
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(surface, item) {
-    // The shell reuses its surface. Scope polling and call teardown to this visit.
+    if (showCall(surface, true)) return;
     const root = document.createElement("div");
     surface.replaceChildren(root);
     const pending = window.__tw_join_room; window.__tw_join_room = null;
-    await _teardownCall(false);
     const shell = (await import("../shell.mjs")).shell;
     if (!root.isConnected) return;
-    state = {root, shell, myId: shell.projection?.person?.person_id, roster: [], view: "lobby", data: null};
+    state = {surface, root, shell, myId: shell.projection?.person?.person_id, roster: [], view: "lobby", data: null};
     state.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
 
     if (!root.isConnected) return;
@@ -224,6 +265,7 @@ async function _enter(room_id) {
         lastSignal: 0, sharing: false, screenStream: null, timers: [], ended: false, joinedAt: Math.floor(Date.now()/1000),
         degraded: new Map(), polling: false, draftKind: "note", handUp: false, recorder: null, encrypted: {ok: 0, total: 0}, chatSeen: 0};
     state.data = joined;
+    _mountCall();
     for (const pid of joined.peers) _makePeer(pid);
     rtc.timers.push(setInterval(_pollSignals, SIGNAL_MS), setInterval(_heartbeat, HEARTBEAT_MS));
     _renderRoom();
@@ -235,26 +277,33 @@ function _makePeer(pid) {
     rtc.peers.set(pid, peer);
 
     for (const kind of ["audio", "video"]) {
-        const track = rtc.stream?.getTracks().find(t => t.kind == kind);
-        if (track) pc.addTrack(track, rtc.stream); else pc.addTransceiver(kind, {direction: "recvonly"});
+        // A new or returning peer must receive the current share, not the camera behind it.
+        const source = kind == "video" && rtc.sharing ? rtc.screenStream : rtc.stream;
+        const track = source?.getTracks().find(t => t.kind == kind);
+        if (track) pc.addTrack(track, rtc.stream || source); else pc.addTransceiver(kind, {direction: "recvonly"});
     }
     pc.ontrack = ({track, streams}) => {
+        if (!_currentPeer(peer)) return;
         if (streams[0]) peer.stream = streams[0]; else peer.stream.addTrack(track);
         _renderGrid();
     };
-    pc.onicecandidate = ({candidate}) => {if (candidate) _signal(pid, "ice", candidate.toJSON());};
+    pc.onicecandidate = ({candidate}) => {if (candidate) _signal(peer, "ice", candidate.toJSON());};
     pc.onnegotiationneeded = async _ => {
-        try {peer.makingOffer = true; await pc.setLocalDescription(); await _signal(pid, "offer", pc.localDescription.toJSON());}
+        if (!_currentPeer(peer)) return;
+        try {peer.makingOffer = true; await pc.setLocalDescription(); await _signal(peer, "offer", pc.localDescription.toJSON());}
         catch (err) {LOG.error(`Offer to ${pid} failed: ${err}`);} finally {peer.makingOffer = false;}
     };
-    pc.oniceconnectionstatechange = _ => {if (pc.iceConnectionState == "failed") pc.restartIce();};
+    pc.oniceconnectionstatechange = _ => {if (_currentPeer(peer) && pc.iceConnectionState == "failed") pc.restartIce();};
     pc.onconnectionstatechange = _ => {
+        if (!_currentPeer(peer)) return;
         if (["failed", "disconnected"].includes(pc.connectionState)) rtc.degraded.set(pid, Date.now());
         else rtc.degraded.delete(pid);
         _renderBanners();
     };
     return peer;
 }
+
+const _currentPeer = peer => rtc && !rtc.ended && rtc.peers.get(peer.pid) === peer;
 
 async function _handleSignal(signal) {
     const peer = rtc.peers.get(signal.from_person_id) || _makePeer(signal.from_person_id);
@@ -271,49 +320,93 @@ async function _handleSignal(signal) {
         if (peer.ignoreOffer) return;
         await pc.setRemoteDescription(description);
         for (const candidate of peer.pendingIce.splice(0)) try {await pc.addIceCandidate(candidate);} catch (err) {LOG.error(`ICE: ${err}`);}
-        if (description.type == "offer") {
+        if (_currentPeer(peer) && description.type == "offer") {
             await pc.setLocalDescription();
-            await _signal(signal.from_person_id, "answer", pc.localDescription.toJSON());
+            await _signal(peer, "answer", pc.localDescription.toJSON());
         }
     } catch (err) {LOG.error(`Handling ${signal.kind} from ${signal.from_person_id} failed: ${err}`);}
 }
 
 /** POST first — an offer is far too large for a URL — and GET as the fallback if the route isn't there. */
-async function _signal(to, kind, payload) {
+async function _signal(peer, kind, payload) {
+    if (!_currentPeer(peer)) return;
+    const to = peer.pid;
     const request = {op: "signal_send", ..._me(), room_id: rtc.room_id, to_person_id: to, kind, payload: JSON.stringify(payload)};
     try {
-        const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_POST}`, "POST", request, true);
+        const response = await apiman.rest({url: `${APP_CONSTANTS.API_PATH}/${API_POST}`, type: "POST",
+            req: request, sendToken: true, timeout: 8000});
         if (response?.result) return;
     } catch (err) {LOG.error(`Signal POST failed, trying GET: ${err}`);}
+    if (!_currentPeer(peer)) return;
     try {await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API}`, "GET", request, true);}
     catch (err) {LOG.error(`Signal to ${to} failed: ${err}`);}
 }
 
 async function _pollSignals() {
-    if (!rtc || rtc.polling || rtc.ended) return;
-    if (!state.root.isConnected) {await _teardownCall(false); return;}   // navigated away: leave the call, stop the audio
-    rtc.polling = true;
+    const call = rtc;
+    if (!call || call.polling || call.ended || call.rejoining) return;
+    const generation = call.generation;
+    call.polling = true;
     try {
-        const response = await _call(API, "signal_poll", {room_id: rtc.room_id, after: rtc.lastSignal}, true);
+        const response = await _call(API, "signal_poll", {room_id: call.room_id, after: call.lastSignal}, true);
         for (const signal of response?.signals || []) {
-            rtc.lastSignal = Math.max(rtc.lastSignal, signal.signal_id);
+            if (rtc !== call || call.ended || call.rejoining || generation !== call.generation) return;
+            call.lastSignal = Math.max(call.lastSignal, signal.signal_id);
             await _handleSignal(signal);
         }
-    } finally {if (rtc) rtc.polling = false;}
+    } finally {call.polling = false;}
 }
 
 async function _heartbeat() {
-    if (!rtc || rtc.ended) return;
-    if (!state.root.isConnected) {await _teardownCall(false); return;}
-    const response = await _call(API, "heartbeat", {room_id: rtc.room_id}, true);
-    if (!response || !rtc) return;
-    state.data = response;
-    rtc.handUp = Boolean(response.people.find(p => p.is_me)?.hand_raised);
-    _checkEncryption();
-    const live = new Set(response.participants.map(p => p.person_id));
-    for (const [pid, peer] of rtc.peers) if (!live.has(pid)) {peer.pc.close(); rtc.peers.delete(pid); rtc.tiles.get(pid)?.remove(); rtc.tiles.delete(pid); rtc.degraded.delete(pid);}
-    if (response.room.ended_at || !response.me_in_call) {await _finishCall(response.room.ended_at ? "ended" : "dropped"); return;}
-    _renderSide(); _renderGrid(); _renderBanners(); _paintControls();
+    const call = rtc;
+    if (!call || call.ended || call.checking) return;
+    call.checking = true;
+    const active = () => rtc === call && !call.ended;
+    const room = {room_id: call.room_id};
+    try {
+        let response = await _call(API, "heartbeat", room, true);
+        if (!active()) return;
+        if (response?.room.ended_at) return await _finishCall("ended");
+        if (!response?.me_in_call) {
+            call.reconnecting = true;
+            _renderBanners(); _paintControls();
+            // A missed response alone never closes or duplicates a stay. Rejoin
+            // only once the server confirms our stay expired in an open room.
+            if (!response) return;
+            call.rejoining = true;
+            response = await _call(API, "join", room, true);
+            if (!active() || !response) return;
+            if (response.room.ended_at) return await _finishCall("ended");
+            if (!response.me_in_call) return;
+        }
+        const live = new Set(response.participants.map(p => p.person_id));
+        for (const [pid, peer] of call.peers) if (call.rejoining || !live.has(pid)) {
+            call.peers.delete(pid); peer.pc.close();
+            call.tiles.get(pid)?.remove(); call.tiles.delete(pid); call.degraded.delete(pid);
+        }
+        // The join reply itself can be lost. A later successful heartbeat
+        // confirms admission without another join or a duplicate time entry.
+        if (call.rejoining) {
+            if (call.recorder) {
+                const told = await _call(API, "recording", {...room, on: true}, true);
+                if (!active()) return;
+                if (!told) await _stopRecording(false);
+                if (!active()) return;
+            }
+            call.ice = response.ice_servers;
+            call.lastSignal = 0; call.generation = Symbol();
+            call.rejoining = false;
+            for (const pid of live) if (pid != state.myId) _makePeer(pid);
+        } else if (call.reconnecting) {
+            for (const {pc} of call.peers.values())
+                if (["failed", "disconnected"].includes(pc.connectionState)) pc.restartIce();
+        }
+        call.reconnecting = false;
+        state.data = response;
+        call.handUp = Boolean(response.people.find(p => p.is_me)?.hand_raised);
+        _checkEncryption();
+        _renderSide(); _renderGrid(); _renderBanners(); _paintControls();
+    } finally {call.checking = false;}
 }
 
 /** Asks each connection whether its DTLS handshake finished — media only flows once it has, and the keys never leave the browsers. */
@@ -324,6 +417,7 @@ async function _checkEncryption() {
         const report = await pc.getStats();
         for (const stat of report.values()) if (stat.type == "transport" && stat.dtlsState == "connected") {ok++; break;}
     } catch (err) {LOG.error(`Could not read connection stats: ${err}`);}
+    if (call !== rtc || call.ended) return;
     call.encrypted = {ok, total: call.peers.size};
     const chip = state.root?.querySelector("#tmt-enc"); if (chip) _paintEncryption(chip);
 }
@@ -358,7 +452,7 @@ function _renderRoom() {
                 <button class="tmt-ctl" id="tmt-rec">${trUI("Record")}</button>
                 <button class="tmt-ctl leave" id="tmt-leave">${trUI("Leave")}</button>
             </div>
-            <div class="sm t3" style="text-align:center">${trUI("Audio and video go directly between the people on the call; the server never receives or stores them. Anyone can save a copy to their own computer, and everyone is told when they do. Leaving this screen leaves the call.")}</div>
+            <div class="sm t3" style="text-align:center">${trUI("Media stays between participants. Everyone is notified of recordings. Your call continues when you change tabs in Teleworkr.")}</div>
         </div>
         <div class="tmt-side" id="tmt-side"></div>
     </div></div>`;
@@ -383,6 +477,15 @@ function _paintControls() {
     mic.classList.toggle("off", Boolean(track("audio")) && !track("audio").enabled); mic.disabled = !track("audio");
     cam.textContent = !track("video") ? trUI("No camera") : (track("video").enabled ? trUI("Camera off") : trUI("Camera on"));
     cam.classList.toggle("off", Boolean(track("video")) && !track("video").enabled); cam.disabled = !track("video");
+    const dock = state.dock;
+    for (const source of [mic, cam]) {
+        const control = dock.querySelector(`[data-call="${source == mic ? "mic" : "cam"}"]`);
+        control.textContent = source.textContent;
+        control.disabled = source.disabled;
+    }
+    dock.querySelector('[data-call="share"]').hidden = !rtc.sharing;
+    dock.querySelector('[role="status"]').textContent = rtc.reconnecting ? trUI("Trying to reconnect…") :
+        rtc.recorder ? trUI("Recording") : trUI("In call");
     share.textContent = rtc.sharing ? trUI("Stop sharing") : trUI("Share screen"); share.classList.toggle("on", rtc.sharing);
     share.disabled = !navigator.mediaDevices?.getDisplayMedia;
     const hand = root.querySelector("#tmt-hand"), rec = root.querySelector("#tmt-rec");
@@ -392,8 +495,9 @@ function _paintControls() {
 }
 
 async function _toggleHand() {
-    const response = await _call(API, "hand", {room_id: rtc.room_id, raised: !rtc.handUp});
-    if (response) {rtc.handUp = response.raised; _paintControls(); await _heartbeat();}
+    const call = rtc;
+    const response = await _call(API, "hand", {room_id: call.room_id, raised: !call.handUp});
+    if (response && call === rtc) {rtc.handUp = response.raised; _paintControls(); await _heartbeat();}
 }
 
 // ---------------------------------------------------------------------------
@@ -404,8 +508,9 @@ async function _toggleRecording() {
     if (rtc.recorder) return await _stopRecording(true);
     if (!window.confirm(trUI("Record this call on your computer?\n\nThe recording is made in your browser and saved to your own downloads — Teleworkr never receives it. ") +
         trUI("Everyone on the call will be told you are recording. Make sure you have their agreement where your policy requires it."))) return;
-    const told = await _call(API, "recording", {room_id: rtc.room_id, on: true});
-    if (!told) return;
+    const call = rtc;
+    const told = await _call(API, "recording", {room_id: call.room_id, on: true});
+    if (!told || call !== rtc) return;
     try {rtc.recorder = _startRecorder();}
     catch (err) {
         LOG.error(`Could not start recording: ${err}`);
@@ -447,13 +552,13 @@ function _startRecorder() {
 }
 
 /** Stops the recording and saves it to this computer. `tell` is false when the call is already over. */
-async function _stopRecording(tell) {
-    const rec = rtc?.recorder; if (!rec) return;
-    rtc.recorder = null;
+async function _stopRecording(tell, call=rtc) {
+    const rec = call?.recorder; if (!rec) return;
+    call.recorder = null;
     clearInterval(rec.timer);
     await new Promise(resolve => {rec.recorder.onstop = resolve; try {rec.recorder.stop();} catch (_) {resolve();}});
     rec.audio.close().catch(_ => {});
-    if (tell) await _call(API, "recording", {room_id: rtc.room_id, on: false}, true);
+    if (tell && call === rtc) await _call(API, "recording", {room_id: call.room_id, on: false}, true);
     const blob = new Blob(rec.chunks, {type: rec.mime}), link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
     link.download = `${rec.title.replace(/[^\w\- ]+/g, "").trim() || "call"} ${new Date().toISOString().substring(0, 16).replace(/[:T]/g, "-")}.webm`;
@@ -470,12 +575,16 @@ function _toggle(kind) {
 
 async function _toggleShare() {
     if (rtc.sharing) return await _stopShare();
+    const call = rtc;
     try {
-        rtc.screenStream = await navigator.mediaDevices.getDisplayMedia({video: true});
+        const stream = await navigator.mediaDevices.getDisplayMedia({video: true});
+        if (rtc !== call || call.ended) {stream.getTracks().forEach(t => t.stop()); return;}
+        rtc.screenStream = stream;
     } catch (err) {LOG.error(`Screen share cancelled: ${err}`); return;}
     const track = rtc.screenStream.getVideoTracks()[0];
-    track.onended = _ => _stopShare();
+    track.onended = _ => {if (rtc === call) _stopShare();};
     await _replaceVideo(track);
+    if (rtc !== call) return;
     rtc.sharing = true; _paintControls(); _renderGrid();
 }
 
@@ -498,6 +607,7 @@ async function _replaceVideo(track) {
 function _renderBanners() {
     const host = state.root?.querySelector("#tmt-banners"); if (!host || !rtc) return;
     const banners = [];
+    if (rtc.reconnecting) banners.push(`<div class="tmt-banner" role="status">${trUI("Trying to reconnect…")}</div>`);
     if (rtc.note) banners.push(`<div class="tmt-banner info">${states.esc(rtc.note)}</div>`);
     const recorders = (state.data?.people || []).filter(p => p.recording && !p.is_me).map(p => p.display_name);
     if (rtc.recorder) banners.push(`<div class="tmt-banner">${trUI("You are recording this call. The file is saved to your computer when you stop or leave.")}</div>`);
@@ -616,32 +726,38 @@ async function _editLine(line_id) {
 // ---------------------------------------------------------------------------
 
 async function _leaveClicked() {
+    if (!rtc || rtc.ended) return;
     const draft = state.root.querySelector("#tmt-note-text")?.value.trim();
     if (draft && !window.confirm(trUI("You have a note you haven't added. Leave anyway?"))) return;
-    await _call(API, "leave", {room_id: rtc.room_id}, true);
     await _finishCall("left");
 }
 
-/** Stops every timer, connection and track. `silent` is for entering the screen afresh. */
+/** Stop capture locally even if the server is unreachable. */
 async function _teardownCall(silent) {
     if (!rtc) return;
     const call = rtc; rtc = null;
     call.ended = true; call.timers.forEach(clearInterval);
-    if (call.recorder) {   // don't lose a recording because the call ended or the page closed
-        rtc = call; try {await _stopRecording(false);} catch (err) {LOG.error(`Could not save the recording: ${err}`);} rtc = null;
-    }
+    if (call.recorder) _stopRecording(false, call).catch(err => LOG.error(`Could not save the recording: ${err}`));
     for (const {pc} of call.peers.values()) pc.close();
     call.stream?.getTracks().forEach(t => t.stop()); call.screenStream?.getTracks().forEach(t => t.stop());
-    if (!silent) try {await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API}`, "GET", {op: "leave", ..._me(), room_id: call.room_id}, true);}
-        catch (err) {LOG.error(`Leave on teardown failed: ${err}`);}
+    if (!silent) await _call(API, "leave", {room_id: call.room_id}, true);
     return call;
 }
 
 async function _finishCall(why) {
-    const call = rtc ? {room_id: rtc.room_id, joinedAt: rtc.joinedAt} : null;
-    await _teardownCall(true);
-    if (!call || !state?.root?.isConnected) return;
+    if (!rtc || rtc.ended) return;
+    const {root, surface, dock} = state;
+    dock.remove();
+    surface.hidden = false;
+    if (root.hidden) root.remove();
+    else {
+        surface.replaceChildren(root);
+        root.innerHTML = states.loading({rows: 2});
+    }
+    const call = await _teardownCall(why != "left");
+    if (!root.isConnected || state.root !== root) return;
     const room = await _call(API, "room", {room_id: call.room_id}, true);
+    if (!root.isConnected || state.root !== root) return;
     const seconds = Math.floor(Date.now()/1000) - call.joinedAt;
     const notes = room?.notes || [];
     state.view = "ended";
@@ -662,7 +778,9 @@ async function _finishCall(why) {
 async function _call(api, op, extra = {}, silent = false) {
     let response;
     try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
+        const timeout = ["heartbeat", "signal_poll", "join"].includes(op) ? 8000 : 20000;
+        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra},
+            true, false, false, false, false, timeout);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
         if (!silent) states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});

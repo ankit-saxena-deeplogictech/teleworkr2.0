@@ -43,7 +43,7 @@ import {render as renderIdentity} from "./screens/identity.mjs";
 import {render as renderSecurity} from "./screens/security.mjs";
 import {render as renderActivity} from "./screens/activity.mjs";
 import {render as renderChat} from "./screens/chat.mjs";
-import {render as renderTelemeet} from "./screens/telemeet.mjs";
+import {render as renderTelemeet, showCall, stopCall} from "./screens/telemeet.mjs";
 import {render as renderAudit} from "./screens/audit.mjs";
 import {render as renderWindows} from "./screens/windows.mjs";
 import {render as renderOfficedays} from "./screens/officedays.mjs";
@@ -439,6 +439,7 @@ function setSurface(surfaceId, item) {
     if (!projection) return;
     if (!_canReach(surfaceId)) {
         const root = document.querySelector("#surface");
+        showCall(root, false);
         root.innerHTML = states.denied({title: trUI("Permission denied"),
             who_can: trUI("Your administrator can grant the capability it needs."), actions: []});
         return;
@@ -455,6 +456,7 @@ function setSurface(surfaceId, item) {
     const root = document.querySelector("#surface");
 
     const screen = SCREENS[surfaceId];
+    if (showCall(root, surfaceId == "telemeet") && surfaceId == "telemeet") return;
     if (screen) return screen(root, item);
 
     // No screen registered yet. Say so plainly rather than rendering an empty
@@ -968,6 +970,7 @@ function _showShortcutSheet() {
 
 /** Stops the timers, so a signed-out shell does not keep polling. */
 function stopShell() {
+    stopCall();
     stopJoinRequest();
     watchMeetings(null);
     notifWatch = null;

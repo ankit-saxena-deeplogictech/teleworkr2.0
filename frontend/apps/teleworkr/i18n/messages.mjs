@@ -1,5 +1,9 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Media stays between participants. Everyone is notified of recordings. Your call continues when you change tabs in Teleworkr.": ["मीडिया प्रतिभागियों के बीच रहता है। रिकॉर्डिंग की सूचना सभी को मिलती है। Teleworkr में टैब बदलने पर कॉल जारी रहती है।","映像と音声は参加者間でのみ送受信されます。録画は全員に通知されます。Teleworkr 内でタブを切り替えても通話は続きます。"],
+    "Return to call": ["कॉल पर लौटें","通話に戻る"],
+    "In call": ["कॉल में हैं","通話中"],
+    "Recording": ["रिकॉर्डिंग जारी है","録画中"],
     "Sign in again to check meeting access.": ["बैठक की अनुमति जाँचने के लिए फिर से साइन इन करें।","再度サインインして会議の権限を確認してください。"],
     "Scheduling could not be confirmed. Retry to check and complete this meeting.": ["बैठक की पुष्टि नहीं हो सकी। जाँच और पुष्टि के लिए फिर कोशिश करें।","会議の予約を確認できませんでした。再試行して確認し、予約を完了してください。"],
     "(72h limit)": ["(72 घंटे की सीमा)","（72時間以内）"],
