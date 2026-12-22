@@ -206,6 +206,7 @@ async function _publishAsync(actor, request, draft, author) {
     const {version} = await leave.publishPolicyAsync({...spec, step_up_verified: true, dry_run: true,
         audit_detail: {author, diff: await _diffAsync(spec), base_version_id: draft.base_version_id, draft_revision: draft.revision,
             approval_by: actor.actor_person_id, employees: simulation.people_count, pending: simulation.pending_count,
+            approved: simulation.approved_count,
             reductions, increases: simulation.increases.length, lost_eligibility: simulation.lost_eligibility.length,
             honoured_request_ids: honoured, simulation_fingerprint: simulation.fingerprint},
         beforePublish: async (exec, version) => {

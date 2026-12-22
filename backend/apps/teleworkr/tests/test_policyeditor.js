@@ -50,8 +50,13 @@ exports.runTestsAsync = async function(argv) {
         check("read-only administrator", (await call(admin, "list")).can_edit === false);
         check("invalid draft lists cannot break the editor", !(await asAuthor("save", {...draft,
             policy: {scope, leave_types: [{...proposed, approval_route: "manager"}]}})).result);
-        check("blocking structural conflict", !(await asAuthor("validate", {...draft,
-            policy: {scope, leave_types: [{...proposed, carry_forward: {cap_days: 13}}]}})).result);
+        const invalid = {...draft, policy: {scope, leave_types: [{...proposed, carry_forward: {cap_days: 13}}]}};
+        check("blocking structural conflict", !(await asAuthor("validate", invalid)).result);
+        const incomplete = (await asAuthor("save", invalid)).draft;
+        check("a saved contradiction cannot be simulated or published by bypassing validation",
+            !(await asAuthor("dry_run", {...pick(incomplete), resolutions})).result &&
+            !(await asAuthor("publish", {...pick(incomplete), session_id: own})).result);
+        await asAuthor("discard", pick(incomplete));
         check("validation returns choices", (await asAuthor("validate", draft)).conflicts.some(c => c.id == "half_day_rule"));
         const saved = (await asAuthor("save", draft)).draft;
         check("author can resume", saved.is_owner && (await asAuthor("list")).drafts[0].revision == 1);
@@ -93,6 +98,9 @@ exports.runTestsAsync = async function(argv) {
         const history = await call(admin, "list");
         check("new version and superseded retained", history.versions.length == 2 &&
             history.versions[0].policy.leave_types[0].max_per_request == 1 && history.versions[1].status == "superseded");
+        check("history retains the original author, effective date and previous entitlement",
+            history.versions[0].author_name == hr.display_name && history.versions[0].effective_from == effective_from &&
+            history.versions[1].policy.leave_types[0].quantum.annual_days == 24);
         const [pinned] = await db.getQueryOrThrow("SELECT status, policy_version_id FROM leave_request WHERE leave_request_id=?",
             [request.leave_request_id]);
         check("no retroactive change", pinned.status == "pending" && pinned.policy_version_id == version.policy_version_id);
@@ -101,6 +109,14 @@ exports.runTestsAsync = async function(argv) {
         const detail = JSON.parse(entry.detail);
         check("independent reviewer audited with changes", detail.author == hr.person_id && detail.approval_by == reviewer.person_id &&
             detail.diff.some(row => row.key == "AL" && row.after.max_per_request == 1) && detail.pending == 1);
+        check("the audit links this release to the validated draft, prior version and effective date",
+            detail.draft_revision == third.revision && detail.base_version_id == version.policy_version_id &&
+            detail.effective_from == effective_from && detail.dry_run === true && detail.simulation_fingerprint);
+        check("the audit records the actual simulation and acknowledged request",
+            detail.employees === third.simulation.people_count && detail.pending === third.simulation.pending_count &&
+            detail.approved === third.simulation.approved_count && detail.reductions === third.simulation.reductions.length &&
+            detail.increases === third.simulation.increases.length && detail.lost_eligibility === third.simulation.lost_eligibility.length &&
+            detail.honoured_request_ids.length == 1 && detail.honoured_request_ids[0] == request.leave_request_id);
         const separate = {effective_from, policy: {scope: {...scope, jurisdiction: "IE"}, leave_types: [type]}};
         const foreign = await run((await asAuthor("save", separate)).draft);
         check("only owner publishes outside own coverage", !foreign.simulation.includes_author && !(await publish(foreign)).result &&

@@ -18,7 +18,7 @@ const _today = () => new Date().toISOString().slice(0, 10);
 
 async function _call(op, extra={}) {
     const response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/leavepolicy", type: "POST",
-        sendToken: true, sendErrResp: true, req: {op, id: session.get(APP_CONSTANTS.USERID)?.toString(),
+        sendToken: true, sendErrResp: true, timeout: 30000, req: {op, id: session.get(APP_CONSTANTS.USERID)?.toString(),
             org: session.get(APP_CONSTANTS.USERORG)?.toString(), ...extra}});
     if (!response?.result) throw new Error(response?.reason || ([401,403].includes(response?.respErr?.status) ?
         trUI("Sign in with an authorised account to access leave policies.") : trUI("Couldn’t reach the leave policy service. Try again.")));
@@ -108,6 +108,8 @@ function _edit(view, data, location, selectedId, reload, base, validation) {
         ${editing ? `<div class="row wrap lp-tools">
             <button class="btn" data-save>${trUI("Save draft")}</button>
             <button class="btn pri" data-validate>${trUI("Validate policy")}</button>
+            <button class="btn" data-await-review disabled ${draft?.simulation ? "hidden" : ""}
+                title="${esc(trUI("Validate the draft and complete a dry run to enable publishing."))}">${trUI("Publish policy")}</button>
             ${draft ? `<button class="btn sm push" data-discard>${trUI("Discard draft")}</button>` : ""}</div>` : ""}
         <div data-review></div>
         <div data-status class="sm" role="status"></div>
@@ -148,6 +150,7 @@ function _edit(view, data, location, selectedId, reload, base, validation) {
     function changed() {
         dirty = true;
         review.replaceChildren();
+        $("[data-await-review]").hidden = false;
         diff.hidden = true;
         announce(trUI("Unsaved changes. Validate and run a new dry run before publishing."));
     }
