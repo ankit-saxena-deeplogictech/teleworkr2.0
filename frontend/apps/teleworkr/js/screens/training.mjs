@@ -414,18 +414,26 @@ async function _track(root) {
 // ---------------------------------------------------------------------------
 
 async function _courses(root) {
+    const screen = state;
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 3})}</div>`;
     const board = await _rest("manage_list");
+    if (!root.isConnected || state !== screen) return;
     if (!board) throw new Error(trUI("The course list is unavailable."));
     state.draft = null;
     _renderCourses(root, board);
 }
 
 function _renderCourses(root, board) {
+    // Creation and revision are exclusive. A pending list or edit request
+    // must never repopulate a blank course with the previous selection.
+    if (state.draft) {
+        root.innerHTML = _courseComposerHtml(state.draft, board);
+        _wireCourseComposer(root, board);
+        return;
+    }
     root.innerHTML = `
         <div class="row wrap"><h2 class="grow">${trUI("Courses you manage")}</h2>
             <button class="btn pri" data-tr="new">${trUI("Create New Course")}</button></div>
-        ${state.draft ? _courseComposerHtml(state.draft, board) : ""}
         <div class="tr-card" style="padding:0">
             ${board.courses.length ? board.courses.map(_courseRow).join("") :
                 `<div class="tr-empty">${trUI("No courses published yet.")}</div>`}
@@ -436,13 +444,15 @@ function _renderCourses(root, board) {
         _renderCourses(root, board);
         root.querySelector("#tc-title").focus();
     };
+    let editRequest = 0;
     for (const row of root.querySelectorAll("[data-course-row]")) {
         const button = row.querySelector('[data-tr="new-version"]');
         button.onclick = async () => {
+            const request = ++editRequest;
             button.disabled = true;
             const data = await _rest("edit_course", {course_code: row.dataset.courseRow});
             button.disabled = false;
-            if (!button.isConnected || !data) return;
+            if (request !== editRequest || !button.isConnected || !data) return;
             const course = data.course, draft = _blankCourseDraft();
             for (const role of course.recommended_roles) draft.roles[role] = true;
             state.draft = {...draft, base: course, code: course.course_code, title: course.title,
@@ -457,7 +467,6 @@ function _renderCourses(root, board) {
             root.querySelector("#tc-title").focus();
         };
     }
-    if (state.draft) _wireCourseComposer(root, board);
 }
 
 const _courseRow = course => `
@@ -489,7 +498,7 @@ function _courseComposerHtml(draft, board) {
             <div class="grow"><h2>${existing ? trUI`New version of ${states.esc(existing.title)}` : trUI("Create New Course")}</h2>
                 <p class="sm t2">${existing ? trUI("The current version stays published until you publish your changes.") :
                     trUI("Choose a unique code. Your course will be published as version 1.")}</p></div>
-            <button class="btn" data-tr="composer-close">${trUI("Close")}</button>
+            <button class="btn" data-tr="composer-close">${trUI("Back to courses")}</button>
         </div>
         ${existing ? `<details><summary>${trUI`Version history (${draft.history.length})`}</summary>
             ${draft.history.map(row => `<p class="sm">v${row.version} · ${states.esc(row.title)} ·
@@ -706,11 +715,12 @@ async function _doCoursePublish(root, board) {
         if (d.invalidates == "major") request.reissue_days = Number(d.reissue_days);
     }
 
-    const publish = root.querySelector('[data-tr="publish"]');
-    publish.disabled = true;
-    const response = await _rest("publish", request);
-    publish.disabled = false;
-    if (!response || !publish.isConnected) return;
+    if (root.inert) return;
+    root.inert = true;
+    let response;
+    try {response = await _rest("publish", request);}
+    finally {root.inert = false;}
+    if (!response || !root.isConnected || state.draft !== d) return;
     states.toast({message: trUI`Published — v${response.version}.${response.reassigned ?
         trUI` ${response.reassigned} live assignment${englishSuffix(response.reassigned)} reissued.` : ""}`, ms: 9000});
     state.draft = null;

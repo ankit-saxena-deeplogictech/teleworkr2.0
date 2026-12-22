@@ -428,6 +428,13 @@ async function _testCourseEditor(w) {
     const legacy = await call("publish", {...draft, mode: undefined});
     _check("a duplicate code never turns a new course into a revision",
         !duplicate.result && !legacy.result && /already in use/.test(duplicate.reason));
+    const post = require(`${TELEWORKR_CONSTANTS.APIDIR}/trainingpost.js`);
+    const separate = await post.doService({...draft, op: "publish", org: w.org_id, id: `carol.${w.stamp}@example.invalid`,
+        course_code: "second-editor-test", title: "Independent course"});
+    const original = await call("edit_course", code);
+    _check("publishing another course through POST leaves the first course and its history intact",
+        separate.result && separate.version === 1 && separate.course_version_id !== first.course_version_id &&
+        original.course.course_version_id === first.course_version_id && original.history.length === 1);
     const revision = {...draft, mode: "version", base_version_id: first.course_version_id,
         title: "Updated client records", modules: _modules(), invalidates: "minor"};
     const missing = await call("publish", {...revision, base_version_id: undefined});
