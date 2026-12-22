@@ -80,6 +80,19 @@ exports.runTestsAsync = async function(argv) {
         const token = first.portal_token;
         const candidate = (op, body) => portal.doService({token, op, ...body});
         const status = () => ok(candidate("status"));
+        const hours = {days: [1,2,3,4,5], start_minute: 60, end_minute: 120};
+        const setHours = availability_hours => candidate("update_availability", {timezone: "Asia/Kolkata", availability_hours});
+        await refused("portal rejects a reversed range", setHours({...hours, end_minute: 55}));
+        await refused("portal rejects times outside the day", setHours({...hours, end_minute: 1440}));
+        await refused("portal rejects invalid weekdays", setHours({...hours, days: [0]}));
+        check("portal saves hours", (await setHours(hours)).result === "updated");
+        check("portal accepts notes", (await candidate("update_availability", {availability_notes: "Early hours"})).result === "updated");
+        check("portal retains candidate hours across notes-only updates",
+            (await status()).candidate.availability_hours?.start_minute === 60);
+        await refused("candidate cannot book a slot outside updated availability",
+            candidate("choose_slot", {offer_id: first.offer.offer_id, scheduled_start: slots[0].scheduled_start}), /available/);
+        check("portal accepts an explicit reset", (await setHours(null)).result === "updated");
+        check("portal can clear constraints", !(await status()).candidate.availability_hours);
         const choose = (id, slot, key=token) => candidate("choose_slot", {token: key, offer_id: id, scheduled_start: slot.scheduled_start});
         check("portal-only offer has no booking side effects", token && first.delivery == "portal_only" &&
             (await status()).slot_offers.length == 1 && !(await events("lead")).length);

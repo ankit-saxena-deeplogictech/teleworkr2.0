@@ -38,7 +38,8 @@ exports.doService = async jsonReq => {
             }
             case "update_availability": {
                 const result = await recruitment.portalUpdateAvailabilityAsync({token: jsonReq.token,
-                    timezone: jsonReq.timezone, availability_notes: jsonReq.availability_notes});
+                    timezone: jsonReq.timezone, availability_notes: jsonReq.availability_notes,
+                    availability_hours: jsonReq.availability_hours});
                 return {...CONSTANTS.TRUE_RESULT, result};
             }
             case "reschedule":

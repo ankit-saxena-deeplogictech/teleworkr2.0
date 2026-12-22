@@ -89,8 +89,9 @@ async function _availabilityAsync(spec, exec, start, end, duration, localDate) {
     const {org_id, application_id, round_id, interviewer_person_ids: ids, panel_assignment_id} = spec;
     if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id != "string" || !id) || new Set(ids).size != ids.length)
         throw new Error("Choose one or more distinct interviewers.");
-    const [application] = await exec.getQuery("SELECT candidate_id FROM application WHERE org_id=? AND application_id=?",
-        [org_id, application_id]);
+    const [application] = await exec.getQuery(`SELECT a.candidate_id, c.timezone, c.availability_hours FROM application a
+        LEFT JOIN candidate c ON c.org_id=a.org_id AND c.candidate_id=a.candidate_id
+        WHERE a.org_id=? AND a.application_id=?`, [org_id, application_id]);
     if (!application) throw new Error("This application is not available.");
     let linked;
     if (panel_assignment_id) {
@@ -157,6 +158,18 @@ async function _availabilityAsync(spec, exec, start, end, duration, localDate) {
         const timezone = p.windows.find(w => _covers(w, start))?.timezone || p.employment[0].home_timezone;
         load.push({person_id: p.person_id, panels: p.panels, seconds: p.seconds, timezone});
         free.push(_free(p, first, last, duration).sort((a,b) => a.from - b.from));
+    }
+    // Only structured hours constrain booking. Interpret each day in the candidate's
+    // declared zone, independently of the zone chosen to display the suggestions.
+    if (application.availability_hours) {
+        const hours = JSON.parse(application.availability_hours);
+        const window = {...hours, days: JSON.stringify(hours.days), timezone: application.timezone};
+        const available = [];
+        for (let date = first; date <= last; date = _add(date, 1)) {
+            const span = windows.windowSpanForDate(window, date);
+            if (span) available.push({from: span.start_epoch, to: span.end_epoch});
+        }
+        free.push(available);
     }
     candidate.sort((a,b) => a.from - b.from);
     const common = free.reduce(_intersect).flatMap(gap => _gaps(gap, candidate));

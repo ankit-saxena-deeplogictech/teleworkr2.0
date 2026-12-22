@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Limit interview suggestions to my weekly availability": ["साक्षात्कार के लिए केवल मेरे चुने हुए दिन और समय सुझाएँ","面接候補を毎週の空き時間に限定する"],
+    "Choose at least one day and an end time after the start time.": ["कम से कम एक दिन चुनें और समाप्ति का समय शुरू होने के समय के बाद रखें।","曜日を1つ以上選び、終了時刻を開始時刻より後に設定してください。"],
     "Media stays between participants. Everyone is notified of recordings. Your call continues when you change tabs in Teleworkr.": ["मीडिया प्रतिभागियों के बीच रहता है। रिकॉर्डिंग की सूचना सभी को मिलती है। Teleworkr में टैब बदलने पर कॉल जारी रहती है।","映像と音声は参加者間でのみ送受信されます。録画は全員に通知されます。Teleworkr 内でタブを切り替えても通話は続きます。"],
     "Return to call": ["कॉल पर लौटें","通話に戻る"],
     "In call": ["कॉल में हैं","通話中"],

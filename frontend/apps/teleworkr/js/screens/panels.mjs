@@ -4,8 +4,9 @@
  * then rechecks the selected instants at offer and booking time.
  * (C) 2026 TekMonks. All rights reserved.
  */
-import {trUI, englishSuffix} from "../messages.mjs";
+import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {states} from "../states.mjs";
+import {clientEventId} from "../clientevent.mjs";
 import {joinLink, localTime, localZone, meetingUrl, safeZone, slotEpoch, slotText} from "../interview.mjs";
 
 const {esc} = states;
@@ -51,6 +52,13 @@ export function panelsHtml(round, record, state) {
 function composerHtml(record, state, moving) {
     const {candidate} = record;
     const base = safeZone(candidate.timezone);
+    const hours = candidate.availability_hours;
+    const clock = m => [Math.floor(m/60), m%60].map(v => String(v).padStart(2, "0")).join(":");
+    const weekday = new Intl.DateTimeFormat(uiLanguage, {weekday: "short", timeZone: "UTC"});
+    const availability = [hours && base && [
+        hours.days.map(day => weekday.format(Date.UTC(2024, 0, day))).join(", "),
+        clock(hours.start_minute) + "–" + clock(hours.end_minute), base
+    ].join(" "), candidate.availability_notes].filter(Boolean).join(" · ");
     const zones = [...new Set([base, localZone(), "UTC"].filter(Boolean))];
     const current = moving && localTime(moving.scheduled_start, zones[0]);
     const selected = moving?.interviewer_person_ids || [];
@@ -63,7 +71,7 @@ function composerHtml(record, state, moving) {
             ${moving ? `<button class="btn sm" data-rc="panel-move-cancel">${trUI("Keep original time")}</button>` : ""}
         </div>
         <div class="sm t2">${base ? "" : trUI("Candidate timezone missing. Showing your timezone. ")}
-            ${candidate.availability_notes ? trUI("Candidate availability · ") + esc(candidate.availability_notes) :
+            ${availability ? trUI("Candidate availability · ") + esc(availability) :
                 trUI("The candidate hasn’t shared availability yet.")}</div>
         <div class="up t3">${trUI("Interviewers")}</div>
         <div class="row wrap rc-roster">${(state.roster || []).map(person => `<label class="sm">
@@ -227,7 +235,12 @@ export function wirePanels(block, record, state, {post, move, refresh}) {
         const result = await post("panel_slots", params);
         if (pending != searchId || !active()) return;
         action("check").disabled = false;
-        if (!result) {results.textContent = trUI("Availability unavailable. Try again."); return;}
+        if (!result) {
+            results.innerHTML = `<span role="alert">${trUI("Availability unavailable. Try again.")}</span>
+                <button type="button" class="btn sm">${trUI("Retry")}</button>`;
+            results.querySelector("button").onclick = () => action("check").click();
+            return;
+        }
         found = result.slots;
         results.innerHTML = resultsHtml(result, zone, state.roster || [], !!offer);
         if (field("next")) field("next").onclick = () => {
@@ -270,7 +283,7 @@ export function wirePanels(block, record, state, {post, move, refresh}) {
         if (moving) await submit(composer, "reschedule_panel", {...when, meeting_url, panel_assignment_id: moving.panel_assignment_id,
             reason: field("reason").value.trim() || undefined}, trUI`Rescheduled · ${booked}.`);
         else await submit(composer, "schedule_panel", {application_id, round_id, meeting_url, ...when,
-            interviewer_person_ids: params.interviewer_person_ids, timezone_base: zone, client_event_id: crypto.randomUUID()},
+            interviewer_person_ids: params.interviewer_person_ids, timezone_base: zone, client_event_id: clientEventId()},
             trUI`Scheduled · ${booked}.`);
     }
     book.onclick = () => schedule(false);

@@ -231,12 +231,32 @@ function _wireInterviews(root, status) {
 }
 
 function _availabilityHtml(candidate) {
+    const hours = candidate.availability_hours;
+    const days = hours?.days || [1,2,3,4,5];
+    const weekday = new Intl.DateTimeFormat(uiLanguage, {weekday: "short", timeZone: "UTC"});
+    const time = minute => new Date(minute*60000).toISOString().slice(11, 16);
     return `<div class="tr-card">
         <div class="up t3">${trUI("Your availability")}</div>
         <div class="row wrap" style="gap:6px">
             <input class="inp" id="pt-tz" aria-label="${trUI("Time zone")}" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" value="${states.esc(candidate.timezone || "")}">
             <input class="inp grow" id="pt-avail" aria-label="${trUI("Availability")}" placeholder="${trUI("When you're generally free")}" value="${states.esc(candidate.availability_notes || "")}">
+        </div>
+        <label class="sm"><input type="checkbox" id="pt-hours"${hours ? " checked" : ""}>
+            ${trUI("Limit interview suggestions to my weekly availability")}</label>
+        <div id="pt-schedule"${hours ? "" : " hidden"}>
+            <div class="row wrap" style="gap:10px">
+                ${[1,2,3,4,5,6,7].map(day => `<label class="sm">
+                    <input type="checkbox" name="pt-day" value="${day}"${days.includes(day) ? " checked" : ""}>
+                    ${weekday.format(Date.UTC(2024, 0, day))}</label>`).join("")}
+            </div>
+            <div class="row wrap" style="gap:10px;margin-top:6px">
+                <label class="sm">${trUI("Start time")} <input class="inp" type="time" id="pt-start" value="${time(hours?.start_minute ?? 540)}"></label>
+                <label class="sm">${trUI("End time")} <input class="inp" type="time" id="pt-end" value="${time(hours?.end_minute ?? 1020)}"></label>
+            </div>
+        </div>
+        <div class="row wrap" style="gap:6px">
             <button class="btn sm" data-pt="save-availability">${trUI("Save")}</button>
+            <span id="pt-availability-error" class="sm" role="alert"></span>
         </div>
     </div>`;
 }
@@ -331,9 +351,37 @@ function _diversityHtml(data) {
 }
 
 function _wire(root, status, myRecord, accessLog, diversityData) {
-    root.querySelector("[data-pt=\"save-availability\"]")?.addEventListener("click", async _ => {
-        const result = await _rest("update_availability", {timezone: root.querySelector("#pt-tz").value.trim() || undefined,
+    const hours = root.querySelector("#pt-hours"), error = root.querySelector("#pt-availability-error");
+    hours?.addEventListener("change", () => {
+        root.querySelector("#pt-schedule").hidden = !hours.checked;
+        error.textContent = "";
+        const zone = root.querySelector("#pt-tz");
+        if (hours.checked && !zone.value.trim()) zone.value = localZone();
+    });
+    root.querySelector("[data-pt=\"save-availability\"]")?.addEventListener("click", async event => {
+        const timezone = root.querySelector("#pt-tz").value.trim() || null;
+        error.textContent = "";
+        if ((timezone || hours.checked) && (!safeZone(timezone) || (timezone != "UTC" && !timezone.includes("/")))) {
+            error.textContent = trUI("Choose a valid time zone.");
+            root.querySelector("#pt-tz").focus();
+            return;
+        }
+        let availability_hours = null;
+        if (hours.checked) {
+            const days = [...root.querySelectorAll("[name=pt-day]:checked")].map(input => Number(input.value));
+            const start_minute = root.querySelector("#pt-start").valueAsNumber / 60000;
+            const end_minute = root.querySelector("#pt-end").valueAsNumber / 60000;
+            if (!days.length || !Number.isInteger(start_minute) || !Number.isInteger(end_minute) || start_minute >= end_minute) {
+                error.textContent = trUI("Choose at least one day and an end time after the start time.");
+                return;
+            }
+            availability_hours = {days, start_minute, end_minute};
+        }
+        const save = event.currentTarget;
+        save.disabled = true;
+        const result = await _rest("update_availability", {timezone, availability_hours,
             availability_notes: root.querySelector("#pt-avail").value.trim() || undefined});
+        save.disabled = false;
         if (result) {states.toast({message: trUI("Saved.")}); await _view();}
     });
     root.querySelector("[data-pt=\"save-consent\"]")?.addEventListener("click", async _ => {

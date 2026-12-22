@@ -1307,7 +1307,7 @@ async function _call(api, op, extra = {}) {
     try {
         const url = `${APP_CONSTANTS.API_PATH}/${api}`, req = {op, ..._me(), ...extra};
         response = api == "recruitmentpost" ?
-            await apiman.rest({url, type: "POST", req, sendToken: true, sendErrResp: true}) :
+            await apiman.rest({url, type: "POST", req, sendToken: true, sendErrResp: true, timeout: 20000}) :
             await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {

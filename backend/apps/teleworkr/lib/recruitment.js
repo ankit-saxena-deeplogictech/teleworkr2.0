@@ -657,8 +657,10 @@ exports.updateCandidateAsync = async function(request) {
             object_ref: request.candidate_id, detail: {timezone: request.timezone || null}},
 
         action: async exec => {
-            await exec.runCmd("UPDATE candidate SET timezone=?, availability_notes=? WHERE org_id=? AND candidate_id=?",
-                [request.timezone || null, request.availability_notes || null, request.org_id, request.candidate_id]);
+            await exec.runCmd(`UPDATE candidate SET timezone=?, availability_notes=?,
+                availability_hours=CASE WHEN ? THEN availability_hours ELSE NULL END WHERE org_id=? AND candidate_id=?`,
+                [request.timezone || null, request.availability_notes || null, request.timezone ? 1 : 0,
+                    request.org_id, request.candidate_id]);
             return {candidate_id: request.candidate_id, timezone: request.timezone || null,
                 availability_notes: request.availability_notes || null};
         }});
@@ -950,7 +952,8 @@ exports.portalStatusAsync = async function(token) {
         interviewers: JSON.parse(panel.interviewer_person_ids).map(id => ({name: names[id] || "Interviewer"}))}));
 
     return {
-        candidate: {full_name: candidate.full_name, timezone: candidate.timezone, availability_notes: candidate.availability_notes},
+        candidate: {full_name: candidate.full_name, timezone: candidate.timezone, availability_notes: candidate.availability_notes,
+            availability_hours: candidate.availability_hours},
         requisition: requisition ? {title: requisition.title} : null,
         pipeline: projected.rounds.map(round => ({title: round.title, status: round.status})),
         next_round: scheduled_rounds[0] || null, scheduled_rounds,
@@ -982,14 +985,29 @@ exports.portalWithdrawAsync = async function(request) {
     return "withdrawn";
 }
 
-/** @param {object} request {token, timezone, availability_notes} — updateCandidateAsync's candidate-triggered twin */
+/** Candidate-local weekly hours are explicit. Never infer them from a note. */
+function _candidateHours(hours, timezone) {
+    if (hours == null) return null;
+    const {days, start_minute, end_minute} = hours;
+    if (!timezone || !Array.isArray(days) || !days.length || days.length > 7 ||
+        days.some(day => !Number.isInteger(day) || day < 1 || day > 7) ||
+        !Number.isInteger(start_minute) || !Number.isInteger(end_minute) ||
+        start_minute < 0 || end_minute >= 1440 || start_minute >= end_minute)
+        throw new Error("Choose your time zone, available days and a valid time range.");
+    return JSON.stringify({days: [...new Set(days)].sort(), start_minute, end_minute});
+}
+
 exports.portalUpdateAvailabilityAsync = async function(request) {
     const link = await _portalTokenRowAsync(request.token);
     if (request.timezone) _assertTimezone(request.timezone);
     const candidate_id = (await _applicationAsync(link.org_id, link.application_id)).candidate_id;
 
-    await dblayer.runCmdOrThrow("UPDATE candidate SET timezone=?, availability_notes=? WHERE candidate_id=?",
-        [request.timezone || null, request.availability_notes || null, candidate_id]);
+    const hours = _candidateHours(request.availability_hours, request.timezone);
+    const keepHours = request.availability_hours === undefined && request.timezone !== null && request.timezone !== "";
+    await dblayer.runCmdOrThrow(`UPDATE candidate SET timezone=CASE WHEN ? THEN timezone ELSE ? END, availability_notes=?,
+        availability_hours=CASE WHEN ? THEN availability_hours ELSE ? END WHERE org_id=? AND candidate_id=?`,
+        [request.timezone === undefined ? 1 : 0, request.timezone || null, request.availability_notes || null,
+            keepHours ? 1 : 0, hours, link.org_id, candidate_id]);
     await audit.writeAsync({org_id: link.org_id, action: "recruitment.candidate_availability_set", object_type: "candidate",
         object_ref: candidate_id, actor_kind: "system", detail: {via: "candidate_portal", timezone: request.timezone || null}});
     return "updated";
@@ -1905,6 +1923,7 @@ async function _requisitionAsync(org_id, requisition_id) {
 async function _candidateAsync(org_id, candidate_id) {
     const rows = await dblayer.getQueryOrThrow(
         "SELECT * FROM candidate WHERE org_id=? AND candidate_id=?", [org_id, candidate_id]);
+    if (rows[0]?.availability_hours) rows[0].availability_hours = JSON.parse(rows[0].availability_hours);
     return rows[0] || null;
 }
 

@@ -70,6 +70,35 @@ exports.runTestsAsync = async function(argv) {
         check("candidate-local Tuesday starts Monday 10 UTC", result.slots[0].scheduled_start == at(0,10) &&
             result.slots[0].scheduled_end == at(0,10,37));
 
+        const candidate = `candidate-${stamp}`;
+        await db.runCmdOrThrow(`INSERT INTO candidate(candidate_id,org_id,full_name,email,created_at,availability_notes)
+            VALUES(?,?,?,?,?,?)`, [candidate, org_id, "Interviewee", `candidate.${stamp}@example.invalid`, now, "Evenings preferred"]);
+        const setHours = (zone, hours) => db.runCmdOrThrow(
+            "UPDATE candidate SET timezone=?,availability_hours=? WHERE org_id=? AND candidate_id=?",
+            [zone, hours ? JSON.stringify(hours) : null, org_id, candidate]);
+        await setHours("Asia/Kolkata", {days: [2], start_minute: 900, end_minute: 1020});
+        result = await suggest();
+        check("only the candidate's Tuesday afternoon fits", result.slots.length == 3 &&
+            result.slots[0].scheduled_start == at(1,9,30) && result.slots.at(-1).scheduled_end == at(1,11,30));
+        await book(at(1,9,30));
+        await rejects(() => book(at(0,10)), busy);
+        await rejects(() => book(at(1,10,31)), busy);
+        await setHours("Pacific/Kiritimati", {days: [2], start_minute: 0, end_minute: 60});
+        await rejects(() => book(at(1,9,30)), busy);
+        result = await suggest();
+        check("Tuesday in the candidate's zone falls on Monday UTC", result.slots.length == 1 &&
+            result.slots[0].scheduled_start == at(0,10));
+        await book(at(0,10));
+        await setHours("America/New_York", {days: [1,2,3,4,5], start_minute: 600, end_minute: 660});
+        const year = new Date(stamp).getUTCFullYear()+2;
+        for (const [month,hour] of [["01",15],["07",14]]) {
+            result = await suggest({from_date: `${year}-${month}-01`});
+            check("candidate hours follow seasonal offsets", result.slots.length == 5 &&
+                result.slots.every(slot => slot.scheduled_start%day == hour*3600));
+        }
+        await setHours("America/New_York", null);
+        check("free-form notes alone do not restrict scheduling", (await suggest()).slots.length == 15);
+
         const addMeeting = (exec, id, when) => exec.runCmd(
             `INSERT INTO meeting(meeting_id,org_id,owner_person_id,title,starts_at,ends_at,attendees,status,created_at,updated_at)
             VALUES(?,?,?,'Review',?,?,?,'scheduled',?,?)`, [id, org_id, c, when, when+3600, JSON.stringify([c,b]), now, now]);
@@ -149,7 +178,7 @@ exports.runTestsAsync = async function(argv) {
         LOG.console(`  FAIL  interview slot tests threw: ${err}\n`);
         LOG.error(`Interview slot tests threw: ${err.stack}`);
     } finally {
-        for (const table of ["task","leave_request","panel_assignment","meeting","application","working_window","employment","org"])
+        for (const table of ["task","leave_request","panel_assignment","meeting","application","candidate","working_window","employment","org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org_id]);
         for (const id of people) await db.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [id]);
     }
