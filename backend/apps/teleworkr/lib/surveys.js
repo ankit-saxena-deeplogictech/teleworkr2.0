@@ -684,9 +684,17 @@ async function _prePublishChecksAsync(org_id, survey) {
     const checks = [];
     const questions = survey.sections.flatMap(section => section.questions);
     const asksForName = /\b(?:which of your|who (?:is|was|should|would|did|has)|(?:name|identify|nominate|list|select)\b.{0,36}\b(?:people|person|employee|manager|colleagues?|co-?workers?|teammates?|team members?|individuals?)|(?:colleague|manager|employee|person|co-?worker|teammate)(?:'s|’s)? (?:name|email|id))\b/i;
+    // Prompts can also appear in the choice text or scale labels. Check the
+    // supported interface languages before review and again before publishing.
+    const identifiesPerson = text => asksForName.test(text) ||
+        /\b(?:which (?:employee|manager|colleague|team ?mate|team member|co-?worker|person)|who (?:helped|supported|led|made|deserves)|whom (?:did|do|would|should))\b/i.test(text) ||
+        /(?:सहकर्मी|कर्मचारी|प्रबंधक|मैनेजर|सदस्य)\s+(?:का|की|के)\s+(?:नाम|ईमेल|आईडी)|किस(?:ने| (?:सहकर्मी|कर्मचारी|सदस्य))\s+(?:आपकी|मदद|सहायता)/u.test(text) ||
+        /(?:同僚|上司|社員|担当者|メンバー)の(?:氏名|名前|メールアドレス|社員番号)|(?:誰|だれ)を(?:推薦|指名)|(?:誰|だれ)が(?:あなたを)?助け/u.test(text);
     for (const question of questions) {
-        if (asksForName.test(question.text)) checks.push({severity: "block", code: "names_people",
-            message: `Remove the request to identify another person in “${question.text}”.`});
+        const options = question.type == "text" ? [] : question.options.flatMap(o => [o.text, o.label]);
+        if ([question.text, ...options].some(t => typeof t == "string" && identifiesPerson(t)))
+            checks.push({severity: "block", code: "names_people",
+                message: `Remove the request to identify another person in “${question.text}”.`});
     }
     const people = await _resolveAudienceAsync(org_id, survey.audience);
     if (!people.length) checks.push({severity: "block", code: "empty_audience",

@@ -390,11 +390,21 @@ async function _testBuilder(w) {
     const create = {survey_code, title: "Workplace pulse", mode: "confidential",
         audience: {contract_types: ["employee"]}, sections: _sections(), results_visible_to: "owner",
         opens_on: _today(), closes_on: _inDays(5)};
-    const target = draft => ({survey_code, revision: draft.revision});
+    const target = draft => ({survey_code: draft.survey_code, revision: draft.revision});
     const review = draft => _write(w, "request_review", target(draft));
     const publish = draft => _write(w, "publish", {...target(draft), acknowledge_warnings: true});
 
     const template = {name: "Daily blockers", question: create.sections[0].questions[1]};
+    for (const [i, prompt] of ["Which team member helped you?", "अपने सहकर्मी का नाम लिखें।",
+        "同僚の名前を入力してください。", "Name the manager"].entries()) {
+        const sections = _sections();
+        if (i === 3) sections[0].questions[1].options[0].text = prompt;
+        else sections[0].questions[2].text = prompt;
+        const trial = (await _write(w, "save_draft", {...create, survey_code: `privacy-${i}`, sections})).draft;
+        const result = await review(trial);
+        _check("review blocks identifying prompts in questions and answer choices", result.draft.status == "draft" &&
+            result.checks.some(check => check.code == "names_people") && !(await publish(result.draft)).result);
+    }
     _check("employees cannot access or write builder data", !(await board("alice")).result &&
         !(await _write(w, "save_template", template, "alice")).result &&
         !(await _write(w, "save_draft", create, "alice")).result);

@@ -53,8 +53,10 @@ async function _view() {
         <div id="sv-view"></div>
     </div>`;
     if (state.canManage) for (const button of root.querySelectorAll("[data-sv=\"tab\"]"))
-        button.addEventListener("click", _ => {state.tab = button.getAttribute("data-tab");
-            state.view = "list"; state.code = null; _view();});
+        button.addEventListener("click", async () => {
+            const {shell} = await import("../shell.mjs");
+            if (button.isConnected) shell.setSurface(button.dataset.tab == "manage" ? "surveybuild" : "surveys");
+        });
 
     const view = root.querySelector("#sv-view");
     try {
@@ -77,7 +79,9 @@ async function _view() {
 async function _list(root) {
     root.innerHTML = `<div class="sv-band">${states.loading({rows: 4})}</div>`;
     const response = await _rest("list", {tokens: Object.fromEntries(Object.entries(_tokens()).map(([code, entry]) => [code, entry.token]))});
-    if (!response) return;
+    if (!root.isConnected) return;
+    if (!Array.isArray(response.open) || !Array.isArray(response.closed))
+        throw new Error(trUI("The survey service did not respond."));
 
     root.innerHTML = `
         <div class="sv-note">${trUI("Read the brief before you start. To resume a confidential or anonymous survey, use the same browser and account.")}</div>
@@ -862,8 +866,8 @@ async function _rest(op, extra={}) {
     } catch (err) {response = null; LOG.error(`Survey op ${op} failed: ${err}`);}
     if (!response?.result) {
         const error = new Error(response?.reason || trUI("The survey service did not respond."));
-        error.handled = true;
-        if (op != "save_answer") states.toast({message: error.message, ms: 8000});
+        error.handled = op !== "manage_list";
+        if (!["save_answer", "list", "manage_list"].includes(op)) states.toast({message: error.message, ms: 8000});
         throw error;
     }
     return response;
