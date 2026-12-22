@@ -72,7 +72,7 @@ exports.configureOfficeAsync = async function(request) {
     const name = _text(request.name, "name", 100);
     const timezone = _text(request.timezone, "time zone", 80);
     const {today} = _clock(timezone);
-    const release = request.release_time || null;
+    const release = request.release_time === "" ? null : request.release_time ?? null;
     if (release !== null && (typeof release != "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(release)))
         throw new Error("The release time must be HH:mm in office time.");
     if (!Array.isArray(request.desks) || !request.desks.length)

@@ -36,7 +36,7 @@ async function _view() {
         if (!data.days.includes(state.date)) state.date = data.days.includes(today) ? today : data.days[0];
         _render(root, data);
     } catch (err) {
-        if (!root.isConnected || !root.querySelector(".od")) return;
+        if (!loading.isConnected) return;
         root.innerHTML = states.error({title: trUI("Couldn't load Office days"), what: err.message});
         states.bind(root, {retry: _view});
     }
@@ -127,7 +127,7 @@ function _deskPanel(data) {
         <div class="od-dates">${data.days.map(d => {
             const day = office.capacity[d];
             return `<button class="btn" data-od="date" data-date="${d}" aria-pressed="${date == d}">
-                ${_shortDate(d)}<b>${day.available ? day.available + " / " + day.total + " free" : trUI("At capacity")}</b></button>`;
+                ${_shortDate(d)}<b>${day.available ? trUI`${day.available} / ${day.total} free` : trUI("At capacity")}</b></button>`;
         }).join("")}</div>
         ${mine ? `<div class="row wrap od-booking"><b>${trUI`Desk ${states.esc(mine.label)}`}</b>
             ${mine.status == "released" ? trUI("Automatically released") : mine.status == "checked_in" ? trUI("Checked in") : trUI("Reserved")}
@@ -153,31 +153,45 @@ function _deskPanel(data) {
 
 function _deskInputs(desk = {}) {
     return `<div class="row wrap od-inputs">
-        <input class="inp" required placeholder="${trUI("Desk label")}" aria-label="${trUI("Desk label")}" value="${states.esc(desk.label || "")}">
-        <input class="inp grow" placeholder="${trUI("Facilities")}" aria-label="${trUI("Facilities")}" value="${states.esc(desk.facilities || "")}">
+        <input class="inp" required maxlength="80" pattern=".*\\S.*" placeholder="${trUI("Desk label")}" aria-label="${trUI("Desk label")}" value="${states.esc(desk.label || "")}">
+        <input class="inp grow" maxlength="300" placeholder="${trUI("Facilities")}" aria-label="${trUI("Facilities")}" value="${states.esc(desk.facilities || "")}">
         <button type="button" class="btn" data-od="remove">${trUI("Remove")}</button></div>`;
 }
 
 function _officeSetup(office) {
     return `<details class="tr-card"><summary>${trUI("Configure office")}</summary><form id="od-setup">
         <div class="row wrap od-inputs">
-            <label>${trUI("Office name")} <input class="inp" name="office" required value="${states.esc(office?.name || "")}"></label>
-            <label>${trUI("Time zone")} <input class="inp" name="timezone" required value="${states.esc(office?.timezone ||
+            <label>${trUI("Office name")} <input class="inp" name="office" maxlength="100" required pattern=".*\\S.*" value="${states.esc(office?.name || "")}"></label>
+            <label>${trUI("Time zone")} <input class="inp" name="timezone" maxlength="80" required pattern=".*\\S.*" value="${states.esc(office?.timezone ||
                 Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label>
             <label>${trUI("Release unclaimed desks at")} <input class="inp" type="time" name="release" value="${states.esc(office?.release_time || "")}"></label>
         </div>
         <p class="sm t2">${trUI("Leave the time blank to disable automatic release. Keep existing desk labels to preserve reservations.")}</p>
         <div id="od-desks">${(office?.desks || [{}]).map(_deskInputs).join("")}</div>
-        <div class="row od-inputs"><button type="button" class="btn" data-od="add">${trUI("Add desk")}</button>
-            <button class="btn pri" type="submit">${trUI("Save office")}</button></div></form></details>`;
+        <div class="row wrap od-inputs"><button type="button" class="btn" data-od="add">${trUI("Add desk")}</button>
+            <span class="sm t2 grow" data-desk-count aria-live="polite"></span>
+            <span role="alert" id="od-save-error" class="sm" data-office-error></span>
+            <button class="btn pri" type="submit" aria-describedby="od-save-error">${trUI("Save office")}</button>
+        </div></form></details>`;
 }
 
 function _wireDesks(root, data) {
     const form = root.querySelector("#od-setup");
+    const update = () => {
+        const count = form.querySelectorAll("#od-desks .od-inputs").length;
+        form.querySelector("[data-desk-count]").textContent = trUI`Desk capacity · ${count}`;
+        form.querySelector("[data-office-error]").textContent = "";
+        form.querySelector('[type="submit"]').textContent = trUI("Save office");
+    };
+    if (form) {
+        update();
+        form.addEventListener("input", update);
+    }
     form?.addEventListener("click", event => {
         const action = event.target.dataset.od;
         if (action == "add") form.querySelector("#od-desks").insertAdjacentHTML("beforeend", _deskInputs());
         if (action == "remove") event.target.parentElement.remove();
+        if (action == "add" || action == "remove") update();
     });
     form?.addEventListener("submit", async event => {
         event.preventDefault();
@@ -185,7 +199,13 @@ function _wireDesks(root, data) {
             const [label, facilities] = row.querySelectorAll("input");
             return {label: label.value.trim(), facilities: facilities.value.trim()};
         });
-        if (!desks.length) return states.toast({message: trUI("Add at least one desk.")});
+        const error = form.querySelector("[data-office-error]");
+        if (!desks.length) {error.textContent = trUI("Add at least one desk."); return;}
+        if (new Set(desks.map(d => d.label.toLowerCase())).size !== desks.length) {
+            error.textContent = trUI("Desk labels must be unique.");
+            return;
+        }
+        error.textContent = "";
         await _save(root, "configure_office", {name: form.elements.office.value.trim(), timezone: form.elements.timezone.value.trim(),
             release_time: form.elements.release.value || null, desks});
     });
@@ -205,12 +225,21 @@ async function _save(root, op, payload) {
     try {
         await _rest(op, payload);
         if (!screen.isConnected) return;
-        states.toast({message: trUI("Saved.")});
+        states.toast({message: op == "configure_office" ? trUI("Office saved.") : trUI("Saved.")});
         state.editingDate = null;
         await _view();
     } catch (err) {
         if (!screen.isConnected) return;
         screen.inert = false;
+        if (op == "configure_office") {
+            const form = screen.querySelector("#od-setup");
+            form.querySelector("[data-office-error]").textContent = err.message;
+            const retry = form.querySelector('[type="submit"]');
+            retry.textContent = trUI("Retry save");
+            retry.focus();
+            retry.scrollIntoView({block: "nearest"});
+            return;
+        }
         states.toast({message: err.message, ms: 8000});
         if (op == "book_desk" || op == "check_in") await _view();
     }

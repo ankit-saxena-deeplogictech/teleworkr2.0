@@ -121,6 +121,8 @@ async function _testDesks(w) {
         officedays.configureOfficeAsync({...config, person_id: alice}));
     await _checkThrows("invalid time zones are refused", () =>
         officedays.configureOfficeAsync({...config, timezone: "No/Such_Zone"}));
+    await _checkThrows("non-string release times cannot silently disable the deadline", () =>
+        officedays.configureOfficeAsync({...config, release_time: false}));
     await _checkThrows("two desks cannot share a label", () =>
         officedays.configureOfficeAsync({...config, desks: [config.desks[0], config.desks[0]]}));
     await officedays.configureOfficeAsync(config);
@@ -143,6 +145,13 @@ async function _testDesks(w) {
     const results = await Promise.allSettled([book(alice, a), book(carol, a)]);
     _check("two simultaneous bookings yield one reservation", results.filter(r => r.status == "fulfilled").length == 1);
     const [winner, other] = results[0].status == "fulfilled" ? [alice, carol] : [carol, alice];
+    // A client can retry after a successful save whose response was lost.
+    await officedays.configureOfficeAsync(config);
+    const saved = (await week(bob)).office;
+    const records = await dblayer.getQueryOrThrow("SELECT COUNT(*) AS count FROM office_config WHERE org_id=?", [org_id]);
+    _check("retry keeps one office and its existing desk identities", records[0].count == 1 &&
+        saved.desks.length == 2 && saved.desks.every(d => desks.some(original =>
+            original.desk_id === d.desk_id && original.label === d.label)));
     const taken = await week(winner), lost = await week(other);
     _check("booking assigns Office and marks the desk taken", taken.office.bookings[monday]?.desk_id == a.desk_id &&
         taken.people[0].statuses[monday]?.status == "office" && taken.my_days == 1 && taken.office.capacity[monday].available == 1);

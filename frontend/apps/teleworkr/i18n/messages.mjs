@@ -1,5 +1,8 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Desk capacity · {0}": ["डेस्क क्षमता · {0}","座席数 · {0}"],
+    "{0} / {1} free": ["{0} / {1} खाली","空席 {0} / {1}"],
+    "Office saved.": ["ऑफ़िस की जानकारी सहेजी गई।","オフィス情報を保存しました。"],
     "Statutory courses appear under Required only after assignment. Use Optional for catalogue recommendations.": ["वैधानिक पाठ्यक्रम सौंपे जाने के बाद ही अनिवार्य सूची में आते हैं। सुझावों के लिए वैकल्पिक चुनें।","法定コースは割り当て後にのみ必須コースに表示されます。おすすめに表示する場合は任意を選択してください。"],
     "Back to courses": ["पाठ्यक्रमों पर वापस जाएँ","コース一覧に戻る"],
     "Import people first. A balance row needs a person to attach to.": ["पहले लोगों को आयात करें। हर शेष राशि को किसी व्यक्ति से जोड़ना ज़रूरी है।","先にユーザーをインポートしてください。残高の各行には対応するユーザーが必要です。"],
