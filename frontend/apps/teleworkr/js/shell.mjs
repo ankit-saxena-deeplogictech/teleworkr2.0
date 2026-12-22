@@ -138,7 +138,20 @@ async function _enterShell() {
 
     const wanted = window.teleworkrInitialSurface || window.location.hash.slice(1);
     delete window.teleworkrInitialSurface;
-    setSurface(_canReach(wanted) ? wanted : projection.home);
+    window.addEventListener("hashchange", _taskLocationChanged);
+    if (!_openTaskLocation(wanted)) setSurface(_canReach(wanted) ? wanted : projection.home);
+}
+
+// Direct links go through the same capability gate and task lookup as search.
+function _openTaskLocation(location) {
+    const task = /^tasks\/(TASK-\d+)$/.exec(location);
+    if (!task) return false;
+    setSurface("tasks", {type: "task", id: task[1]});
+    return true;
+}
+
+function _taskLocationChanged() {
+    _openTaskLocation(window.location.hash.slice(1));
 }
 
 /**
@@ -949,6 +962,7 @@ function stopShell() {
     notifWatch = null;
     document.removeEventListener("visibilitychange", _syncVisibleBell);
     window.removeEventListener("online", _syncVisibleBell);
+    window.removeEventListener("hashchange", _taskLocationChanged);
     if (clockTimer) clearInterval(clockTimer);
     if (pollTimer) clearInterval(pollTimer);
     if (notifTimer) clearInterval(notifTimer);

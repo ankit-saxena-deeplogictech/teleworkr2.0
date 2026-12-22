@@ -104,11 +104,11 @@ async function _testVolume(w) {
 /** B4: four buckets ranked by who is awake, plus quiet and chronological states. */
 async function _testBrief(w) {
     LOG.console("\n the clock-in brief\n");
-    const t1 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.dave,
+    const t1 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.bob,
         title: "Pricing strip", assignee_person_id: w.alice});
-    const t2 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.dave,
+    const t2 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
         title: "DS integration", assignee_person_id: w.bob});
-    const t3 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.dave,
+    const t3 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.bob,
         title: "Fold work", assignee_person_id: w.alice});
     const t4 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.dave,
         title: "Schema migration", assignee_person_id: w.bob});

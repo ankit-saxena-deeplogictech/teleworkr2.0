@@ -14,6 +14,7 @@ const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 const calendar = require(`${TELEWORKR_CONSTANTS.LIBDIR}/calendar.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
+const taskvisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 
 const RAMP_DAYS = 14;             // excluded from capacity flagging, per H1's own States line
 const ROOM_FOR_MORE_RATIO = 0.7;  // designed thresholds, stated plainly rather than hidden in a magic number
@@ -93,9 +94,9 @@ async function _capacityForRangeAsync(org_id, person_id, from_date, to_date, mee
         leave_days: leaveDays, leave_dates, capacity_seconds: everDeclared ? declared - leaveSeconds - busy : null};
 }
 
-async function _commitmentsAsync(org_id, person_id, from_date, to_date) {
+async function _commitmentsAsync(org_id, person_id, from_date, to_date, access) {
     const open = await dblayer.getQueryOrThrow(
-        `SELECT task_ref, title, estimate_minutes FROM task
+        `SELECT task_ref, title, estimate_minutes, org_id, created_by, assignee_person_id, project FROM task
          WHERE org_id=? AND assignee_person_id=? AND archived_at IS NULL AND status!='done'
            AND (due_date IS NULL OR due_date BETWEEN ? AND ?) ORDER BY due_date, task_ref`,
         [org_id, person_id, from_date, to_date]);
@@ -103,7 +104,9 @@ async function _commitmentsAsync(org_id, person_id, from_date, to_date) {
     const no_estimates = open.length > 0 && missing.length == open.length;
     return {committed_seconds: no_estimates ? null : open.reduce((sum, t) =>
             sum + (Number.isFinite(t.estimate_minutes) && t.estimate_minutes > 0 ? t.estimate_minutes * 60 : 0), 0),
-        no_estimates, unestimated_count: missing.length, unestimated: missing.map(({task_ref, title}) => ({task_ref, title}))};
+        // All open commitments affect capacity. Only readable tasks can be named.
+        no_estimates, unestimated_count: missing.length,
+        unestimated: missing.filter(access.includes).map(({task_ref, title}) => ({task_ref, title}))};
 }
 
 function _flagFor(committed, capacity, ramping, missing) {
@@ -127,13 +130,13 @@ exports.teamCapacityAsync = async function(org_id, actor_person_id, from_date, t
     const meetings = await _meetingSpansAsync(org_id, from_date, to_date);
     const roster = await spine.rosterAsOfAsync(org_id);
     const names = new Map(roster.map(p => [p.person_id, p.display_name]));
-    const access = await permissions.checkAsync({org_id, actor_person_id, capability: "task.read"});
+    const access = await taskvisibility.scopeAsync(org_id, actor_person_id);
     const can_estimate = access.allowed && (await permissions.checkAsync({org_id, actor_person_id, capability: "task.edit"})).allowed;
     for (const report of reports) {
         const id = report.person_id;
         const [capacity, committed, blocked] = await Promise.all([
             _capacityForRangeAsync(org_id, id, from_date, to_date, meetings.get(id)),
-            _commitmentsAsync(org_id, id, from_date, to_date),
+            _commitmentsAsync(org_id, id, from_date, to_date, access),
             tasks.blockedLoadForPersonAsync(org_id, id)]);
         const ramping = report.valid_from >= _addDays(_today(), -RAMP_DAYS);
         if (!can_estimate) delete committed.unestimated;
@@ -169,20 +172,17 @@ exports.teamReportsAsync = async function(org_id, actor_person_id, from_date, to
     let estimateSecondsSum = 0, loggedSecondsSum = 0, tasksCounted = 0;
     let capacitySecondsSum = 0;
 
+    await permissions.requireAsync({org_id, actor_person_id, capability: "task.read"});
     for (const personId of personIds) {
-        const [blocked, allTasks, capacity] = await Promise.all([
+        const [blocked, estimates, capacity] = await Promise.all([
             tasks.blockedLoadForPersonAsync(org_id, personId),
-            tasks.listTasksAsync({org_id, actor_person_id, filters: {assignee_person_id: personId}, page_size: 200}),
+            _estimateTotalsAsync(org_id, personId),
             _capacityForRangeAsync(org_id, personId, from_date, to_date)]);
         blockedSeconds += blocked.blocked_seconds; openSeconds += blocked.open_seconds;
         capacitySecondsSum += capacity.capacity_seconds || 0;
-
-        for (const task of allTasks.rows) {
-            const logged = allTasks.logged_seconds[task.task_ref];
-            if (task.estimate_minutes != null && logged) {
-                estimateSecondsSum += task.estimate_minutes*60; loggedSecondsSum += logged; tasksCounted++;
-            }
-        }
+        estimateSecondsSum += estimates.estimated || 0;
+        loggedSecondsSum += estimates.logged || 0;
+        tasksCounted += estimates.counted;
     }
 
     const timeTotals = await _teamTimeTotalsAsync(org_id, personIds, from_date, to_date);
@@ -195,6 +195,27 @@ exports.teamReportsAsync = async function(org_id, actor_person_id, from_date, to
             capacity_seconds: capacitySecondsSum,
             unaccounted_seconds: Math.max(0, capacitySecondsSum - timeTotals.total_seconds)}
     };
+}
+
+/** Preserve H2's latest 200 assignments per report, including personal work,
+ * without using the viewer's task list or returning individual task records. */
+async function _estimateTotalsAsync(org_id, person_id) {
+    const [totals] = await dblayer.getQueryOrThrow(
+        `WITH recent AS (
+            SELECT task_ref, estimate_minutes FROM task
+            WHERE org_id=? AND assignee_person_id=? AND archived_at IS NULL
+            ORDER BY created_at DESC, task_ref DESC LIMIT 200
+        ), measured AS (
+            SELECT r.task_ref, r.estimate_minutes, SUM(e.duration_seconds) AS seconds
+            FROM recent r JOIN time_entry_event e ON e.org_id=? AND e.task_ref=r.task_ref
+            WHERE r.estimate_minutes IS NOT NULL AND e.entry_event_id NOT IN
+                (SELECT supersedes_entry_event_id FROM time_entry_event
+                 WHERE org_id=? AND supersedes_entry_event_id IS NOT NULL)
+            GROUP BY r.task_ref, r.estimate_minutes
+        )
+        SELECT SUM(estimate_minutes)*60 AS estimated, SUM(seconds) AS logged, COUNT(*) AS counted
+        FROM measured WHERE seconds!=0`, [org_id, person_id, org_id, org_id]);
+    return totals;
 }
 
 /** Billable/total seconds across a cohort's ledger in a range — the same supersession exclusion every read here uses. */

@@ -44,12 +44,14 @@ exports.runTestsAsync = async function(argv) {
         await _testReadGate(w);
         await _testUpdate(w);
         await _testBlocks(w);
-        await _testSubtasksAndWatchersAndComments(w);
+        await _testSubtasks(w);
         await _testAssignAndDelete(w);
+        await _testWatchersAndComments(w);
         await _testTimeLog(w);
         await _testAPI(w);
         await _testNotificationWiring(w);
         await _testCalendarDeadlines(w);
+        await _testVisibility(w);
         await _testAssignment(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  tasks tests threw: ${err}\n`); LOG.error(`Tasks tests threw: ${err.stack}`);
@@ -186,7 +188,7 @@ async function _testBlocks(w) {
         (await dblayer.getQueryOrThrow("SELECT * FROM task WHERE task_ref='TASK-2'", []))[0].status == "in_progress");
 }
 
-async function _testSubtasksAndWatchersAndComments(w) {
+async function _testSubtasks(w) {
     LOG.console("\n subtasks, watchers, comments\n");
     const added = await tasks.addSubtaskAsync({org_id: w.org_id, actor_person_id: w.alice,
         parent_task_ref: "TASK-1", title: "Wireframe the hero"});
@@ -196,7 +198,9 @@ async function _testSubtasksAndWatchersAndComments(w) {
     const detail = await tasks.taskDetailAsync({org_id: w.org_id, actor_person_id: w.alice, task_ref: "TASK-1"});
     _check("the parent lists its subtasks", detail.subtasks.length == 1 && detail.subtasks[0].task_ref == "TASK-3");
     _check("the parent activity records the subtask", detail.events.some(event => event.action == "task.subtask_added"));
+}
 
+async function _testWatchersAndComments(w) {
     await tasks.addWatcherAsync({org_id: w.org_id, actor_person_id: w.bob, task_ref: "TASK-1"});
     const watched = await tasks.taskDetailAsync({org_id: w.org_id, actor_person_id: w.alice, task_ref: "TASK-1"});
     _check("watching is a relation with the watcher's name",
@@ -294,7 +298,7 @@ async function _testAPI(w) {
     for (const task_ref of [created.task.task_ref, "TASK-99999"]) {
         const denied = await tasksapi.doService({op: "get", id: w.erinEmail, org: w.org_id, task_ref});
         _check("a denied drawer reveals neither task data nor existence",
-            !denied.result && denied.decision == "no_grant" && !denied.code && !denied.task);
+            !denied.result && denied.decision == "no_grant" && denied.code == "forbidden" && !denied.task);
     }
 
     const blocked = await tasksapi.doService({op: "block", id: w.aliceEmail, org: w.org_id,
@@ -351,17 +355,17 @@ async function _testNotificationWiring(w) {
     _check("self-reassigning never notifies", selfReassignNotif.length == 1);
 
     const blockerTask = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
-        title: "Blocker task", assignee_person_id: w.dave});
+        title: "Blocker task", assignee_person_id: w.carol});
     const blockedTask = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
-        title: "Blocked task", assignee_person_id: w.carol});
+        title: "Blocked task", assignee_person_id: w.dave});
     await tasks.addBlockAsync({org_id: w.org_id, actor_person_id: w.alice,
         blocker_task_ref: blockerTask.task_ref, blocked_task_ref: blockedTask.task_ref, reason: "waiting"});
     const becameBlockerNotif = await dblayer.getQueryOrThrow(
         "SELECT * FROM notification WHERE org_id=? AND category='became_blocker' AND recipient_person_id=? AND object_ref=?",
-        [w.org_id, w.dave, blockerTask.task_id]);
+        [w.org_id, w.carol, blockerTask.task_id]);
     _check("blocking another task notifies the blocker task's assignee", becameBlockerNotif.length == 1);
 
-    await tasks.addWatcherAsync({org_id: w.org_id, actor_person_id: w.carol, task_ref: blockerTask.task_ref});
+    await tasks.addWatcherAsync({org_id: w.org_id, actor_person_id: w.dave, task_ref: blockerTask.task_ref});
     await tasks.addCommentAsync({org_id: w.org_id, actor_person_id: w.alice,
         task_ref: blockerTask.task_ref, body: "status update"});
     const commentNotifs = await dblayer.getQueryOrThrow(
@@ -408,6 +412,42 @@ async function _testCalendarDeadlines(w) {
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
+
+async function _testVisibility(w) {
+    const create = (title, assignee_person_id) => tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
+        title, assignee_person_id, project: "Scope"});
+    const assigned = await create("Shared handoff", w.bob);
+    const hidden = await create("Private handoff", w.carol);
+    const call = (op, extra={}) => tasksapi.doService({op, org: w.org_id, id: w.bobEmail, task_ref: hidden.task_ref, ...extra});
+    const list = (view, extra={}) => call("list", {filters: {view, project: "Scope"}, ...extra});
+    const mine = await list("assigned");
+    _check("only current assignments are in the assigned view", mine.total == 1 && mine.rows[0].task_ref == assigned.task_ref);
+    _check("the created view is independent of assignment", (await list("created")).total == 0 &&
+        (await list("created", {id: w.aliceEmail})).total == 2);
+    _check("the administrator sees other people's work before pagination", (await list("all", {id: w.daveEmail, page_size: 1})).total == 2 &&
+        (await call("get", {id: w.daveEmail})).task?.task_ref == hidden.task_ref);
+    const filtered = await call("list", {actor_person_id: w.dave, filters: {assignee_person_id: w.carol, q: hidden.title}});
+    _check("filters cannot widen the scope or leak totals", filtered.total === 0 && !filtered.rows.length &&
+        !Object.hasOwn(filtered.logged_seconds, hidden.task_ref));
+    for (const [op, extra] of [["get", {}], ["watch", {}], ["comment", {body: "Restricted"}],
+        ["assign", {assignee_person_id: w.bob}], ["update", {changes: {title: "Restricted"}}],
+        ["subtask", {parent_task_ref: hidden.task_ref, title: "Restricted"}],
+        ["block", {blocker_task_ref: hidden.task_ref, blocked_task_ref: assigned.task_ref, reason: "Restricted"}]]) {
+        const denied = await call(op, extra);
+        _check("unrelated task refuses " + op, !denied.result && denied.code == "forbidden" &&
+            !denied.task && !JSON.stringify(denied).includes(hidden.title), denied.reason);
+    }
+    await call("watch", {task_ref: assigned.task_ref});
+    _check("watching shows a visible subscription", (await list("watching")).total == 1);
+    await tasks.assignTaskAsync({org_id: w.org_id, actor_person_id: w.alice, task_ref: assigned.task_ref, assignee_person_id: w.carol});
+    _check("a prior subscription cannot retain access after transfer", (await list("watching")).total == 0 &&
+        (await call("get", {task_ref: assigned.task_ref})).code == "forbidden");
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.alice, capability: "task.read",
+        scope_type: "project", scope_ref: "Scope", effect: "deny", granted_by: w.dave});
+    _check("an explicit project denial also applies to the creator",
+        (await list("created", {id: w.aliceEmail})).total === 0 &&
+        (await call("get", {id: w.aliceEmail})).code == "forbidden");
+}
 
 async function _testAssignment(w) {
     const call = (op, extra={}) => tasksapi.doService({op, id: w.aliceEmail, org: w.org_id, ...extra});
@@ -457,7 +497,7 @@ async function _buildWorld() {
     await permissions.assignRoleAsync(org.org_id, people.carol.person_id, "hr", from);
     await permissions.assignRoleAsync(org.org_id, people.dave.person_id, "admin", from);
 
-    return {org_id: org.org_id, aliceEmail: `alice.${stamp}@example.invalid`, erinEmail: people.erin.email,
+    return {org_id: org.org_id, aliceEmail: people.alice.email, bobEmail: people.bob.email, daveEmail: people.dave.email, erinEmail: people.erin.email,
         ...Object.fromEntries(Object.entries(people).map(([k, v]) => [k, v.person_id]))};
 }
 

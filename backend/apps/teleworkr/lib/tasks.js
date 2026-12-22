@@ -21,6 +21,7 @@
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
+const visibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const events = require(`${TELEWORKR_CONSTANTS.LIBDIR}/events.js`);
@@ -37,6 +38,17 @@ const EDITABLE = ["title", "description", "project", "status", "priority",
 
 const _now = _ => Math.floor(Date.now()/1000);
 const _today = _ => new Date().toISOString().substring(0, 10);
+
+function _denied(decision) {
+    return Object.assign(new Error("Permission denied. You cannot access this task."), {code: "forbidden",
+        decision: decision || {outcome: "denied"}});
+}
+
+async function _readScopeAsync(request) {
+    const scope = await visibility.scopeAsync(request.org_id, request.actor_person_id);
+    if (!scope.allowed) throw _denied(scope.decision.allowed ? null : scope.decision);
+    return scope;
+}
 
 /** A permission check that refuses with the decision attached. */
 async function _requireAsync(org_id, actor_person_id, capability) {
@@ -132,9 +144,10 @@ exports.createTaskAsync = async function(task) {
  * @returns {object} {parent, child, relation}
  */
 exports.addSubtaskAsync = async function(request) {
+    const scope = await _readScopeAsync(request);
     await _requireCreateAsync(request);
     const result = await dblayer.runInTransactionAsync(async exec => {
-        const parent = await _taskByRefViaAsync(exec, request.org_id, request.parent_task_ref);
+        const parent = await _taskByRefViaAsync(exec, request.org_id, request.parent_task_ref, scope);
         if (!parent) throw new Error(`Parent task ${request.parent_task_ref} was not found.`);
 
         const child = _prepareTask({...request, assignee_person_id:
@@ -172,11 +185,17 @@ exports.addSubtaskAsync = async function(request) {
  * @returns {object} {rows, total, page, page_size}
  */
 exports.listTasksAsync = async function(request) {
-    await _requireAsync(request.org_id, request.actor_person_id, "task.read");
+    const scope = await _readScopeAsync(request);
     const filters = request.filters || {};
     const page = request.page || 1, pageSize = request.page_size || 50;
 
-    let where = "task.org_id=? AND task.archived_at IS NULL", params = [request.org_id];
+    let {sql: where, params} = scope.clause("task");
+    if (filters.view == "assigned") {where += " AND task.assignee_person_id=?"; params.push(request.actor_person_id);}
+    else if (filters.view == "created") {where += " AND task.created_by=?"; params.push(request.actor_person_id);}
+    else if (filters.view == "watching") {
+        where += " AND EXISTS (SELECT 1 FROM task_watcher w WHERE w.org_id=task.org_id AND w.task_id=task.task_id AND w.person_id=?)";
+        params.push(request.actor_person_id);
+    }
     if (filters.status) {where += " AND task.status=?"; params.push(filters.status);}
     if (filters.project) {where += " AND task.project=?"; params.push(filters.project);}
     if (filters.assignee_person_id) {where += " AND task.assignee_person_id=?"; params.push(filters.assignee_person_id);}
@@ -193,7 +212,7 @@ exports.listTasksAsync = async function(request) {
             WHERE ${where} ORDER BY task.created_at DESC, task.task_ref DESC LIMIT ? OFFSET ?`,
         [...params, pageSize, (page-1)*pageSize]);
 
-    return {rows: await _withBlockedOnAsync(request.org_id, rows),
+    return {rows: await _withBlockedOnAsync(request.org_id, rows, scope),
         logged_seconds: await _loggedByTaskRefAsync(request.org_id, rows),
         total, page, page_size: pageSize};
 }
@@ -212,21 +231,24 @@ exports.listTasksAsync = async function(request) {
  * @returns The task, with logged_seconds, or null
  */
 exports.taskSummaryAsync = async function(request) {
-    await _requireAsync(request.org_id, request.actor_person_id, "task.read");
-    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref);
+    const scope = await _readScopeAsync(request);
+    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref, scope);
     if (!task) return null;
     const timeLog = await time.eventsForTaskAsync(request.org_id, task.task_ref);
     return {...task, logged_seconds: _currentLoggedSeconds(timeLog, _now())};
 }
 
 exports.taskDetailAsync = async function(request) {
-    await _requireAsync(request.org_id, request.actor_person_id, "task.read");
-    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref);
+    const scope = await _readScopeAsync(request);
+    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref, scope);
     if (!task) throw Object.assign(new Error(`Task ${request.task_ref} was not found.`), {code: "not_found"});
 
+    const other = scope.clause("t");
     const relations = await dblayer.getQueryOrThrow(
-        "SELECT * FROM task_relation WHERE org_id=? AND (from_task_id=? OR to_task_id=?) ORDER BY created_at DESC",
-        [request.org_id, task.task_id, task.task_id]);
+        `SELECT r.* FROM task_relation r JOIN task t
+            ON t.task_id=CASE WHEN r.from_task_id=? THEN r.to_task_id ELSE r.from_task_id END
+            WHERE r.org_id=? AND (r.from_task_id=? OR r.to_task_id=?) AND ${other.sql} ORDER BY r.created_at DESC`,
+        [task.task_id, request.org_id, task.task_id, task.task_id, ...other.params]);
     const blockers = [], blocks = [];
     for (const relation of relations) {
         if (relation.relation_type != RELATIONS.BLOCKS) continue;
@@ -252,6 +274,14 @@ exports.taskDetailAsync = async function(request) {
         `SELECT e.*, p.display_name FROM task_event e LEFT JOIN person p ON p.person_id=e.actor_person_id
             WHERE e.task_id=? ORDER BY e.created_at ASC`, [task.task_id]);
 
+    // Event payloads may retain references to a child or blocker after reassignment.
+    if (!scope.all) for (const event of events) {
+        if (["task.subtask_added", "task.unblocked"].includes(event.action)) event.detail = null;
+        if (event.action == "task.status_changed" && event.detail) {
+            const {from, to} = JSON.parse(event.detail);
+            event.detail = JSON.stringify({from, to});
+        }
+    }
     const timeLog = await time.eventsForTaskAsync(request.org_id, task.task_ref);
 
     // names for the drawer, so a screen never renders a raw person id as a label
@@ -315,12 +345,13 @@ exports.blockedLoadForPersonAsync = async function(org_id, person_id) {
  * @returns The updated task
  */
 exports.updateTaskAsync = async function(request) {
+    const scope = await _readScopeAsync(request);
     await _requireAsync(request.org_id, request.actor_person_id, "task.edit");
     const unknown = Object.keys(request.changes).filter(key => !EDITABLE.includes(key));
     if (unknown.length) throw new Error(`Unknown task fields: ${unknown.join(", ")}.`);
 
     return await dblayer.runInTransactionAsync(async exec => {
-        const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref);
+        const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref, scope);
         if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
         const changes = {...request.changes};
         _validateEstimate(changes.estimate_minutes);
@@ -368,6 +399,7 @@ exports.updateTaskAsync = async function(request) {
  * @param {object} request {org_id, actor_person_id, task_ref, assignee_person_id}
  */
 exports.assignTaskAsync = async function(request) {
+    const scope = await _readScopeAsync(request);
     let previousAssignee = null, taskId = null;
     const result = await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
@@ -375,7 +407,7 @@ exports.assignTaskAsync = async function(request) {
         audit: {action: "task.assigned", object_type: "task", object_ref: request.task_ref,
             subject_person_id: request.assignee_person_id, detail: {to: request.assignee_person_id}},
         action: async exec => {
-            const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref);
+            const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref, scope);
             if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
             previousAssignee = task.assignee_person_id; taskId = task.task_id;
             if (request.assignee_person_id != null)
@@ -409,13 +441,14 @@ exports.assignTaskAsync = async function(request) {
  * @returns The relation
  */
 exports.addBlockAsync = async function(request) {
+    const scope = await _readScopeAsync(request);
     await _requireAsync(request.org_id, request.actor_person_id, "task.edit");
     if (!request.reason) throw new Error(
         "A block needs a reason. Blocked without a reason is just a colour (D1).");
-    let newlyBlockedTaskId = null, blockerAssigneeId = null, blockerTaskId = null;
+    let blockedTask = null, newlyBlockedTaskId = null, blockerAssigneeId = null, blockerTaskId = null;
     const relation = await dblayer.runInTransactionAsync(async exec => {
-        const blocker = await _taskByRefViaAsync(exec, request.org_id, request.blocker_task_ref);
-        const blocked = await _taskByRefViaAsync(exec, request.org_id, request.blocked_task_ref);
+        const blocker = await _taskByRefViaAsync(exec, request.org_id, request.blocker_task_ref, scope);
+        const blocked = await _taskByRefViaAsync(exec, request.org_id, request.blocked_task_ref, scope);
         if (!blocker || !blocked) throw new Error("Both tasks of a block must exist.");
         if (blocker.task_id == blocked.task_id) throw new Error("A task cannot block itself.");
 
@@ -433,6 +466,7 @@ exports.addBlockAsync = async function(request) {
                 [_now(), blocked.task_id]);
             await _appendEventViaAsync(exec, request.org_id, blocked.task_id, request.actor_person_id,
                 "task.status_changed", {from: blocked.status, to: STATUS.BLOCKED, reason: request.reason});
+            blockedTask = blocked;
             newlyBlockedTaskId = blocked.task_id;
             blockerAssigneeId = blocker.assignee_person_id; blockerTaskId = blocker.task_id;
         }
@@ -446,7 +480,9 @@ exports.addBlockAsync = async function(request) {
     if (newlyBlockedTaskId && blockerAssigneeId) try {
         await notifications.notifyAsync({org_id: request.org_id, category: "became_blocker",
             recipient_person_id: blockerAssigneeId, actor_person_id: request.actor_person_id,
-            payload: {blocker_task_ref: request.blocker_task_ref, blocked_task_ref: request.blocked_task_ref},
+            payload: {blocker_task_ref: request.blocker_task_ref,
+                ...((await visibility.scopeAsync(request.org_id, blockerAssigneeId)).includes(blockedTask) ?
+                    {blocked_task_ref: request.blocked_task_ref} : {})},
             object_ref: blockerTaskId});
     } catch (err) {LOG.error(`Could not raise became_blocker for ${request.blocker_task_ref}: ${err}`);}
 
@@ -460,11 +496,12 @@ exports.addBlockAsync = async function(request) {
  * @param {object} request {org_id, actor_person_id, blocker_task_ref, blocked_task_ref}
  */
 exports.resolveBlockAsync = async function(request) {
+    const scope = await _readScopeAsync(request);
     await _requireAsync(request.org_id, request.actor_person_id, "task.edit");
     let blockedTaskId = null;
     const result = await dblayer.runInTransactionAsync(async exec => {
-        const blocker = await _taskByRefViaAsync(exec, request.org_id, request.blocker_task_ref);
-        const blocked = await _taskByRefViaAsync(exec, request.org_id, request.blocked_task_ref);
+        const blocker = await _taskByRefViaAsync(exec, request.org_id, request.blocker_task_ref, scope);
+        const blocked = await _taskByRefViaAsync(exec, request.org_id, request.blocked_task_ref, scope);
         if (!blocker || !blocked) throw new Error("Both tasks of a block must exist.");
         await exec.runCmd(
             `UPDATE task_relation SET resolved_at=? WHERE org_id=? AND from_task_id=? AND to_task_id=?
@@ -492,8 +529,8 @@ exports.resolveBlockAsync = async function(request) {
  * @returns The watcher edge
  */
 exports.addWatcherAsync = async function(request) {
-    await _requireAsync(request.org_id, request.actor_person_id, "task.read");
-    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref);
+    const scope = await _readScopeAsync(request);
+    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref, scope);
     if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
     const row = {task_watcher_id: serverutils.generateUUID(false), org_id: request.org_id,
         task_id: task.task_id, person_id: request.actor_person_id, created_at: _now()};
@@ -505,8 +542,8 @@ exports.addWatcherAsync = async function(request) {
 
 /** @param {object} request {org_id, actor_person_id, task_ref} */
 exports.removeWatcherAsync = async function(request) {
-    await _requireAsync(request.org_id, request.actor_person_id, "task.read");
-    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref);
+    const scope = await _readScopeAsync(request);
+    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref, scope);
     if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
     await dblayer.runCmdOrThrow("DELETE FROM task_watcher WHERE task_id=? AND person_id=?",
         [task.task_id, request.actor_person_id]);
@@ -519,9 +556,9 @@ exports.removeWatcherAsync = async function(request) {
  * @returns The comment
  */
 exports.addCommentAsync = async function(request) {
-    await _requireAsync(request.org_id, request.actor_person_id, "task.read");
+    const scope = await _readScopeAsync(request);
     if (!request.body?.trim()) throw new Error("A comment needs a body.");
-    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref);
+    const task = await _taskByRefViaAsync(null, request.org_id, request.task_ref, scope);
     if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
     const row = {task_comment_id: serverutils.generateUUID(false), org_id: request.org_id,
         task_id: task.task_id, person_id: request.actor_person_id, body: request.body, created_at: _now()};
@@ -534,6 +571,7 @@ exports.addCommentAsync = async function(request) {
     if (task.assignee_person_id) recipients.add(task.assignee_person_id);
     recipients.delete(request.actor_person_id);
     for (const recipient_person_id of recipients) try {
+        if (!(await visibility.scopeAsync(request.org_id, recipient_person_id)).includes(task)) continue;
         await notifications.notifyAsync({org_id: request.org_id, category: "comment_mention",
             recipient_person_id, actor_person_id: request.actor_person_id,
             payload: {task_ref: task.task_ref}, object_ref: task.task_id});
@@ -548,13 +586,14 @@ exports.addCommentAsync = async function(request) {
  * @param {object} request {org_id, actor_person_id, task_ref}
  */
 exports.deleteTaskAsync = async function(request) {
+    const scope = await _readScopeAsync(request);
     return await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "task.delete",
         audit: {action: "task.deleted", object_type: "task", object_ref: request.task_ref,
             detail: {task_ref: request.task_ref}},
         action: async exec => {
-            const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref);
+            const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref, scope);
             if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
             for (const table of ["task_relation", "task_watcher", "task_comment", "task_event"])
                 await exec.runCmd(`DELETE FROM ${table} WHERE ${table == "task_relation" ?
@@ -632,10 +671,11 @@ async function _appendEventViaAsync(exec, org_id, task_id, actor, action, detail
             detail ? JSON.stringify(detail) : null, _now()]);
 }
 
-async function _taskByRefViaAsync(exec, org_id, task_ref) {
+async function _taskByRefViaAsync(exec, org_id, task_ref, scope) {
     const rows = exec ? await exec.getQuery("SELECT * FROM task WHERE org_id=? AND task_ref=?",
         [org_id, task_ref]) : await dblayer.getQueryOrThrow("SELECT * FROM task WHERE org_id=? AND task_ref=?",
         [org_id, task_ref]);
+    if (rows.length && !scope.includes(rows[0])) throw _denied();
     return rows.length ? rows[0] : null;
 }
 
@@ -646,15 +686,16 @@ async function _taskByIdViaAsync(exec, task_id) {
 }
 
 /** Blocked rows name their blocker, its reason, and how long the block has held. */
-async function _withBlockedOnAsync(org_id, rows) {
+async function _withBlockedOnAsync(org_id, rows, scope) {
     const blockedRows = rows.filter(row => row.status == STATUS.BLOCKED);
     if (!blockedRows.length) return rows;
     const placeholders = blockedRows.map(_ => "?").join(",");
+    const visible = scope.clause("b");
     const relations = await dblayer.getQueryOrThrow(
         `SELECT r.*, b.task_ref AS blocker_ref, b.title AS blocker_title, b.assignee_person_id AS blocker_assignee
             FROM task_relation r JOIN task b ON b.task_id=r.from_task_id
-            WHERE r.org_id=? AND r.to_task_id IN (${placeholders}) AND r.relation_type='blocks' AND r.resolved_at IS NULL`,
-        [org_id, ...blockedRows.map(row => row.task_id)]);
+            WHERE ${visible.sql} AND r.org_id=? AND r.to_task_id IN (${placeholders}) AND r.relation_type='blocks' AND r.resolved_at IS NULL`,
+        [...visible.params, org_id, ...blockedRows.map(row => row.task_id)]);
     return rows.map(row => row.status == STATUS.BLOCKED ? {...row,
         blocked_on: relations.filter(relation => relation.to_task_id == row.task_id).map(relation => ({
             blocker: relation.blocker_ref, title: relation.blocker_title,

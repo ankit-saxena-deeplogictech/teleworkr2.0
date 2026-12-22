@@ -11,6 +11,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+const taskVisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
@@ -86,11 +87,12 @@ async function _lastClockInAsync(org_id, person_id) {
 }
 
 async function _myTasksAsync(org_id, person_id) {
+    const scope = await taskVisibility.scopeAsync(org_id, person_id);
+    const visible = scope.clause("t");
     return await dblayer.getQueryOrThrow(
-        `SELECT t.* FROM task t WHERE t.org_id=? AND (t.assignee_person_id=? OR t.task_id IN
-            (SELECT w.task_id FROM task_watcher w WHERE w.org_id=? AND w.person_id=?))
-            AND t.archived_at IS NULL`,
-        [org_id, person_id, org_id, person_id]);
+        `SELECT t.* FROM task t WHERE ${visible.sql} AND (t.assignee_person_id=? OR t.task_id IN
+            (SELECT w.task_id FROM task_watcher w WHERE w.org_id=? AND w.person_id=?))`,
+        [...visible.params, person_id, org_id, person_id]);
 }
 
 /** "Blocks you": a task of mine moved to blocked, or a block was added to it, overnight. */

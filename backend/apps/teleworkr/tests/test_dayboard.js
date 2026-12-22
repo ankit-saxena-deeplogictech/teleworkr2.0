@@ -165,7 +165,7 @@ async function _testNeedsYou(w) {
     LOG.console("\n needs-you: capped at five, sorted by who is awake\n");
     const mine = [];
     for (let i = 0; i < 9; i++) mine.push(await tasks.createTaskAsync({org_id: w.org_id,
-        actor_person_id: w.dave, title: `Needs-you source ${i}`, assignee_person_id: w.alice}));
+        actor_person_id: w.erin, title: `Needs-you source ${i}`, assignee_person_id: w.alice}));
 
     // dave (awake) blocks three, erin (asleep) blocks three — six raw events, more than either cap
     for (let i = 0; i < 6; i++) await tasks.addBlockAsync({org_id: w.org_id,

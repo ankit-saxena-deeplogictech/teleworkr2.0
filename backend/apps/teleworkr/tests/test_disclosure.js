@@ -122,6 +122,8 @@ async function _testViewers(w) {
 
 async function _testMirror(w) {
     LOG.console("\n the mirror is generated from the engine\n");
+    const shared = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.bob, assignee_person_id: w.alice,
+        title: "Team task", project: "APIBot", due_date: "2026-08-24"});
     const asBob = await disclosure.mirrorAsync({org_id: w.org_id, person_id: w.alice, viewer_person_id: w.bob});
     _check("a lead sees the weekly totals with the billable split",
         asBob.sees.weekly_totals?.total_seconds == 5400 &&
@@ -131,8 +133,9 @@ async function _testMirror(w) {
         asBob.sees.weekly_totals.reconstructed_count == 1);
     _check("the totals carry no per-entry times",
         JSON.stringify(asBob.sees.weekly_totals).includes("started_at") == false);
-    _check("the lead sees task status and due dates",
-        asBob.sees.task_status_and_due_dates.some(row => row.task_ref == "TASK-1" && row.due_date == "2026-08-24"));
+    _check("the lead sees task status and due dates only for readable tasks",
+        asBob.sees.task_status_and_due_dates.length == 1 &&
+        asBob.sees.task_status_and_due_dates.some(row => row.task_ref == shared.task_ref && row.due_date == "2026-08-24"));
     _check("the declared working window is visible to the team",
         asBob.sees.working_window?.timezone == "Etc/GMT+5");
     _check("leave dates answer honestly until the J-section exists",

@@ -172,6 +172,8 @@ async function _testBoardVisibility(w) {
     const board = id => workloadapi.doService({op: "board", org: w.org_id, id, from_date: FROM, to_date: TO,
         scope: "org", role: "admin", actor_person_id: w.erin});
     await permissions.assignRoleAsync(w.org_id, w.erin, "admin", {granted_by: "system"});
+    const personal = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.dave,
+        title: "Personal review", assignee_person_id: w.dave, due_date: FROM});
     const admin = await board(w.erinEmail);
     _check("H1 includes all current employees for an admin without reports", admin.scope == "org" &&
         admin.people.length == 5 && [w.bob, w.alice, w.carol, w.dave, w.erin].every(id =>
@@ -179,6 +181,10 @@ async function _testBoardVisibility(w) {
     const lead = await board(w.bobEmail);
     _check("client scope and role hints cannot widen the lead's team", lead.scope == "direct_reports" &&
         lead.people.length == 3 && !lead.people.some(p => p.person_id == w.erin));
+    const dave = lead.people.find(p => p.person_id == w.dave);
+    _check("H1 keeps aggregate commitments without disclosing a report's private task",
+        dave.unestimated_count == 1 && dave.committed_seconds == 200*3600 && dave.unestimated.length == 0 &&
+        admin.people.find(p => p.person_id == w.dave).unestimated.some(t => t.task_ref == personal.task_ref));
     const reports = await workload.teamReportsAsync(w.org_id, w.erin, FROM, TO);
     _check("H2 keeps its direct-report scope", reports.utilisation.capacity_seconds === 0);
     await permissions.grantAsync({org_id: w.org_id, person_id: w.erin, capability: "capability.grant",
@@ -269,7 +275,8 @@ async function _buildWorld() {
             "approved", Math.floor(Date.now()/1000)]);
 
     // alice: two open tasks totalling 35h estimated (over her 32h capacity), one with real logged time too
-    const task1 = await tasks.createTaskAsync({org_id: org.org_id, actor_person_id: people.bob.person_id,
+    // A report's own work still counts in the team's aggregate estimate accuracy.
+    const task1 = await tasks.createTaskAsync({org_id: org.org_id, actor_person_id: people.alice.person_id,
         title: "estimate task", assignee_person_id: people.alice.person_id, estimate_minutes: 6*60});
     await tasks.createTaskAsync({org_id: org.org_id, actor_person_id: people.bob.person_id,
         title: "second task", assignee_person_id: people.alice.person_id, estimate_minutes: 29*60});

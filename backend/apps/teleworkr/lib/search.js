@@ -3,6 +3,7 @@
  * history or cross-user caches: a revoked grant takes effect on the next query.
  * (C) 2026 TekMonks. All rights reserved.
  */
+const taskVisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
@@ -89,9 +90,11 @@ exports.searchAsync = async function({org_id, actor_person_id, query}) {
     };
     const allowed = async capability => (await permissions.checkAsync({org_id, actor_person_id, capability})).allowed;
 
-    if (await allowed("task.read")) {
+    const scope = await taskVisibility.scopeAsync(org_id, actor_person_id);
+    if (scope.allowed) {
+        const visible = scope.clause("task");
         const tasks = await dblayer.getQueryOrThrow(
-            "SELECT task_ref, title FROM task WHERE org_id=? AND archived_at IS NULL ORDER BY created_at DESC", [org_id]);
+            `SELECT task_ref, title FROM task WHERE ${visible.sql} ORDER BY created_at DESC`, visible.params);
         for (const row of tasks) offer({type: "task", id: row.task_ref, label: row.title, sub: row.task_ref});
     }
 

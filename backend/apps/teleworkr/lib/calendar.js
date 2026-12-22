@@ -15,6 +15,7 @@ const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
+const taskvisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 
 const MINUTES_IN_DAY = 1440;
@@ -32,10 +33,11 @@ exports.tasksDueAsync = async function(org_id, actor_person_id, from_date, to_da
         throw new Error(`Choose a task deadline range of 1 to ${MAX_CALENDAR_DAYS} days.`);
 
     // Compare the stored calendar dates directly so local midnight never shifts a deadline.
+    const visible = (await taskvisibility.scopeAsync(org_id, actor_person_id)).clause("t");
     return dblayer.getQueryOrThrow(
-        `SELECT task_ref, title, due_date, status, due_time_minutes FROM task
-         WHERE org_id=? AND assignee_person_id=? AND archived_at IS NULL AND due_date BETWEEN ? AND ?
-         ORDER BY due_date, due_time_minutes, task_ref`, [org_id, actor_person_id, from_date, to_date]);
+        `SELECT task_ref, title, due_date, status, due_time_minutes FROM task t
+         WHERE ${visible.sql} AND assignee_person_id=? AND due_date BETWEEN ? AND ?
+         ORDER BY due_date, due_time_minutes, task_ref`, [...visible.params, actor_person_id, from_date, to_date]);
 }
 
 /**

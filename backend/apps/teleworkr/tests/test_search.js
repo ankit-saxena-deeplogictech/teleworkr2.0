@@ -37,7 +37,11 @@ exports.runTestsAsync = async function(argv) {
         const base = {org_id, actor_person_id: owner.person_id};
         const request = (query, extra={}) => api.doService({query, id: actor.email, org: org_id, ...extra});
         const find = async query => (await request(query)).items;
-        const task = await tasks.createTaskAsync({...base, title: "Atlas design handoff"});
+        const task = await tasks.createTaskAsync({...base, title: "Atlas design handoff", assignee_person_id: actor.person_id});
+        const hidden = await tasks.createTaskAsync({org_id, actor_person_id: outsider.person_id, title: "Atlas restricted draft"});
+        check("an unrelated task is invisible by exact reference and fuzzy title",
+            !(await find(hidden.task_ref)).length && !(await find("restrcited draft")).length);
+        check("an admin can find another user's work by reference", (await request(hidden.task_ref, {id: owner.email})).items[0]?.id == hidden.task_ref);
         const {space_id} = await wiki.createSpaceAsync({...base, name: "Design", slug: "design"});
         const {page_id} = await wiki.createPageDraftAsync({...base, space_id, title: "Atlas playbook", slug: "atlas-playbook"});
         const draft = await wiki.saveDraftVersionAsync({...base, page_id, sections: [{heading: "Agenda", body: "Overview"}],
@@ -95,14 +99,14 @@ exports.runTestsAsync = async function(argv) {
         check("former group members excluded", !(await find("again")).length);
         await wiki.removeSpaceMemberAsync({...base, space_id, person_id: actor.person_id});
         check("removed members lose file references", !(await find("Poster")).length);
-        for (let n = 0; n < 7; n++) await tasks.createTaskAsync({...base, title: `Atlas workstream ${n}`});
+        for (let n = 0; n < 7; n++) await tasks.createTaskAsync({...base, actor_person_id: actor.person_id, title: `Atlas workstream ${n}`});
         check("cap is per group", (await find("atlas")).filter(r => r.type == "task").length == 6);
         for (const capability of ["task.read", "telemeet.join"]) await permissions.grantAsync({org_id,
             person_id: actor.person_id, scope_type: "org", capability, effect: "deny", granted_by: owner.person_id});
         check("explicit deny hides scoped groups", (await find("atlas")).map(r => r.type).join(",") == "person,app");
         const unmatched = await request("quartz floater");
         check("an unmatched query never creates a task", unmatched.result && !unmatched.items.length &&
-            (await tasks.listTasksAsync(base)).total == 8);
+            (await tasks.listTasksAsync(base)).total == 9);
     } catch (err) {
         failed++; LOG.console(`  FAIL  Search tests threw: ${err.stack}\n`);
     } finally {

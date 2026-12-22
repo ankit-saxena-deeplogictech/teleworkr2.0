@@ -100,7 +100,7 @@ exports.doService = async jsonReq => {
     } catch (err) {
         LOG.error(`Tasks operation ${jsonReq.op} failed: ${err}`);
         return {...CONSTANTS.FALSE_RESULT, reason: err.message,
-            code: err.code == "not_found" ? err.code : undefined,
+            code: err.decision ? "forbidden" : err.code == "not_found" ? "not_found" : undefined,
             decision: err.decision?.outcome, rule: err.decision?.rule};
     }
 }
