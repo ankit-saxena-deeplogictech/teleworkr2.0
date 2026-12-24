@@ -24,3 +24,33 @@
 .tm-zero { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap;
     border-top: 1px solid var(--stroke); padding: 8px 2px; font-size: 12.5px; }
 .tm-zero:first-of-type { border-top: none; }
+
+/* The axis, rule and lanes share one coordinate system at every viewport. */
+.tm-timeline { --names: clamp(130px, 18vw, 250px); }
+.tm-key { gap: 8px 16px; }
+.tm-key i { display: inline-block; vertical-align: middle; margin-right: 6px; width: 16px; height: 9px; border-radius: 2px; }
+.tm-solo { background: var(--iris); }
+.tm-part { background: repeating-linear-gradient(120deg, var(--iris) 0 4px, var(--iris-w) 4px 7px); }
+.tm-full { background: var(--mint); }
+.tm-axis { margin-left: var(--names); display: flex; justify-content: space-between; }
+.tm-axis span { width: 0; display: flex; justify-content: center; }
+.tm-lanes { position: relative; }
+.tm-lane { display: grid; grid-template-columns: var(--names) 1fr; align-items: center;
+    border-top: 1px solid var(--stroke); padding: 6px 0; }
+.tm-lane > div:first-child { overflow-wrap: anywhere; padding-right: 14px; }
+.tm-all { border-top: 2px solid var(--stroke-2); }
+.tm-track { height: 18px; border-radius: 4px; position: relative;
+    background: linear-gradient(to right, var(--stroke-2) 1px, transparent 1px) 0 0 / 12.5% 100% var(--raise); }
+.tm-band { position: absolute; inset-block: 2px; min-width: 1px; }
+.tm-before, .tm-after { position: absolute; top: 0; font-size: 18px; line-height: 16px; }
+.tm-before { right: 100%; margin-right: 3px; }
+.tm-after { left: 100%; margin-left: 3px; }
+.tm-marker { position: absolute; inset: 0 0 0 var(--names); pointer-events: none; }
+.tm-marker i { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ember); }
+.tm-marker i::before { content: ""; position: absolute; top: 0; left: -3px;
+    width: 8px; height: 8px; border-radius: 50%; background: var(--ember); }
+.tm-key [data-tm-time] { color: var(--ember); }
+@media (max-width: 540px) {
+    .tm-timeline { --names: 112px; }
+    .tm-axis span:nth-child(even) { visibility: hidden; }
+}

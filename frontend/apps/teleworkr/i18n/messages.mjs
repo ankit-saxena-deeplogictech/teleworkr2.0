@@ -1,5 +1,17 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "All-hands": ["सभी सदस्य","全員参加"],
+    "Partial overlap": ["आंशिक साझा समय","一部の重なり"],
+    "Schedule in the overlap": ["साझा समय में बैठक रखें","共通時間に予定を設定"],
+    "Queue for their morning": ["उनकी सुबह के लिए संदेश रखें","相手の始業時に送信予約"],
+    "Propose new core hours": ["नए मुख्य समय का प्रस्ताव दें","新しいコアタイムを提案"],
+    "Queue message": ["संदेश का समय तय करें","送信予約"],
+    "Send proposal": ["प्रस्ताव भेजें","提案を送信"],
+    "Recipient": ["प्राप्तकर्ता","宛先"],
+    "Sent in chat when their next working window opens.": ["उनके अगले कार्यकाल की शुरुआत में चैट में भेजा जाएगा।","相手の次の勤務開始時にチャットで送信されます。"],
+    "Send a suggestion in chat. Schedules stay unchanged.": ["चैट में सुझाव भेजें। काम का समय नहीं बदलेगा।","チャットで提案します。勤務時間は変更されません。"],
+    "Queued for": ["भेजने का समय","送信予定"],
+    "Proposal sent.": ["प्रस्ताव भेजा गया।","提案を送信しました。"],
     "Counted": ["गिने गए","算入日数"],
     "Review the dates or leave type, or contact HR for help.": ["तारीखें या छुट्टी का प्रकार जाँचें या मदद के लिए HR से संपर्क करें।","日付や休暇の種類を確認するか、人事にご相談ください。"],
     "Public holidays (optional, comma-separated YYYY-MM-DD dates)": ["सार्वजनिक छुट्टियाँ (वैकल्पिक, YYYY-MM-DD तारीखें अल्पविराम से अलग करें)","祝日（任意、YYYY-MM-DD形式でカンマ区切り）"],

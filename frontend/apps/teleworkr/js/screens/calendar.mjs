@@ -32,11 +32,20 @@ export async function render(root, item) {
     const focus = item?.type == "command" && item.action == "focus" ? item : null;
     const today = _localDate(new Date());
     const meeting = item?.type == "meeting" ? item : null;
-    state = {root, view: focus || meeting ? "day" : "week", meetingId: meeting?.id,
-        selected: meeting ? _localDate(new Date(meeting.starts_at*1000)) : focus ? focus.date || _dateFor(today, 1) : today,
+    const slot = item?.type == "overlap" ? item : meeting;
+    state = {root, view: focus || slot ? "day" : "week", meetingId: meeting?.id,
+        selected: slot ? _localDate(new Date(slot.starts_at*1000)) : focus ? focus.date || _dateFor(today, 1) : today,
         canRead: shell.projection.capabilities.includes("task.read"),
         canJoin: shell.projection.capabilities.includes("telemeet.join")};
     await _view(focus);
+    if (slot?.type == "overlap" && state.root == root && root.querySelector("#meet-title")) {
+        const panel = root.querySelector("#cal-day"), start = new Date(slot.starts_at*1000);
+        const time = [start.getHours(), start.getMinutes()].map(n => String(n).padStart(2,"0")).join(":");
+        _applyDraft(panel, {...slot, title: "", recurring: false});
+        panel.querySelector("#meet-start").value = time;
+        panel.querySelector("#meet-start").dispatchEvent(new Event("change"));
+        panel.querySelector("#meet-title").focus();
+    }
     if (meeting) root.querySelector('.cal-meet-row[aria-current="true"]')?.focus();
 }
 

@@ -37,6 +37,10 @@ const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
+const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const calendar = require(`${TELEWORKR_CONSTANTS.LIBDIR}/calendar.js`);
+const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
+const {createHash} = require("node:crypto");
 
 const KINDS = Object.freeze({DM: "dm", GROUP: "group", CHANNEL: "channel"});
 const MAX_BODY = 4000;
@@ -262,6 +266,7 @@ exports.addMembersAsync = async function(request) {
  */
 exports.conversationsAsync = async function(org_id, actor_person_id) {
     await _requireUseAsync(org_id, actor_person_id);
+    await _deliverDueAsync(org_id, actor_person_id);
     const rows = await dblayer.getQueryOrThrow(
         `SELECT c.*, m.last_read_seq, m.muted_until FROM chat_member m
             JOIN chat_conversation c ON c.conversation_id=m.conversation_id
@@ -303,6 +308,7 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
 exports.messagesAsync = async function(request) {
     const {org_id, actor_person_id, conversation_id} = request;
     await _requireUseAsync(org_id, actor_person_id);
+    await _deliverDueAsync(org_id, actor_person_id);
     const {conversation, member} = await _requireMemberAsync(org_id, conversation_id, actor_person_id);
     const limit = Math.trunc(Math.min(Math.max(Number(request.limit) || PAGE_SIZE, 1), 200));
     const {after_seq, visible_from_seq, older_seq} = request;
@@ -376,7 +382,9 @@ function _mentionsIn(body, candidates) {
  * Sends a message. Mentions notify mentioned members who haven't muted the conversation.
  * @param {object} request {org_id, actor_person_id, conversation_id, body}
  */
-exports.sendAsync = async function(request) {
+exports.sendAsync = request => _sendAsync(request);
+
+async function _sendAsync(request, delivery) {
     const {org_id, actor_person_id, conversation_id} = request;
     await _requireUseAsync(org_id, actor_person_id);
     const {conversation} = await _requireMemberAsync(org_id, conversation_id, actor_person_id);
@@ -393,6 +401,11 @@ exports.sendAsync = async function(request) {
 
     const now = _now();
     const message = await dblayer.runInTransactionAsync(async exec => {
+        if (delivery) {
+            await exec.runCmd(`UPDATE chat_delivery SET body=NULL WHERE org_id=? AND actor_person_id=? AND event_id=?
+                AND body IS NOT NULL AND deliver_at<=?`, [org_id, actor_person_id, delivery.event_id, now]);
+            if (!(await exec.getQuery("SELECT changes() AS claimed"))[0].claimed) return null;
+        }
         const current = (await exec.getQuery("SELECT next_seq FROM chat_conversation WHERE conversation_id=?", [conversation_id]))[0];
         const seq = current.next_seq + 1;
         await exec.runCmd("UPDATE chat_conversation SET next_seq=? WHERE conversation_id=?", [seq, conversation_id]);
@@ -400,9 +413,11 @@ exports.sendAsync = async function(request) {
             mentions: JSON.stringify(mentions), created_at: now};
         await exec.runCmd(`INSERT INTO chat_message (message_id, conversation_id, org_id, seq, sender_person_id, body, mentions, created_at)
             VALUES (?,?,?,?,?,?,?,?)`, [row.message_id, conversation_id, org_id, seq, actor_person_id, body, row.mentions, now]);
-        await exec.runCmd("UPDATE chat_member SET last_read_seq=? WHERE conversation_id=? AND person_id=?", [seq, conversation_id, actor_person_id]);
+        // E3 can send while the author is offline, without reading incoming replies.
+        if (!delivery) await exec.runCmd("UPDATE chat_member SET last_read_seq=? WHERE conversation_id=? AND person_id=?", [seq, conversation_id, actor_person_id]);
         return row;
     });
+    if (!message) return;
 
     const senderName = roster.find(p => p.person_id == actor_person_id)?.display_name || "Someone";
     for (const person_id of mentions) {
@@ -416,6 +431,98 @@ exports.sendAsync = async function(request) {
         } catch (err) {LOG.error(`Could not raise a chat mention for ${conversation_id}: ${err}`);}
     }
     return {message: {message_id: message.message_id, seq: message.seq, body, mentions, created_at: now}};
+}
+
+// Search local shift dates on either side of UTC midnight. Window history
+// includes travel, and the E3 availability rules shorten partial leave days.
+async function _nextMorningAsync(org_id, person_id, after) {
+    const date = offset => new Date((after + offset*86400)*1000).toISOString().slice(0, 10);
+    const periods = await windows.windowHistoryAsync(org_id, person_id);
+    if (!periods.length) return null;
+    const absences = await leave.approvedLeaveForAsync(org_id, [person_id], date(-1), date(366));
+    for (let i = -1; i <= 366; i++) {
+        const day = date(i);
+        const window = periods.find(w => w.valid_from <= day && (!w.valid_to || day < w.valid_to));
+        const span = windows.windowSpanForDate(window, day);
+        if (!span || span.end_epoch <= after) continue;
+        const away = calendar.leaveDuration(absences.filter(a => a.from_date <= day && day <= a.to_date));
+        if (away == "full") continue;
+        const start = windows.availableSpan(span.start_epoch, span.end_epoch, away).from;
+        if (start > after) return start;
+    }
+    return null;
+}
+
+async function _canMessageAsync(org_id, actor_person_id, other_person_id) {
+    for (const person_id of [actor_person_id, other_person_id]) {
+        const employment = await spine.employmentAsOfAsync(org_id, person_id);
+        if (!["active", "notice", "probation"].includes(employment?.status) ||
+            !(await permissions.checkAsync({org_id, actor_person_id: person_id, capability: "chat.use"})).allowed) return false;
+    }
+    return true;
+}
+
+const _deliveryKey = row => [row.org_id, row.actor_person_id, row.event_id];
+const _matchDelivery = "org_id=? AND actor_person_id=? AND event_id=?";
+const _readDelivery = async key => (await dblayer.getQueryOrThrow("SELECT * FROM chat_delivery WHERE " + _matchDelivery, key))[0];
+
+/** E3 proposals are messages, never changes to a colleague's declared hours. */
+exports.teamMessageAsync = async function(request) {
+    const {org_id, actor_person_id, other_person_id, event_id, op, from, to} = request;
+    if (typeof event_id != "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(event_id)) throw new Error("A message ID is required.");
+    if (typeof other_person_id != "string" || !other_person_id || other_person_id == actor_person_id ||
+        !await _canMessageAsync(org_id, actor_person_id, other_person_id)) throw new Error("Choose a colleague with chat access.");
+    let body;
+    if (op == "propose_hours") {
+        const time = value => typeof value == "string" && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+        if (!time(from) || !time(to) || from == to) throw new Error("Choose different start and end times in UTC.");
+        body = `Proposed core hours · ${from}–${to} UTC`;
+    } else if (op == "queue_morning" && typeof request.body == "string") body = request.body.trim();
+    if (!body || body.length > MAX_BODY) throw new Error(`Enter a message of 1 to ${MAX_BODY} characters.`);
+    const key = _deliveryKey(request);
+    const hash = createHash("sha256").update(JSON.stringify([op, other_person_id, body])).digest("hex");
+    let row = await _readDelivery(key);
+    if (!row) {
+        const now = _now();
+        const when = op == "propose_hours" ? now : await _nextMorningAsync(org_id, other_person_id, now);
+        if (!when) throw new Error("No upcoming working window is declared for this colleague in the next year.");
+        await dblayer.runCmdOrThrow(`INSERT OR IGNORE INTO chat_delivery
+            (org_id, actor_person_id, event_id, other_person_id, request_hash, created_at, deliver_at, body)
+            VALUES (?,?,?,?,?,?,?,?)`, [...key, other_person_id, hash, now, when, body]);
+        row = await _readDelivery(key);
+    }
+    if (row.request_hash != hash) throw new Error("This message ID has already been used for another request.");
+    if (row.body && row.deliver_at <= _now()) {
+        await _deliverAsync(row);
+        row = await _readDelivery(key);
+    }
+    if (row.cancelled) throw new Error("The colleague or working window is no longer available.");
+    return {deliver_at: row.deliver_at};
+}
+
+// The shell polls unread counts even outside Chat. Only either participant's
+// reads may flush this pair's messages. A temporary error leaves the row pending.
+async function _deliverDueAsync(org_id, person_id) {
+    const rows = await dblayer.getQueryOrThrow(`SELECT * FROM chat_delivery WHERE org_id=? AND body IS NOT NULL
+        AND deliver_at<=? AND (actor_person_id=? OR other_person_id=?) ORDER BY deliver_at, rowid LIMIT 50`,
+        [org_id, _now(), person_id, person_id]);
+    for (const row of rows) {
+        try {await _deliverAsync(row);}
+        catch {LOG.error("Queued chat delivery failed. Will retry on the next chat refresh.");}
+    }
+}
+
+async function _deliverAsync(row) {
+    const {org_id, actor_person_id, other_person_id, created_at, deliver_at, body} = row;
+    const eligible = await _canMessageAsync(org_id, actor_person_id, other_person_id);
+    const next = eligible && (created_at == deliver_at ? deliver_at : await _nextMorningAsync(org_id, other_person_id, created_at));
+    if (!next || next > _now()) {
+        await dblayer.runCmdOrThrow(`UPDATE chat_delivery SET ${next ? "deliver_at=?" : "body=NULL, cancelled=1"}
+            WHERE ${_matchDelivery} AND body IS NOT NULL`, [...(next ? [next] : []), ..._deliveryKey(row)]);
+        return;
+    }
+    const {conversation} = await exports.openDmAsync({org_id, actor_person_id, other_person_id});
+    await _sendAsync({org_id, actor_person_id, conversation_id: conversation.conversation_id, body}, row);
 }
 
 /** Edits the actor's own message. */

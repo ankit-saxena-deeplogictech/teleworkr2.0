@@ -45,6 +45,7 @@ exports.runTestsAsync = async function(argv) {
         await _testLiveDeletion(w);
         await _testNoOutsideReads(w);
         await _testGroupModeration(w);
+        await _testTeamMessages(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  chat tests threw: ${err}\n`); LOG.error(`Chat tests threw: ${err.stack}`);
     } finally {
@@ -346,6 +347,56 @@ async function _testGroupModeration(w) {
         await chat.deleteAsync({org_id, actor_person_id: w.bob, message_id: own.message_id}) == "deleted");
 }
 
+async function _testTeamMessages(w) {
+    const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/chatpost.js`);
+    const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+    const {org_id, bob, alice} = w;
+    const send = args => api.doService({org: org_id, id: `alice.${w.stamp}@example.invalid`,
+        actor_person_id: w.admin, op: "queue_morning", other_person_id: bob, body: "Morning update", event_id: "morning", ...args});
+    const messages = async () => (await chat.messagesAsync({org_id, actor_person_id: bob, conversation_id: w.dm})).messages;
+    _check("undeclared hours are not guessed", !(await send()).result);
+    _check("a guest cannot receive a proposal", !(await send({op: "propose_hours", other_person_id: w.gina,
+        from: "09:00", to: "11:00"})).result);
+    _check("an outsider cannot be selected", !(await send({other_person_id: "outside"})).result);
+    _check("a malformed time cannot be proposed", !(await send({op: "propose_hours", from: "24:00", to: "10:00"})).result);
+    const proposal = {op: "propose_hours", from: "09:00", to: "11:00", event_id: "proposal"};
+    _check("a proposal can be retried", (await send(proposal)).result && (await send(proposal)).result);
+    _check("one proposal, from the authenticated account", (await messages()).filter(m =>
+        m.sender_person_id == alice && m.body == "Proposed core hours · 09:00–11:00 UTC").length == 1);
+    await windows.setWindowAsync({org_id, person_id: bob, timezone: "UTC", start_minute: 540, end_minute: 1020,
+        days: [1,2,3,4,5,6,7], valid_from: "2026-01-01"});
+    const first = await send();
+    _check("the next morning is in the future", first.result && first.deliver_at > Date.now()/1000);
+    _check("retries reuse the same delivery", (await send()).deliver_at == first.deliver_at && !(await send({body: "changed"})).result);
+    const count = async () => (await messages()).filter(m => m.body == "Morning update").length;
+    _check("no message is visible before the shift", !await count());
+    // Approved leave after queueing defers the send. A second approved morning
+    // absence means delivery waits until the second half of the next shift.
+    for (const [day, duration] of [[0, "full"], [1, "am"]]) {
+        const date = new Date((first.deliver_at + day*86400)*1000).toISOString().slice(0,10);
+        await dblayer.runCmdOrThrow(`INSERT INTO leave_request (leave_request_id, org_id, person_id, leave_type,
+            from_date, to_date, days_requested, status, evaluation, created_at) VALUES (?,?,?,'PL',?,?,1,'approved',?,?)`,
+            [`morning-${org_id}-${day}`, org_id, bob, date, date, JSON.stringify({duration}), first.deliver_at-1]);
+    }
+    const original = Date.now;
+    try {
+        let now = first.deliver_at;
+        Date.now = () => now*1000;
+        const due = now + 86400 + 4*3600;
+        _check("new leave defers sending to the next available half shift", !await count() && (await send()).deliver_at == due);
+        now = due;
+        await Promise.all([chat.unreadSummaryAsync(org_id, bob), chat.conversationsAsync(org_id, alice)]);
+        _check("concurrent reads and a lost response deliver exactly once", (await send()).result && await count() == 1);
+        const later = await send({event_id: "revoked"});
+        await permissions.grantAsync({org_id, person_id: alice, capability: "chat.use", scope_type: "org",
+            effect: "deny", granted_by: w.admin});
+        now = later.deliver_at;
+        _check("a revoked sender cannot deliver", later.result && await count() == 1 && !(await send({event_id: "new"})).result);
+        _check("delivery and refusal both clear private queue text",
+            !(await dblayer.getQueryOrThrow("SELECT 1 FROM chat_delivery WHERE org_id=? AND body IS NOT NULL", [org_id])).length);
+    } finally {Date.now = original;}
+}
+
 async function _buildWorld() {
     const stamp = Date.now();
     const org = await spine.createOrgAsync({name: `Chat test ${stamp}`, home_jurisdiction: "IN"});
@@ -364,7 +415,7 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["chat_message", "chat_member", "chat_conversation", "notification", "audit_event",
+    for (const table of ["chat_delivery", "working_window", "leave_request", "chat_message", "chat_member", "chat_conversation", "notification", "audit_event",
         "capability_grant", "role_capability", "role", "employment"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM org WHERE org_id=?", [w.org_id]);
