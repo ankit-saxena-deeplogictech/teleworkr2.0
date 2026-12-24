@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Availability saved.": ["उपलब्धता सहेजी गई।","対応可能な時間を保存しました。"],
+    "Not specified": ["निर्दिष्ट नहीं","未指定"],
     "Could not load leave requests": ["छुट्टी के अनुरोध लोड नहीं हो सके","休暇申請を読み込めませんでした"],
     "No reason provided": ["कोई कारण नहीं दिया गया","理由の記載なし"],
     "HR review · manager unavailable": ["मानव संसाधन समीक्षा · प्रबंधक उपलब्ध नहीं है","人事による確認 · マネージャーが不在です"],
@@ -2352,7 +2354,6 @@ export const messages = {
     "Save draft": ["मसौदा सहेजें","下書きを保存"],
     "Save office": ["ऑफ़िस की जानकारी सहेजें","オフィスを保存"],
     "Saved": ["सहेजा गया","保存済み"],
-    "Saved — panel times now show in their timezone.": ["सहेजा गया। अब पैनल साक्षात्कार का समय उम्मीदवार के समय क्षेत्र में दिखेगा।","保存しました。面接日時が候補者のタイムゾーンで表示されるようになりました。"],
     "Saved.": ["सहेजा गया।","保存しました。"],
     "Saved. Thank you.": ["सहेज लिया गया। धन्यवाद।","保存しました。ありがとうございます。"],
     "Saving…": ["सहेजा जा रहा है…","保存中…"],

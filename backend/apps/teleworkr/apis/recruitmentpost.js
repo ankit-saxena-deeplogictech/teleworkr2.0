@@ -5,7 +5,8 @@ const recruitment = require("./recruitment.js");
 
 const OPS = ["panel_slots", "offer_slots", "cancel_slots", "schedule_panel", "reschedule_panel", "panel_outcome"];
 exports.doService = async request => {
-    if (["transition", "scorecard"].includes(request?.op)) return recruitment.doService(request);
+    if (["apply", "update_candidate", "transition", "scorecard"].includes(request?.op))
+        return recruitment.doService(request);
     if (!OPS.includes(request?.op) || !request.org || typeof request.id != "string") return CONSTANTS.FALSE_RESULT;
     try {
         const actor = await spine.getPersonByEmailAsync(request.id.toLowerCase());

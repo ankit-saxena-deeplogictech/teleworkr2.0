@@ -444,20 +444,34 @@ async function _testPanelScheduling(w, requisition) {
         [`lv-k6-${w.stamp}`, w.org_id, w.dave, "EL", leaveDay, leaveDay, 1, 1, "approved",
             Math.floor(Date.now()/1000), Math.floor(Date.now()/1000)]);
 
-    const applied = await recruitment.applyAsync({org_id: w.org_id, actor_person_id: w.carol,
-        requisition_id: requisition.requisition_id, full_name: "Panel Test",
-        email: `panel.${w.stamp}@example.invalid`, timezone: "Asia/Kolkata",
-        availability_notes: "Evenings after 18:30 IST, currently employed"});
+    const post = require(`${TELEWORKR_CONSTANTS.APIDIR}/recruitmentpost.js`);
+    const apply = {op: "apply", org: w.org_id, id: `carol.${w.stamp}@example.invalid`,
+        requisition_id: requisition.requisition_id, full_name: "Panel Test", email: `panel.${w.stamp}@example.invalid`};
+    _check("candidate creation still validates supplied zones", !(await post.doService({...apply, timezone: "Invalid/Zone"})).result);
+    _check("an employee cannot record a candidate for a recruiter",
+        !(await post.doService({...apply, id: `alice.${w.stamp}@example.invalid`, actor_person_id: w.carol})).result);
+    const applied = await post.doService({...apply, timezone: null, availability_notes: null});
     const applicationId = applied.application_id;
+    const details = async () => (await dblayer.getQueryOrThrow(
+        "SELECT timezone, availability_notes FROM candidate WHERE org_id=? AND candidate_id=?",
+        [w.org_id, applied.candidate_id]))[0];
+    const blank = await details();
+    _check("a candidate can be created without a timezone or notes",
+        applied.result && applicationId && blank.timezone === null && blank.availability_notes === null);
+    const edit = {op: "update_candidate", org: w.org_id, id: apply.id, candidate_id: applied.candidate_id};
+    _check("a timezone can be added later", (await post.doService({...edit, timezone: "Asia/Kolkata"})).result &&
+        (await details()).timezone == "Asia/Kolkata");
+    const cleared = await post.doService({...edit, timezone: null, availability_notes: "Evenings"});
+    const after = await details();
+    _check("a timezone can be cleared without losing notes",
+        cleared.result && after.timezone === null && after.availability_notes == "Evenings");
 
     await _checkThrows("an ambiguous timezone abbreviation is refused, even though ICU would accept it",
         _ => recruitment.updateCandidateAsync({org_id: w.org_id, actor_person_id: w.carol,
             candidate_id: applied.candidate_id, timezone: "IST"}));
     await recruitment.updateCandidateAsync({org_id: w.org_id, actor_person_id: w.carol,
         candidate_id: applied.candidate_id, timezone: "Europe/London", availability_notes: "Mornings"});
-    const stored = (await dblayer.getQueryOrThrow(
-        "SELECT timezone, availability_notes FROM candidate WHERE org_id=? AND candidate_id=?",
-        [w.org_id, applied.candidate_id]))[0];
+    const stored = await details();
     _check("the candidate's timezone and availability are recorded on their behalf",
         stored.timezone == "Europe/London" && stored.availability_notes == "Mornings", JSON.stringify(stored));
 

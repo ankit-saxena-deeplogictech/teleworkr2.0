@@ -22,6 +22,7 @@ import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {clientEventId} from "../clientevent.mjs";
+import {safeZone} from "../interview.mjs";
 import {panelsHtml, wirePanels} from "./panels.mjs";
 
 const API = "recruitment", API_CALENDAR = "calendar";
@@ -552,6 +553,21 @@ const _loadHtml = load => `<div class="tr-card">
         `<div class="tr-empty">${trUI("No panels scheduled this week.")}</div>`}
 </div>`;
 
+// Some browsers list aliases such as Asia/Calcutta. Preserve a saved name when editing notes.
+function _candidateZoneOptions(current) {
+    const zones = Intl.supportedValuesOf?.("timeZone") || [
+        "Africa/Johannesburg", "America/Chicago", "America/Los_Angeles", "America/New_York",
+        "America/Sao_Paulo", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Australia/Sydney",
+        "Europe/Berlin", "Europe/London", "Pacific/Auckland"
+    ];
+    const choices = new Set(zones);
+    for (const zone of ["Asia/Kolkata", "Europe/Kyiv", current])
+        if (zone?.includes("/") && safeZone(zone)) choices.add(zone);
+    choices.delete("UTC");
+    return `<option value="">${trUI("Not specified")}</option>` + ["UTC", ...[...choices].sort()].map(zone =>
+        `<option value="${states.esc(zone)}"${zone == current ? " selected" : ""}>${states.esc(zone)}</option>`).join("");
+}
+
 const _addCandidateHtml = _ => `<div class="tr-card">
     <div class="row wrap">
         <label class="tw-field grow">${trUI("Full name")}<input class="inp" required id="rc-cand-name"></label>
@@ -564,7 +580,8 @@ const _addCandidateHtml = _ => `<div class="tr-card">
         </select></label>
     </div>
     <div class="row wrap">
-        <label class="tw-field">${trUI("Timezone")}<input class="inp" data-optional id="rc-cand-tz" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px"></label>
+        <label class="tw-field">${trUI("Timezone")}<select class="inp" data-optional id="rc-cand-tz"
+            style="width:220px">${_candidateZoneOptions()}</select></label>
         <label class="tw-field grow">${trUI("Availability")}<input class="inp" data-optional id="rc-cand-avail" placeholder="${trUI("When they said they can talk")}"></label>
         <button class="btn pri" data-rc="submit-candidate">${trUI("Add")}</button>
     </div>
@@ -575,10 +592,10 @@ function _wireAddCandidate(root) {
         const full_name = root.querySelector("#rc-cand-name").value.trim();
         const email = root.querySelector("#rc-cand-email").value.trim();
         if (!full_name || !email) {states.toast({message: trUI("A candidate needs a name and an email.")}); return;}
-        const result = await _rest("apply", {requisition_id: state.selectedRequisitionId, full_name, email,
+        const result = await _call("recruitmentpost", "apply", {requisition_id: state.selectedRequisitionId, full_name, email,
             phone: root.querySelector("#rc-cand-phone").value.trim(), source: root.querySelector("#rc-cand-source").value,
-            timezone: root.querySelector("#rc-cand-tz").value.trim() || undefined,
-            availability_notes: root.querySelector("#rc-cand-avail").value.trim() || undefined});
+            timezone: root.querySelector("#rc-cand-tz").value || null,
+            availability_notes: root.querySelector("#rc-cand-avail").value.trim() || null});
         if (!result) return;
         states.toast({message: trUI`${full_name} added to the pipeline.`});
         state.addCandidateOpen = false; await _pipeline(root);
@@ -620,8 +637,8 @@ async function _renderDrawer(root, focus=false) {
             trUI("No timezone recorded — panel times show in yours until one is")}${candidate.availability_notes ?
             trUI` · they said “${states.esc(candidate.availability_notes)}”` : ""}</div>
         ${state.canSchedule ? `<div class="row wrap">
-            <label class="tw-field">${trUI("Timezone")}<input class="inp" data-optional data-rc-tz placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px"
-                value="${states.esc(candidate.timezone || "")}"></label>
+            <label class="tw-field">${trUI("Timezone")}<select class="inp" data-optional data-rc-tz
+                style="width:220px">${_candidateZoneOptions(candidate.timezone)}</select></label>
             <label class="tw-field grow">${trUI("Availability")}<input class="inp" data-optional data-rc-avail placeholder="${trUI("When they said they can talk")}"
                 value="${states.esc(candidate.availability_notes || "")}"></label>
             <button class="btn sm" data-rc="save-availability">${trUI("Save")}</button>
@@ -670,11 +687,11 @@ async function _renderDrawer(root, focus=false) {
         state.selectedApplicationId = null; state.reschedulingPanelId = null;
         state.offerComposerOpen = false; holder.innerHTML = "";});
     holder.querySelector("[data-rc=\"save-availability\"]")?.addEventListener("click", async _ => {
-        const result = await _rest("update_candidate", {candidate_id: candidate.candidate_id,
-            timezone: holder.querySelector("[data-rc-tz]").value.trim() || undefined,
-            availability_notes: holder.querySelector("[data-rc-avail]").value.trim() || undefined});
+        const result = await _call("recruitmentpost", "update_candidate", {candidate_id: candidate.candidate_id,
+            timezone: holder.querySelector("[data-rc-tz]").value || null,
+            availability_notes: holder.querySelector("[data-rc-avail]").value.trim() || null});
         if (!result) return;
-        states.toast({message: trUI("Saved — panel times now show in their timezone.")}); _renderDrawer(root);
+        states.toast({message: trUI("Availability saved.")}); _renderDrawer(root);
     });
 
     for (const roundBlock of holder.querySelectorAll("[data-round-actions]")) _wireCurrentRound(roundBlock, root, record);
