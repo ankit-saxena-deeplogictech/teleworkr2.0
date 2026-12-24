@@ -355,6 +355,7 @@ exports.manageListAsync = async function(org_id, actor_person_id) {
         `SELECT v.* FROM survey_pointer p JOIN survey_version v ON v.survey_version_id = p.survey_version_id
             WHERE p.org_id=? ORDER BY v.published_at DESC`, [org_id]);
 
+    const viewer = await _resultsViewerAsync(org_id, actor_person_id);
     const surveys = [];
     for (const version of current) {
         const responded = await _respondedCountAsync(org_id, version);
@@ -362,13 +363,13 @@ exports.manageListAsync = async function(org_id, actor_person_id) {
             (await dblayer.getQueryOrThrow(
                 "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_version_id=?",
                 [org_id, version.survey_version_id]))[0].c;
-        const can_view_results = await _canViewResultsAsync(org_id, actor_person_id, version);
+        const can_view_results = await _canViewResultsAsync(org_id, actor_person_id, version, viewer);
         surveys.push({survey_code: version.survey_code, version: version.version, title: version.title,
             mode: version.mode, status: _status(version), opens_on: version.opens_on,
             closes_on: version.closes_on, owner_person_id: version.owner_person_id,
             is_owner: version.owner_person_id == actor_person_id, invited,
-            owner_response: can_view_results && responded >= COHORT_FLOOR ? version.owner_response : null,
-            responded: responded >= COHORT_FLOOR && (can_view_results || version.owner_person_id == actor_person_id) ? responded : null,
+            owner_response: can_view_results && _floorMet(version, responded) ? version.owner_response : null,
+            ..._resultProgress(version, can_view_results ? responded : null),
             results_visible_to: version.results_visible_to, can_view_results,
             published_at: version.published_at, withdrawn_reason: version.withdrawn_reason || null});
     }
@@ -398,6 +399,7 @@ exports.listForPersonAsync = async function(org_id, person_id, tokens={}) {
             ORDER BY v.published_at DESC`, [org_id]);
     const today = _today();
     const open = [], closed = [];
+    const viewer = await _resultsViewerAsync(org_id, person_id);
     for (const version of rows) {
         if (version.status == "published" && version.opens_on > today) continue;
         const matches = await _personMatchesAsync(org_id, person_id, _json(version.audience));
@@ -414,7 +416,7 @@ exports.listForPersonAsync = async function(org_id, person_id, tokens={}) {
             minutes: version.sections ? Math.ceil(_questionCount(_json(version.sections)) * 0.5) : 0,
             progress, brief: _brief(version), ..._resultsPromise(version),
             results_visible_to: version.results_visible_to,
-            can_view_results: await _canViewResultsAsync(org_id, person_id, version),
+            can_view_results: await _canViewResultsAsync(org_id, person_id, version, viewer),
             status: _status(version), results_published_at: version.results_published_at};
 
         const isOpen = version.status == "published" && version.opens_on <= today && version.closes_on >= today;
@@ -528,26 +530,29 @@ exports.submitSurveyAsync = async function(org_id, person_id, request) {
 /** Historical runs have their own visibility policy. Never substitute the
  * audience, title or permission of the current survey pointer. */
 exports.resultsListAsync = async function(org_id, person_id, code=null) {
+    const viewer = await _resultsViewerAsync(org_id, person_id);
+    if (!viewer.active) return [];
     const versions = await dblayer.getQueryOrThrow(
         `SELECT survey_version_id, survey_code, version, title, mode, status, owner_person_id,
-            closes_on, results_visible_to, results_published_at, audience
+            opens_on, closes_on, results_visible_to, results_published_at, audience, audience_count
             FROM survey_version WHERE org_id=? AND published_at IS NOT NULL
-            AND (status IN ('closed','results_published') OR (status='published' AND closes_on<?))
+            AND (status IN ('closed','results_published') OR (status='published' AND opens_on<=?))
             AND (? IS NULL OR survey_code=?)
-            AND (owner_person_id=? OR (status='results_published' AND results_visible_to='invited'))
-            ORDER BY closes_on DESC, published_at DESC, version DESC`, [org_id, _today(), code, code, person_id]);
+            AND (owner_person_id=? OR ((?=1 OR status='results_published') AND results_visible_to='invited'))
+            ORDER BY closes_on DESC, published_at DESC, version DESC`, [org_id, _today(), code, code, person_id, Number(viewer.hr)]);
     const visible = [];
-    const employment = await spine.employmentAsOfAsync(org_id, person_id);
     for (const run of versions) {
-        if (!await _canViewResultsAsync(org_id, person_id, run, employment)) continue;
+        if (!await _canViewResultsAsync(org_id, person_id, run, viewer)) continue;
         const {survey_code, version, title, mode, closes_on, results_published_at, results_visible_to} = run;
+        const progress = _status(run) == "published" && !code ?
+            _resultProgress(run, await _respondedCountAsync(org_id, run)) : {};
         visible.push({survey_code, version, title, mode, closes_on, results_published_at, results_visible_to,
-            status: _status(run), is_owner: person_id == run.owner_person_id, can_view_results: true});
+            status: _status(run), is_owner: person_id == run.owner_person_id, can_view_results: true, ...progress});
     }
     return visible;
 };
 
-/** Query only an authorized, closed run and its final submitted answers. */
+/** Open runs are aggregate previews. Comments are only released on close. */
 exports.resultsAsync = async function(request) {
     const version = request.version === undefined ? await _pointerVersionAsync(request.org_id, request.survey_code) :
         (await dblayer.getQueryOrThrow(
@@ -556,25 +561,21 @@ exports.resultsAsync = async function(request) {
     if (!version || !await _canViewResultsAsync(request.org_id, request.actor_person_id, version))
         throw new Error("These results are not available to you.");
 
-    const responded = await _respondedCountAsync(request.org_id, version);
-    if (responded < COHORT_FLOOR || (version.audience_count != null && version.audience_count < COHORT_FLOOR))
+    const survey = {survey_code: version.survey_code, title: version.title, version: version.version,
+        mode: version.mode, closes_on: version.closes_on, status: _status(version),
+        results_published_at: version.results_published_at};
+    const live = survey.status == "published";
+    const {responded, events} = await _submittedSnapshotAsync(request.org_id, version);
+    if (!_floorMet(version, responded))
         throw Object.assign(new Error(`Results are hidden below the floor of ${COHORT_FLOOR} respondents.`),
-            {floor_met: false, floor: COHORT_FLOOR});
-
-    // Autosaves, cleared answers and superseded edits are not extra responses.
-    // Keep the same final state used for resume, without returning identity fields.
-    const events = await dblayer.getQueryOrThrow(
-        `SELECT kind, question_id, value FROM (
-            SELECT kind, question_id, value,
-                MAX(kind='submitted') OVER (PARTITION BY person_id, respondent_token) AS submitted,
-                ROW_NUMBER() OVER (PARTITION BY person_id, respondent_token, question_id ORDER BY rowid DESC) AS latest
-            FROM survey_response_event WHERE org_id=? AND survey_version_id=?
-        ) WHERE submitted=1 AND latest=1 AND kind='answer'`,
-        [request.org_id, version.survey_version_id]);
-    const distributions = _distributions(_json(version.sections), events);
+            {floor_met: false, floor: COHORT_FLOOR, survey, has_submissions: _resultProgress(version, responded).has_submissions});
+    // Only confidential invitations form a fixed set with immutable final answers.
+    const groupedPreview = live && (version.mode == "anonymous" ||
+        (version.mode == "confidential" && responded !== version.audience_count));
+    const distributions = _distributions(_json(version.sections), events, groupedPreview);
 
     let freeText = null;
-    if (version.mode == "attributed" && version.owner_person_id == request.actor_person_id) {
+    if (!live && version.mode == "attributed" && version.owner_person_id == request.actor_person_id) {
         const permitted = new Set(distributions.filter(q => q.text_only && !q.suppressed).map(q => q.question_id));
         freeText = events.filter(e => permitted.has(e.question_id))
             .map(e => ({question_id: e.question_id, value: _json(e.value)}));
@@ -590,9 +591,7 @@ exports.resultsAsync = async function(request) {
             [request.org_id, version.survey_version_id]))[0].c;
     const runs = (await exports.resultsListAsync(request.org_id, request.actor_person_id, request.survey_code)).length;
 
-    return {survey: {survey_code: version.survey_code, title: version.title, version: version.version,
-            mode: version.mode, closes_on: version.closes_on, status: _status(version),
-            results_published_at: version.results_published_at},
+    return {survey, grouped_preview: groupedPreview,
         owner_response: version.owner_response || null,
         owner_response_missing: version.status == "results_published" && !version.owner_response,
         distributions, free_text: freeText, floor_met: true,
@@ -823,18 +822,47 @@ async function _writeResponseAsync(org_id, person_id, version, request, write) {
     });
 }
 
-async function _respondedCountAsync(org_id, version) {
+const _floorMet = (version, responded) => responded >= COHORT_FLOOR &&
+    (version.audience_count == null || version.audience_count >= COHORT_FLOOR);
+
+function _resultProgress(version, responded) {
+    const visible = _floorMet(version, responded);
+    // A receipt alone could identify participation in a small anonymous audience.
+    const privateReceipt = !visible && (version.mode == "anonymous" || _status(version) != "published");
+    return {has_submissions: responded == null || privateReceipt ? null : responded > 0,
+        responded: visible ? responded : null};
+}
+
+async function _respondedCountAsync(org_id, version, query=dblayer.getQueryOrThrow) {
     if (version.mode == "anonymous") {
-        const rows = await dblayer.getQueryOrThrow(
+        const rows = await query(
             "SELECT COUNT(DISTINCT respondent_token) AS c FROM survey_response_event WHERE org_id=?"
-                + " AND survey_version_id=? AND kind='submitted'",
-            [org_id, version.survey_version_id]);
+                + " AND survey_code=? AND survey_version_id=? AND kind='submitted'",
+            [org_id, version.survey_code, version.survey_version_id]);
         return rows[0].c;
     }
-    const rows = await dblayer.getQueryOrThrow(
-        "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_version_id=? AND status='responded'",
-        [org_id, version.survey_version_id]);
+    const rows = await query(
+        "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_code=? AND survey_version_id=? AND status='responded'",
+        [org_id, version.survey_code, version.survey_version_id]);
     return rows[0].c;
+}
+
+// Use one snapshot so a simultaneous submission cannot change the distribution
+// between reading the total and selecting each submitted respondent's last edit.
+function _submittedSnapshotAsync(org_id, version) {
+    return dblayer.runInTransactionAsync(async exec => {
+        const responded = await _respondedCountAsync(org_id, version, exec.getQuery);
+        if (!_floorMet(version, responded)) return {responded};
+        const events = await exec.getQuery(
+            `SELECT question_id, value FROM (
+                SELECT kind, question_id, value,
+                    MAX(CASE WHEN kind='submitted' THEN rowid END) OVER (PARTITION BY person_id, respondent_token) AS submitted,
+                    ROW_NUMBER() OVER (PARTITION BY person_id, respondent_token, question_id ORDER BY rowid DESC) AS latest
+                FROM survey_response_event WHERE org_id=? AND survey_code=? AND survey_version_id=?
+            ) WHERE submitted IS NOT NULL AND latest=1 AND kind='answer' ORDER BY submitted`,
+            [org_id, version.survey_code, version.survey_version_id]);
+        return {responded, events};
+    });
 }
 
 async function _insertResponseViaAsync(exec, org_id, person_id, version, spec) {
@@ -894,10 +922,14 @@ function _requiredQuestions(sections) {
 
 // Apply the floor to each optional question too. Skips, drafts and cleared
 // answers cannot turn one person's answer into a five-person distribution.
-function _distributions(sections, events) {
+function _distributions(sections, events, groupedPreview=false) {
     const distributions = [];
     for (const section of sections) for (const question of section.questions) {
         const answers = events.filter(e => e.question_id == question.id);
+        // Do not expose a single confidential/anonymous answer by comparing consecutive previews.
+        // Hold back a full group per question so the final release cannot isolate
+        // a last answer either. Respondents may have skipped individual questions.
+        if (groupedPreview) answers.length = Math.max(0, answers.length - answers.length % COHORT_FLOOR - COHORT_FLOOR);
         const suppressed = answers.length < COHORT_FLOOR;
         const text_only = question.type == "text";
         const counts = [];
@@ -918,19 +950,35 @@ function _distributions(sections, events) {
     return distributions;
 }
 
-async function _canViewResultsAsync(org_id, person_id, version, employment) {
-    if (!["closed", "results_published"].includes(_status(version))) return false;
-    if (employment === undefined) employment = await spine.employmentAsOfAsync(org_id, person_id);
-    if (!["active", "probation", "notice"].includes(employment?.status)) return false;
+async function _resultsViewerAsync(org_id, person_id) {
+    const employment = await spine.employmentAsOfAsync(org_id, person_id);
+    if (!["active", "probation", "notice"].includes(employment?.status)) return {active: false};
+    // Publishing alone (e.g. an admin or a custom role) does not confer HR access.
+    const capability = "survey.publish";
+    const grants = await permissions.activeGrantsAsync(org_id, person_id, {capability});
+    const hr = grants.some(g => g.source_role == "hr" && g.scope_type == "org" && g.effect == "allow") &&
+        (await permissions.checkAsync({org_id, actor_person_id: person_id, capability})).allowed;
+    return {active: true, hr};
+}
+
+async function _canViewResultsAsync(org_id, person_id, version, viewer) {
+    const status = _status(version);
+    if (!["published", "closed", "results_published"].includes(status) ||
+            (status == "published" && version.opens_on > _today())) return false;
+    viewer = viewer || await _resultsViewerAsync(org_id, person_id);
+    if (!viewer.active) return false;
     if (version.owner_person_id == person_id) return true;
-    if (version.status != "results_published" || version.results_visible_to != "invited") return false;
+    if (version.results_visible_to != "invited") return false;
+    if (viewer.hr) return true;
+    if (status != "results_published") return false;
     return version.mode == "anonymous" ? _personMatchesAsync(org_id, person_id, _json(version.audience)) :
         Boolean(await _invitationForAsync(org_id, person_id, version));
 }
 
 function _resultsPromise(version) {
     return {results_publish_on: _promisedResultsOn(version),
-        results_visibility: version.results_visible_to == "owner" ? "Survey owner only" : "Everyone invited to this survey"};
+        results_visibility: version.results_visible_to == "owner" ? "Survey owner only" :
+            "The owner and HR see grouped results. Everyone invited can view results after publication."};
 }
 
 function _brief(version) {
@@ -940,7 +988,9 @@ function _brief(version) {
         minutes: Math.ceil(_questionCount(_json(version.sections)) * 0.5),
         optional: _requiredQuestions(sections).length ? "Questions marked required must be answered before submission. Others can be skipped." :
             "All questions are optional. You can skip any question.",
-        what_happens_next: `Results are published to ${version.results_visible_to == "owner" ? "the survey owner only" : "everyone invited"} by ${_promisedResultsOn(version)}.`,
+        what_happens_next: (version.results_visible_to == "owner" ? "Only the owner can see results. " :
+            "The owner and HR can see grouped results while the survey is open. ") +
+            `Results are published to ${version.results_visible_to == "owner" ? "the survey owner only" : "everyone invited"} by ${_promisedResultsOn(version)}.`,
         reminders: version.mode == "anonymous" ? "None. In anonymous mode nobody knows who to remind." :
             "At most two, both quiet digest rows, never an interrupt."};
 }

@@ -6,7 +6,7 @@
  *  op - survey          - Q3: the questionnaire, mode restated on every page
  *  op - save_answer     - Q3: save as you go; skip is a first-class answer
  *  op - submit          - Q3: named missing count, editability follows the mode
- *  op - results_list    - Q4: closed runs visible to this caller
+ *  op - results_list    - Q4: live and closed runs visible to this caller
  *  op - results         - Q4: aggregate by construction, floor enforced
  *  op - save_draft, request_review, publish, close - Q5 lifecycle
  *  op - save_template   - Q5 reusable questions
@@ -100,7 +100,7 @@ exports.doService = async jsonReq => {
         }
     } catch (err) {
         if (err.floor_met === false) return {...CONSTANTS.FALSE_RESULT, reason: err.message,
-            floor_met: false, floor: err.floor};
+            floor_met: false, floor: err.floor, survey: err.survey, has_submissions: err.has_submissions};
         LOG.error(`Survey operation ${jsonReq.op} failed: ${err}`);
         return {...CONSTANTS.FALSE_RESULT, reason: err.message};
     }

@@ -1,5 +1,12 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Charts update in groups of five. The final group stays private until responses are complete.": ["चार्ट पाँच-पाँच उत्तरों के समूह में अपडेट होते हैं। उत्तर मिलने की प्रक्रिया पूरी होने तक अंतिम समूह निजी रहता है।","グラフは回答5件ごとに更新します。最後のグループは回答の受付が終わるまで非公開です。"],
+    "Waiting for a private group of answers.": ["गोपनीयता बनाए रखने के लिए और उत्तरों की प्रतीक्षा है।","プライバシーを保護できる件数に達するまで非公開です。"],
+    "Responses received": ["जवाब मिले हैं","回答を受け付けました"],
+    "Waiting for responses": ["जवाबों की प्रतीक्षा है","回答待ち"],
+    "Updates automatically every 10 seconds.": ["हर 10 सेकंड में अपने आप अपडेट होता है।","10秒ごとに自動更新します。"],
+    "Written responses are available to the owner after closing.": ["सर्वेक्षण बंद होने के बाद स्वामी लिखित उत्तर देख सकते हैं।","終了後、所有者は自由記述の回答を閲覧できます。"],
+    "HR and everyone invited": ["मानव संसाधन टीम और सभी आमंत्रित लोग","人事担当者と招待された全員"],
     "Availability saved.": ["उपलब्धता सहेजी गई।","対応可能な時間を保存しました。"],
     "Not specified": ["निर्दिष्ट नहीं","未指定"],
     "Could not load leave requests": ["छुट्टी के अनुरोध लोड नहीं हो सके","休暇申請を読み込めませんでした"],

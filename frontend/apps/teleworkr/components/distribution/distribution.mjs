@@ -33,7 +33,8 @@ function refusal({floor}) {
 function question(dist) {
     if (dist.suppressed || dist.text_only) return `<div class="dist">
         <div class="dist-q">${_esc(dist.text)}</div><div class="sm t2">${dist.suppressed ?
-            trUI("Fewer than five answers. Distribution hidden.") : trUI("Written responses") + " · " + dist.responded}</div></div>`;
+            (dist.grouped_preview ? trUI("Waiting for a private group of answers.") : trUI("Fewer than five answers. Distribution hidden.")) :
+            trUI("Written responses") + " · " + dist.responded}</div></div>`;
     const max = Math.max(1, dist.responded);
     return `<div class="dist">
         <div class="dist-q">${_esc(dist.text)}</div>

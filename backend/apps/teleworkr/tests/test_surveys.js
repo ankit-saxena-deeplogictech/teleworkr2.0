@@ -69,6 +69,7 @@ exports.runTestsAsync = async function(argv) {
         await _testManageList(w);
         await _testBuilder(w);
         await _testClosedRuns(w);
+        await _testLiveResults(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  survey tests threw: ${err}\n`); LOG.error(`Survey tests threw: ${err.stack}`);
     } finally {
@@ -282,6 +283,10 @@ async function _testResults(w) {
         question_id: "q1", value: 1, client_event_id: "unsent-answer"});
 
     const checkin = {survey_code: "checkin", version: 1};
+    const preview = await surveys.resultsAsync({...checkin, org_id: w.org_id, actor_person_id: w.carol});
+    _check("a confidential preview leaves a full group for the final release",
+        preview.response_rate.responded == 5 && preview.grouped_preview &&
+        preview.distributions.every(d => d.suppressed && !d.counts.length));
     _check("results publication requires closing the survey", !(await _write(w, "publish_results", checkin)).result);
     _check("an employee cannot close a survey", !(await _write(w, "close", checkin, "alice")).result);
     _check("the owner can close the current publication", (await _write(w, "close", checkin)).result);
@@ -324,6 +329,11 @@ async function _testResults(w) {
         await surveys.saveAnswerAsync(w.org_id, w.frank, {survey_code: "culture", token,
             question_id: "q3", value: "Private comment", client_event_id: `cult-${token}-q3`});
         await surveys.submitSurveyAsync(w.org_id, w.frank, {survey_code: "culture", token});
+        if (token == "t1") {
+            const progress = (await surveys.resultsListAsync(w.org_id, w.carol)).find(s => s.survey_code == "culture");
+            _check("anonymous participation below the floor cannot be inferred from a receipt",
+                progress.has_submissions === null && progress.responded === null);
+        }
     }
     await _write(w, "close", {survey_code: "culture", version: 1});
     const anonResults = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol,
@@ -520,7 +530,13 @@ async function _testClosedRuns(w) {
             value: "Attributed note", client_event_id: "archive-" + who});
         await surveys.submitSurveyAsync(w.org_id, w[who], {survey_code});
     }
-    _check("an active survey is absent from results", !(await visible("carol")).length);
+    const live = await read("carol", 1);
+    _check("the owner sees live summaries without opening attributed comments",
+        (await visible("carol"))[0]?.status == "published" && live.response_rate?.responded == 5 &&
+        live.free_text === null && !JSON.stringify(live).includes("Attributed note"));
+    _check("invited employees and non-owner admins cannot preview results",
+        !(await visible("alice")).length && !(await visible("dave")).length &&
+        !(await read("alice", 1)).result && !(await read("dave", 1)).result);
     await dblayer.runCmdOrThrow("UPDATE survey_version SET opens_on=?,closes_on=? WHERE org_id=? AND survey_code=?",
         [_inDays(-5), _inDays(-1), w.org_id, survey_code]);
     _check("an owner outside the audience sees expired runs while invitees wait",
@@ -546,6 +562,62 @@ async function _testClosedRuns(w) {
             const {response_rate} = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol, survey_code: "culture"});
             return response_rate.invited === null && response_rate.rate === null;
         })());
+}
+
+/** HR can follow another publisher's shared run without joining the audience. */
+async function _testLiveResults(w) {
+    const survey_code = "hr-live";
+    const draft = {org_id: w.org_id, actor_person_id: w.dave, survey_code, title: "Live pulse",
+        mode: "confidential", sections: _sections(), audience: {roles: ["employee", "lead", "admin"]},
+        opens_on: _today(), closes_on: _inDays(5), results_visible_to: "invited"};
+    const hr = (op, version=1) => api.doService({op, survey_code, version, org: w.org_id,
+        id: `carol.${w.stamp}@example.invalid`, actor_person_id: w.dave});
+    const row = async (op, version=1) => (await hr(op)).surveys.find(s =>
+        s.survey_code == survey_code && s.version == version);
+    await surveys.publishSurveyAsync(draft);
+    for (const who of ["alice", "bob", "erin", "frank", "dave"]) {
+        const params = {survey_code, survey_version: 1, token: "live-token-" + who};
+        const saved = await _write(w, "save_answer", {...params, question_id: "q1", value: 4,
+            client_event_id: "live-q1-" + who}, who);
+        if (who == "alice") _check("autosaves alone do not signal a submitted response",
+            (await row("results_list"))?.has_submissions === false);
+        if (who == "dave") {
+            const small = await hr("results");
+            const list = await row("results_list"), board = await row("manage_list");
+            _check("HR sees receipt before the floor without counts or answers",
+                [list, board].every(s => s?.status == "published" && s.has_submissions && s.responded === null) &&
+                small.floor_met === false && small.has_submissions && !("response_rate" in small) &&
+                !("responded" in small) && !("distributions" in small));
+        }
+        _check(`${who}'s answer and submission are accepted for the open version`,
+            saved.result && (await _write(w, "submit", params, who)).submitted);
+    }
+    const live = await hr("results");
+    _check("the fifth submission updates HR results and the management list for this version",
+        (await row("results_list")).responded == 5 && (await row("manage_list")).responded == 5 &&
+        live.survey?.survey_code == survey_code && live.survey.version == 1 && live.response_rate.responded == 5 &&
+        live.distributions[0].counts[3].count == 5 && live.distributions[1].suppressed &&
+        live.free_text === null && !/live-token|person_id|invitation_id/.test(JSON.stringify(live)));
+    _check("when everyone invited has submitted, confidential results are final", live.grouped_preview === false);
+    await _write(w, "close", {survey_code, version: 1}, "dave");
+    await surveys.publishSurveyAsync({...draft, results_visible_to: "owner"});
+    const privateRun = await hr("results", 2);
+    _check("HR can still read the closed run but cannot inspect a new owner-only run",
+        (await hr("results")).response_rate?.responded == 5 && !await row("results_list", 2) &&
+        !privateRun.result && !("has_submissions" in privateRun) && !(await row("manage_list", 2)).can_view_results);
+    await _write(w, "close", {survey_code, version: 2}, "dave");
+    await surveys.publishSurveyAsync({...draft, opens_on: _inDays(1)});
+    const scheduled = await hr("results", 3);
+    _check("scheduled runs have no live results", !await row("results_list", 3) &&
+        !scheduled.result && !("floor_met" in scheduled));
+    await _write(w, "withdraw", {survey_code, version: 3, reason: "Review audience"}, "dave");
+    const withdrawn = await hr("results", 3);
+    _check("withdrawn runs have no live results", (await row("manage_list", 3)).status == "withdrawn" &&
+        !await row("results_list", 3) && !withdrawn.result && !("floor_met" in withdrawn));
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.carol, capability: "survey.publish",
+        scope_type: "org", effect: "deny", granted_by: w.dave});
+    _check("an explicit permission denial revokes HR access to another owner's survey",
+        !await row("results_list") && !(await hr("results")).result);
 }
 
 async function _buildWorld() {
