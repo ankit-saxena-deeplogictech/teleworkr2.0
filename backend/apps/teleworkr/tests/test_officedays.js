@@ -11,6 +11,7 @@ const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const officedays = require(`${TELEWORKR_CONSTANTS.LIBDIR}/officedays.js`);
+const post = require(`${TELEWORKR_CONSTANTS.APIDIR}/officedayspost.js`);
 
 let passed = 0, failed = 0;
 
@@ -168,9 +169,25 @@ async function _testDesks(w) {
     _check("a full day leaves other weekdays available", !full.office.capacity[monday].available &&
         full.office.capacity[full.days[1]].available == 2);
     await _checkThrows("a full desk cannot be booked again", () => book(dave, b));
-    await officedays.cancelDeskAsync(request(other));
-    _check("cancelling restores capacity", (await week(other)).office.capacity[monday].available == 1);
+    const hold = (await week(other)).office.bookings[monday];
+    const cancel = (actor, overrides={}) => post.doService({
+        op: "cancel_desk", id: `${actor == alice ? "alice" : "carol"}.${w.stamp}@example.invalid`, org: org_id,
+        status_date: monday, booking_id: hold.booking_id, desk_id: hold.desk_id, ...overrides});
+    _check("a forged owner cannot cancel another person's booking",
+        !(await cancel(winner, {person_id: other})).result &&
+        !(await week(other)).office.capacity[monday].available);
+    _check("a mismatched desk is refused", !(await cancel(other, {desk_id: a.desk_id})).result);
+    _check("owner can cancel and retry after a lost response", hold.booking_id &&
+        (await cancel(other)).result && (await cancel(other)).result);
+    const cancelled = (await week(other)).office;
+    _check("cancelling clears the booking and restores capacity", !cancelled.bookings[monday] &&
+        cancelled.capacity[monday].available == 1 && cancelled.desks.find(d => d.desk_id == b.desk_id).available.includes(monday));
+    await book(dave, b);
+    _check("another employee can immediately reserve the released desk", (await week(dave)).office.bookings[monday].desk_id == b.desk_id);
+    await officedays.cancelDeskAsync(request(dave));
     await book(other, b);
+    _check("stale cancellation cannot remove a new hold on the same desk", !(await cancel(other)).result &&
+        (await week(other)).office.bookings[monday].booking_id != hold.booking_id && !(await week(other)).office.capacity[monday].available);
     await officedays.setStatusAsync({...request(other), status: "home"});
     const home = await week(other);
     _check("switching to Home frees the desk", home.people[0].statuses[monday].status == "home" &&
@@ -191,6 +208,8 @@ async function _testDesks(w) {
         await book(dave, b, {check_in: true});
         _check("the released desk can be reused with immediate check-in",
             (await week(dave)).office.bookings[monday]?.status == "checked_in");
+        Date.now = () => Date.parse(`${monday}T23:59:00Z`) + 86400000;
+        await _checkThrows("past reservations cannot be cancelled", () => officedays.cancelDeskAsync(request(winner)));
     } finally { Date.now = originalNow; }
 }
 

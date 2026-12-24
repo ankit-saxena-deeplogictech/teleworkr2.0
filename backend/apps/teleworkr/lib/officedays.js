@@ -129,7 +129,7 @@ exports.setStatusAsync = async function(request) {
     });
 };
 
-async function _reservation(request, action) {
+async function _reservation(request, action, {cancelling=false}={}) {
     const {org_id, person_id, status_date} = request;
     const day = _weekday(status_date);
     if (!day || day == 6) throw new Error("Select a weekday.");
@@ -138,11 +138,12 @@ async function _reservation(request, action) {
         const office = await _office(exec, org_id);
         if (!office) throw new Error("No office is configured.");
         if (status_date < office.today) throw new Error("Past bookings cannot be changed.");
-        await _member(exec, org_id, person_id, status_date);
+        // An active colleague may release a reservation beyond a revised end date.
+        if (!cancelling) await _member(exec, org_id, person_id, status_date);
         const [existing] = await exec.getQuery(
-            "SELECT status FROM office_booking WHERE org_id=? AND person_id=? AND status_date=?",
+            "SELECT status,desk_id,booking_id FROM office_booking WHERE org_id=? AND person_id=? AND status_date=?",
             [org_id, person_id, status_date]);
-        const active = existing && existing.status != "released";
+        const active = existing?.status == "released" ? null : existing;
         return action(exec, office, active);
     });
 }
@@ -162,10 +163,10 @@ exports.bookDeskAsync = async function(request) {
             [org_id, status_date, desk_id]);
         if (taken.length) throw new Error("This desk is already booked. Please choose another.");
         await exec.runCmd(
-            `INSERT INTO office_booking (org_id,person_id,status_date,desk_id,status,updated_at)
-                VALUES (?,?,?,?,?,?) ON CONFLICT (org_id,person_id,status_date) DO UPDATE SET
-                    desk_id=excluded.desk_id,status=excluded.status,updated_at=excluded.updated_at`,
-            [org_id, person_id, status_date, desk_id, check_in === true ? "checked_in" : "reserved", _now()]);
+            `INSERT INTO office_booking (org_id,person_id,status_date,desk_id,status,updated_at,booking_id)
+                VALUES (?,?,?,?,?,?,?) ON CONFLICT (org_id,person_id,status_date) DO UPDATE SET
+                    desk_id=excluded.desk_id,status=excluded.status,updated_at=excluded.updated_at,booking_id=excluded.booking_id`,
+            [org_id, person_id, status_date, desk_id, check_in === true ? "checked_in" : "reserved", _now(), randomUUID()]);
         await _setStatus(exec, org_id, person_id, status_date, "office", office.name);
     });
 };
@@ -180,12 +181,20 @@ exports.checkInAsync = async function({org_id, person_id, status_date}) {
     });
 };
 
-exports.cancelDeskAsync = async function({org_id, person_id, status_date}) {
-    return _reservation({org_id, person_id, status_date}, async (exec, office, active) => {
+exports.cancelDeskAsync = async function(request) {
+    const {org_id, person_id, status_date, booking_id, desk_id} = request;
+    return _reservation(request, async (exec, office, active) => {
+        // Older clients send just the date. New clients identify the reservation
+        // they saw, so stale tabs cannot accidentally cancel a replacement.
+        if (booking_id !== undefined) _text(booking_id, "booking ID", 80);
+        if (!active && booking_id) return;
         if (!active) throw new Error("No active booking to cancel.");
+        if ((booking_id !== undefined && booking_id !== active.booking_id) ||
+            (desk_id !== undefined && desk_id !== active.desk_id))
+            throw new Error("Your desk booking changed. Refresh and check your reservation.");
         await exec.runCmd("DELETE FROM office_booking WHERE org_id=? AND person_id=? AND status_date=?",
             [org_id, person_id, status_date]);
-    });
+    }, {cancelling: true});
 };
 
 async function _capacity(exec, org_id, person_id, days) {
@@ -194,13 +203,13 @@ async function _capacity(exec, org_id, person_id, days) {
     const desks = await exec.getQuery(
         "SELECT desk_id,label,facilities FROM office_desk WHERE org_id=? AND active=1 ORDER BY label", [org_id]);
     const reservations = await exec.getQuery(
-        `SELECT person_id,status_date,desk_id,label,status FROM office_booking JOIN office_desk USING (org_id,desk_id)
+        `SELECT person_id,status_date,desk_id,label,status,booking_id FROM office_booking JOIN office_desk USING (org_id,desk_id)
             WHERE org_id=? AND status_date BETWEEN ? AND ?`, [org_id, days[0], days[4]]);
     const bookings = {}, capacity = {};
     const occupied = new Map(days.map(d => [d, new Set()]));
-    for (const {person_id: booker, status_date, desk_id, label, status} of reservations) {
+    for (const {person_id: booker, status_date, desk_id, label, status, booking_id} of reservations) {
         if (status != "released") occupied.get(status_date).add(desk_id);
-        if (booker == person_id) bookings[status_date] = {desk_id, label, status};
+        if (booker == person_id) bookings[status_date] = {desk_id, label, status, booking_id};
     }
     for (const desk of desks) desk.available = days.filter(date => !occupied.get(date).has(desk.desk_id));
     for (const date of days) capacity[date] = {

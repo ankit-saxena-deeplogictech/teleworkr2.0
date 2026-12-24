@@ -1,5 +1,11 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "My desk bookings this week": ["इस सप्ताह मेरी डेस्क बुकिंग","今週の自分の座席予約"],
+    "Release desk": ["डेस्क खाली करें","座席を解放"],
+    "Release this desk?": ["क्या यह डेस्क खाली करें?","この座席を解放しますか？"],
+    "Keep booking": ["बुकिंग बनाए रखें","予約を維持"],
+    "Your work location will stay unchanged.": ["आपका कार्य स्थान नहीं बदलेगा।","勤務場所は変更されません。"],
+    "Desk released.": ["डेस्क खाली कर दी गई।","座席を解放しました。"],
     "Answers by question": ["प्रश्न के अनुसार उत्तर","設問別の回答"],
     "Only the survey owner may read these comments. Each view is logged.": ["केवल सर्वेक्षण स्वामी ये टिप्पणियाँ पढ़ सकते हैं। हर बार देखने का रिकॉर्ड रखा जाता है।","コメントの閲覧はアンケート所有者に限られ、閲覧のたびに記録されます。"],
     "Results hidden for privacy": ["गोपनीयता के लिए परिणाम छिपाए गए हैं","プライバシー保護のため結果は非表示です"],

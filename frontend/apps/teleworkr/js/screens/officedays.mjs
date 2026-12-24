@@ -79,6 +79,22 @@ function _render(root, data) {
     </div>`;
     _wire(root, data);
     _wireDesks(root, data);
+    // Pick up other people's releases without disturbing forms or confirmation dialogs.
+    const page = root.firstElementChild;
+    let refreshing = false;
+    const idle = () => !document.hidden && !page.inert && !state.editingDate &&
+        !page.querySelector("details[open]") && !document.querySelector(".confirm-back");
+    const timer = setInterval(async () => {
+        if (!page.isConnected) return clearInterval(timer);
+        if (refreshing || !idle() || !data.office) return;
+        refreshing = true;
+        try {
+            const latest = await _rest("week_status", {week_start: state.weekStart});
+            if (page.isConnected && idle() && JSON.stringify(latest.office) != JSON.stringify(data.office))
+                _render(root, latest);
+        } catch { /* Keep the last confirmed state until the next poll. */ }
+        finally {refreshing = false;}
+    }, 15000);
 }
 
 function _personRowHtml(person, days) {
@@ -120,6 +136,8 @@ function _deskPanel(data) {
     const date = state.date;
     const capacity = office.capacity[date], mine = office.bookings[date];
     const active = mine && mine.status != "released";
+    const reservations = data.days.filter(d => office.capacity[d].bookable && office.bookings[d] &&
+        office.bookings[d].status != "released");
     return `<div class="tr-card">
         <div class="row wrap"><b>${states.esc(office.name)}</b>
             <span class="sm t2">${states.esc(office.timezone)}${office.release_time ?
@@ -129,11 +147,22 @@ function _deskPanel(data) {
             return `<button class="btn" data-od="date" data-date="${d}" aria-pressed="${date == d}">
                 ${_shortDate(d)}<b>${day.available ? trUI`${day.available} / ${day.total} free` : trUI("At capacity")}</b></button>`;
         }).join("")}</div>
-        ${mine ? `<div class="row wrap od-booking"><b>${trUI`Desk ${states.esc(mine.label)}`}</b>
-            ${mine.status == "released" ? trUI("Automatically released") : mine.status == "checked_in" ? trUI("Checked in") : trUI("Reserved")}
-            ${active && capacity.bookable ? `
-                ${capacity.can_check_in && mine.status == "reserved" ? `<button class="btn pri" data-od="check_in">${trUI("Check in")}</button>` : ""}
-                <button class="btn" data-od="cancel_desk">${trUI("Cancel booking")}</button>` : ""}</div>` : ""}
+        ${reservations.length ? `<div><div class="up t3">${trUI("My desk bookings this week")}</div>
+            ${reservations.map(d => {
+                const booking = office.bookings[d];
+                return `<div class="row wrap od-booking">
+                    <b>${_shortDate(d)} · ${trUI`Desk ${states.esc(booking.label)}`}</b>
+                    <span class="grow">${booking.status == "checked_in" ? trUI("Checked in") : trUI("Reserved")}</span>
+                    ${office.capacity[d].can_check_in && booking.status == "reserved" ?
+                        `<button class="btn pri" data-od="check_in" data-date="${d}">${trUI("Check in")}</button>` : ""}
+                    <button class="btn" data-od="cancel_desk" data-date="${d}">${booking.status == "checked_in" ?
+                        trUI("Release desk") : trUI("Cancel booking")}</button>
+                </div>`;
+            }).join("")}</div>` : ""}
+        ${mine && !reservations.includes(date) ? `<div class="row wrap od-booking">
+            <b>${trUI`Desk ${states.esc(mine.label)}`}</b>
+            ${mine.status == "released" ? trUI("Automatically released") : mine.status == "checked_in" ?
+                trUI("Checked in") : trUI("Reserved")}</div>` : ""}
         <div class="row wrap"><strong class="sm">${trUI`${_shortDate(date)} · Desks`}</strong>
             <span class="sm t2">${!capacity.bookable ? trUI("Past date") : !capacity.available ?
                 trUI("Office at capacity") : capacity.requires_check_in ? trUI("Book only if you are at the office now.") :
@@ -214,8 +243,21 @@ function _wireDesks(root, data) {
         _render(root, data);
     };
     for (const button of root.querySelectorAll('[data-od="book_desk"],[data-od="cancel_desk"],[data-od="check_in"]'))
-        button.onclick = () => _save(root, button.dataset.od, {status_date: state.date, desk_id: button.dataset.id,
-            check_in: data.office.capacity[state.date].requires_check_in});
+        button.onclick = async () => {
+            const date = button.dataset.date || state.date, op = button.dataset.od;
+            const booking = data.office.bookings[date];
+            if (op == "cancel_desk") {
+                if (!await states.confirmAction({title: trUI("Release this desk?"),
+                    body: [booking.label, _shortDate(date), data.office.name].join(" · "),
+                    collateral: [trUI("Your work location will stay unchanged.")],
+                    confirmLabel: trUI("Release desk"), cancelLabel: trUI("Keep booking")})) return;
+                if (!button.isConnected) return;
+            }
+            state.date = date;
+            await _save(root, op, {status_date: date, desk_id: button.dataset.id || booking?.desk_id,
+                booking_id: op == "cancel_desk" ? booking.booking_id : undefined,
+                check_in: data.office.capacity[date].requires_check_in});
+        };
 }
 
 async function _save(root, op, payload) {
@@ -225,7 +267,8 @@ async function _save(root, op, payload) {
     try {
         await _rest(op, payload);
         if (!screen.isConnected) return;
-        states.toast({message: op == "configure_office" ? trUI("Office saved.") : trUI("Saved.")});
+        states.toast({message: op == "configure_office" ? trUI("Office saved.") :
+            op == "cancel_desk" ? trUI("Desk released.") : trUI("Saved.")});
         state.editingDate = null;
         await _view();
     } catch (err) {
@@ -241,7 +284,7 @@ async function _save(root, op, payload) {
             return;
         }
         states.toast({message: err.message, ms: 8000});
-        if (op == "book_desk" || op == "check_in") await _view();
+        if (["book_desk", "check_in", "cancel_desk"].includes(op)) await _view();
     }
 }
 
