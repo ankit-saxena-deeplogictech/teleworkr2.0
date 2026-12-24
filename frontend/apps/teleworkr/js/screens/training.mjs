@@ -33,13 +33,15 @@ let state = null;
 
 /**
  * Renders the screen. The hash decides the entry view, so the shell's
- * `#trainingtrack` surface lands on the tracking board directly.
+ * `#trainingtrack` surface opens the first permitted assignment or tracking view.
  * @param {HTMLElement} root
  */
 export async function render(root) {
     const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
-    state = {root, filter: "all", search: "", tab: window.location.hash == "#trainingtrack" ? "track" : "catalogue",
-        canTrack: caps.includes("training.track"), canPublish: caps.includes("training.publish"),
+    const canAssign = caps.includes("training.assign"), canTrack = caps.includes("training.track");
+    const board = canAssign ? "assign" : canTrack ? "track" : "catalogue";
+    state = {root, filter: "all", search: "", tab: window.location.hash == "#trainingtrack" ? board : "catalogue",
+        canAssign, canTrack, canPublish: caps.includes("training.publish"),
         course: null, player: null, ticker: null, draft: null};
     await _view();
 }
@@ -48,7 +50,8 @@ async function _view() {
     clearInterval(state.ticker);
     const root = state.root;
     const tabs = [["catalogue", trUI("Courses")], ["certificates", trUI("My certificates")],
-        ...(state.canTrack ? [["track", trUI("Assign & track")]] : []),
+        ...(state.canAssign ? [["assign", trUI("Assign courses")]] : []),
+        ...(state.canTrack ? [["track", trUI("Track progress")]] : []),
         ...(state.canPublish ? [["courses", trUI("Manage courses")]] : [])];
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">${tabs.map(([id, label]) =>
@@ -65,6 +68,7 @@ async function _view() {
         if (state.course && state.player) return await _player(view);
         if (state.course) return await _courseDetail(view, state.course);
         if (state.tab == "certificates") return await _certificates(view);
+        if (state.tab == "assign") return await _assign(view);
         if (state.tab == "track") return await _track(view);
         if (state.tab == "courses") return await _courses(view);
         return await _catalogue(view);
@@ -414,6 +418,98 @@ async function _export() {
 // P6 — assign & track: completion status only, by name, and only that
 // ---------------------------------------------------------------------------
 
+async function _assign(root) {
+    root.innerHTML = states.loading({rows: 3});
+    const data = await _rest("assignment_options");
+    if (!root.isConnected) return;
+    if (!Array.isArray(data?.courses) || !Array.isArray(data.people) || !Array.isArray(data.groups))
+        throw new Error(trUI("Could not load course assignments. Try again."));
+    const {courses, people, groups} = data;
+    if (!courses.length || !people.length) {
+        root.innerHTML = `<div class="tr-empty">${!courses.length ? trUI("No courses published yet.") :
+            trUI("No employees are available in your assignment scope.")}</div>`;
+        return;
+    }
+    const roleLabels = new Map([["admin", trUI("Org admin")], ["hr", trUI("HR")], ["lead", trUI("Team lead")],
+        ["employee", trUI("Employee")], ["guest", trUI("Guest")]]);
+    const groupLabel = group => group.key == "all" ? trUI("All employees") : group.key == "managers" ?
+        trUI("Managers") : roleLabels.get(group.label) || group.label;
+    const option = (value, label) => `<option value="${states.esc(value)}">${states.esc(label)}</option>`;
+    root.innerHTML = `<form class="tr-card tr-assignment">
+        <h2>${trUI("Assign courses")}</h2>
+        <div class="sm t2">${trUI("Employees will see the course under Required of you, with the due date and your reason.")}</div>
+        <div class="row wrap">
+            <label class="tw-field">${trUI("Course")}
+                <select class="inp" required id="tr-assign-course">
+                    ${option("", trUI("Select a course"))}
+                    ${courses.map(c => option(c.course_code, `${c.title} · ${c.course_code}`)).join("")}
+                </select></label>
+            <label class="tw-field">${trUI("Due date")}
+                <input class="inp" required id="tr-assign-due" type="date" min="${new Date().toISOString().slice(0, 10)}"></label>
+        </div>
+        <div class="row wrap">
+            <label class="tw-field" ${groups.length ? "" : "hidden"}>${trUI("Assign to")}
+                <select class="inp" required id="tr-assign-audience">
+                    ${option("person", trUI("One employee"))}
+                    ${groups.length ? option("group", trUI("Employee group")) : ""}
+                </select></label>
+            <label class="tw-field">${trUI("Employee")}
+                <select class="inp" required id="tr-assign-person">
+                    ${option("", trUI("Select an employee"))}
+                    ${people.map(p => option(p.person_id, [p.display_name, p.email].filter(Boolean).join(" · "))).join("")}
+                </select></label>
+            <label class="tw-field" hidden>${trUI("Employee group")}
+                <select class="inp" required disabled id="tr-assign-group">
+                    ${option("", trUI("Select a group"))}
+                    ${groups.map(g => option(g.key, `${groupLabel(g)} · ${g.count}`)).join("")}
+                </select></label>
+        </div>
+        <label class="tw-field">${trUI("Reason, shown to them")}
+            <input class="inp" required maxlength="500" pattern=".*\\S.*" id="tr-assign-reason"></label>
+        <div class="row wrap">
+            <button class="btn pri" type="submit" data-tr="assign">${trUI("Assign")}</button>
+            <span class="sm" data-tr-result role="status"></span>
+        </div>
+    </form>`;
+
+    const form = root.querySelector("form"), result = root.querySelector("[data-tr-result]");
+    const input = key => form.querySelector("#tr-assign-" + key);
+    const audience = input("audience"), person = input("person"), group = input("group");
+    audience.onchange = () => {
+        person.closest("label").hidden = person.disabled = audience.value == "group";
+        group.closest("label").hidden = group.disabled = audience.value != "group";
+    };
+    form.oninput = () => {result.textContent = "";};
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (form.inert) return;
+        const course = input("course"), due = input("due").value;
+        const request = {course_code: course.value, due_date: due, reason: input("reason").value.trim()};
+        form.inert = true;
+        try {
+            if (audience.value == "group") {
+                const target = groups.find(g => g.key == group.value);
+                if (!target || !await states.confirmAction({title: trUI("Assign this course to the group?"),
+                    body: course.selectedOptions[0].text, collateral: [`${groupLabel(target)} · ${target.count}`,
+                        `${trUI("Due date")} · ${due}`, trUI("Existing assignments and completed courses will be skipped.")],
+                    confirmLabel: trUI("Assign")}) || !form.isConnected) return;
+                request.group = target.key;
+                request.expected_count = target.count;
+            } else request.subject_person_id = person.value;
+            result.textContent = trUI("Assigning course…");
+            const response = await _rest("assign_audience", request);
+            if (!form.isConnected) return;
+            if (!response?.result || !Number.isInteger(response.assigned) || !Number.isInteger(response.skipped)) {
+                result.textContent = trUI(response?.reason) || trUI("Could not confirm the assignment. Try again.");
+                return;
+            }
+            result.textContent = trUI`New assignments · ${response.assigned} | Already assigned or completed · ${response.skipped}`;
+        } finally {
+            form.inert = false;
+        }
+    };
+}
+
 async function _track(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 4})}</div>`;
     const board = await _rest("track");
@@ -443,32 +539,7 @@ async function _track(root) {
                 <div class="tr-track-row"><span class="grow"><b>${states.esc(row.name)}</b> · ${states.esc(row.course_code)}</span>
                     <span class="sm warn">${trUI`in ${row.days_left} days`}</span></div>`).join("") :
                 `<div class="tr-empty">${trUI("Nothing expiring soon.")}</div>`}
-        </div>
-        <div class="tr-card">
-            <div class="up t3">${trUI("Assign — the exception, not the rule")}</div>
-            <p class="sm t2">${trUI("Rule-based assignment lands with the day-one checklist. A manual\n                assignment carries a reason the person can see.")}</p>
-            <div class="row wrap" style="margin-top:10px">
-                <label class="tw-field">${trUI("Course code")}
-                    <input class="inp" required id="tr-assign-course" placeholder="${trUI("course code")}" style="width:130px"></label>
-                <label class="tw-field">${trUI("Person id")}
-                    <input class="inp" required id="tr-assign-person" placeholder="${trUI("person id")}" style="width:200px"></label>
-                <label class="tw-field">${trUI("Due date")}
-                    <input class="inp" required id="tr-assign-due" type="date" style="width:150px"></label>
-                <label class="tw-field grow">${trUI("Reason, shown to them")}
-                    <input class="inp" required id="tr-assign-reason" placeholder="${trUI("reason — shown to the person")}" style="min-width:220px"></label>
-                <button class="btn pri" data-tr="assign">${trUI("Assign")}</button>
-            </div>
         </div>`;
-
-    root.querySelector("[data-tr=\"assign\"]").addEventListener("click", async _ => {
-        const due = root.querySelector("#tr-assign-due").value;
-        const reason = root.querySelector("#tr-assign-reason").value.trim();
-        if (!due || !reason) {states.toast({message: trUI("A due date and a visible reason are required.")}); return;}
-        const assigned = await _rest("assign", {course_code: root.querySelector("#tr-assign-course").value.trim(),
-            subject_person_id: root.querySelector("#tr-assign-person").value.trim(),
-            due_date: due, reason});
-        if (assigned) {states.toast({message: trUI("Assigned. The reason is visible to the person.")}); _track(root);}
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -805,15 +876,16 @@ async function _rest(op, extra={}) {
     let response;
     try {
         const url = `${APP_CONSTANTS.API_PATH}/${API_TRAINING}`, req = {op, ..._me(), ...extra};
-        if (["publish", "start_module", "save_attempt", "save_progress", "complete_module", "pass_course"].includes(op))
+        if (["assign_audience", "publish", "start_module", "save_attempt", "save_progress", "complete_module", "pass_course"].includes(op))
             response = await apiman.rest({url: url + "post", type: "POST", req,
                 sendToken: true, sendErrResp: true, timeout: 30000});
-        else if (["catalogue", "edit_course", "manage_list"].includes(op))
+        else if (["assignment_options", "catalogue", "edit_course", "manage_list"].includes(op))
             response = await apiman.rest({url, type: "GET", req, sendToken: true, sendErrResp: true, timeout: 20000});
         else response = await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`Training op ${op} failed: ${err}`);}
-    // The catalogue has its own retry panel. A separate toast survives a successful retry.
-    if (op === "catalogue" && !response?.result) return null;
+    // These views render inline errors so a stale toast cannot survive a successful retry.
+    if (op == "assign_audience") return response;
+    if (["assignment_options", "catalogue"].includes(op) && !response?.result) return null;
     if (!response?.result) {states.toast({message: response?.reason || trUI("The training service did not respond."), ms: 8000}); return null;}
     return response;
 }

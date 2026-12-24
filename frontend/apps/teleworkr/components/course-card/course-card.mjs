@@ -55,7 +55,8 @@ function card(row) {
     </div>`;
 }
 
-const required = card;
+// A catalogue course can be optional generally and required for this learner.
+const required = row => card(row.kind == "optional" ? {...row, kind: "required"} : row);
 
 function recommended(row) {
     return card({...row, modules_total: row.modules_total ?? row.modules,

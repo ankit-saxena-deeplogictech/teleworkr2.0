@@ -112,7 +112,7 @@ const SURFACES = Object.freeze({
     // The other side of the same two modules — assign & track (P6) and build &
     // publish (Q5) — reached by the capability, never by a role fork.
     trainingtrack: {console: "Admin", label: "Training — assign & track", screen: "P6", order: 150, classification: CLASS.EXCLUSIVE,
-        capability: "training.track"},
+        any_of: ["training.assign", "training.track"]},
     surveybuild:   {console: "Admin", label: "Surveys — build & publish", screen: "Q5", order: 160, classification: CLASS.EXCLUSIVE,
         capability: "survey.publish"},
 

@@ -206,6 +206,99 @@ exports.assignCourseAsync = async function(request) {
         }});
 }
 
+// Resolve recipients again inside the write transaction. The client only chooses
+// a person or a group key, never the list of people to receive a bulk assignment.
+async function _audience(org_id, actor_person_id, exec) {
+    const asOf = _today();
+    const grants = await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "training.assign", asOf}, exec);
+    const has = (scope, effect) => grants.some(g => g.scope_type == scope && g.effect == effect);
+    const orgWide = has("org", "allow");
+    const reports = !has("direct_reports", "deny") && (orgWide || has("direct_reports", "allow"));
+    if (has("org", "deny") || (!orgWide && !reports)) throw new Error("You cannot assign courses.");
+
+    const roster = await exec.getQuery(`SELECT p.person_id, p.display_name, p.email, e.manager_person_id
+        FROM employment e JOIN person p ON p.person_id=e.person_id
+        WHERE e.org_id=? AND e.status IN ('active','probation','notice') AND e.valid_from<=?
+            AND (e.valid_to IS NULL OR e.valid_to>?) ORDER BY p.display_name, p.email`, [org_id, asOf, asOf]);
+    if (!roster.some(p => p.person_id == actor_person_id)) throw new Error("Current employment is required.");
+    const people = new Map();
+    for (const {manager_person_id, ...person} of roster)
+        if (manager_person_id == actor_person_id ? reports : orgWide) people.set(person.person_id, person);
+    const groups = new Map();
+    if (orgWide) {
+        const add = (key, label, id) => {
+            if (!people.has(id)) return;
+            if (!groups.has(key)) groups.set(key, {key, label, ids: new Set()});
+            groups.get(key).ids.add(id);
+        };
+        for (const person of roster) add("all", "All employees", person.person_id);
+        for (const person of roster) add("managers", "Managers", person.manager_person_id);
+        const roles = await exec.getQuery(`SELECT DISTINCT g.person_id, g.source_role FROM capability_grant g
+            WHERE g.org_id=? AND g.source_role IS NOT NULL AND g.effect='allow' AND g.revoked_at IS NULL
+            AND g.valid_from<=? AND (g.valid_to IS NULL OR g.valid_to>?)
+            AND NOT EXISTS (SELECT 1 FROM capability_grant d WHERE d.org_id=g.org_id AND d.person_id=g.person_id
+                AND d.capability=g.capability AND d.scope_type='org' AND d.effect='deny' AND d.revoked_at IS NULL
+                AND d.valid_from<=? AND (d.valid_to IS NULL OR d.valid_to>?))
+            ORDER BY g.source_role`, [org_id, asOf, asOf, asOf, asOf]);
+        for (const row of roles) add("role:" + row.source_role, row.source_role, row.person_id);
+    }
+    return {people, groups};
+}
+
+exports.assignmentOptionsAsync = async function(org_id, actor_person_id) {
+    return dblayer.runInTransactionAsync(async exec => {
+        const {people, groups} = await _audience(org_id, actor_person_id, exec);
+        const courses = await exec.getQuery(`SELECT v.course_code, v.title, v.kind FROM course_pointer p
+            JOIN course_version v ON v.org_id=p.org_id AND v.course_version_id=p.course_version_id
+            WHERE p.org_id=? AND v.status='published' ORDER BY v.title`, [org_id]);
+        return {courses, people: [...people.values()],
+            groups: [...groups.values()].map(({key, label, ids}) => ({key, label, count: ids.size}))};
+    });
+};
+
+exports.assignAudienceAsync = async function(request) {
+    const {org_id, actor_person_id, subject_person_id, group, course_code, due_date, expected_count} = request;
+    const reason = typeof request.reason == "string" && request.reason.trim();
+    if (!reason || reason.length > 500) throw new Error("Enter a reason of up to 500 characters.");
+    _assertISODate(due_date, "due_date");
+    if (!Number.isFinite(Date.parse(due_date)) || new Date(due_date).toISOString().slice(0, 10) != due_date || due_date < _today())
+        throw new Error("Choose a valid due date today or later.");
+    if (Boolean(subject_person_id) == Boolean(group) || typeof (group || subject_person_id) != "string")
+        throw new Error("Select one employee or one group.");
+    if (typeof course_code != "string" || !course_code) throw new Error("Select a published course.");
+
+    return audit.performAsync({org_id, actor_person_id, capability: "training.assign", subject_person_id, reason,
+        audit: {action: "training.assignment_requested", object_type: "course_assignment", object_ref: course_code,
+            detail: {group, due_date}},
+        action: async exec => {
+            const {people, groups} = await _audience(org_id, actor_person_id, exec);
+            const ids = group ? groups.get(group)?.ids : people.has(subject_person_id) ? new Set([subject_person_id]) : null;
+            if (!ids?.size) throw new Error("This audience is unavailable or outside your scope.");
+            if (group && ids.size !== expected_count) throw new Error("The audience changed. Refresh and review the recipients.");
+            const pointer = await _pointerAsync(exec, org_id, course_code);
+            if (!pointer) throw new Error("Select a published course.");
+            const effective = await permissions.effectivePermissionsAsync(org_id, actor_person_id, _today(), exec);
+            const completed = new Set((await exec.getQuery(`SELECT person_id FROM course_assignment WHERE org_id=?
+                AND course_version_id=? AND status='completed'`, [org_id, pointer.course_version_id])).map(r => r.person_id));
+            let assigned = 0;
+            for (const person_id of ids) {
+                const live = await _liveAssignmentViaAsync(exec, org_id, person_id, course_code);
+                if (completed.has(person_id) || (live && live.reason != "self_enrolled")) continue;
+                // Promote an optional enrolment in place so the pinned version and draft survive.
+                if (live) await exec.runCmd(`UPDATE course_assignment SET reason='manual', source_rule=?, due_date=?,
+                    assigned_by=?, assigned_at=? WHERE assignment_id=?`, [reason, due_date, actor_person_id, _now(), live.assignment_id]);
+                else await exec.runCmd(`INSERT INTO course_assignment (assignment_id, org_id, person_id, course_code,
+                    due_date, reason, source_rule, assigned_by, assigned_at, status) VALUES (?,?,?,?,?,'manual',?,?,?,'assigned')`,
+                    [_uuid(), org_id, person_id, course_code, due_date, reason, actor_person_id, _now()]);
+                await audit.insertEntryViaAsync(exec, {org_id, actor_person_id, subject_person_id: person_id, reason,
+                    action: "training.assigned", object_type: "course_assignment", object_ref: course_code,
+                    detail: {due_date, group}}, effective);
+                assigned++;
+            }
+            return {assigned, skipped: ids.size - assigned};
+        }});
+};
+
 /**
  * The management list — every course the org has published, current version
  * only, with the count of live assignments an owner needs before deciding to

@@ -76,6 +76,10 @@ exports.doService = async jsonReq => {
                     actor_person_id: actor.person_id});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
+            case "assignment_options": {
+                const options = await training.assignmentOptionsAsync(jsonReq.org, actor.person_id);
+                return {...CONSTANTS.TRUE_RESULT, ...options};
+            }
             case "assign": {
                 const result = await training.assignCourseAsync({
                     org_id: jsonReq.org, actor_person_id: actor.person_id,
@@ -118,7 +122,7 @@ const _actorAsync = async jsonReq => {
 }
 
 const OPS = ["verify", "catalogue", "course", "start_module", "save_attempt", "complete_module",
-    "pass_course", "certificates", "export_record", "track", "assign", "publish", "manage_list", "edit_course"];
+    "pass_course", "certificates", "export_record", "track", "assignment_options", "assign", "publish", "manage_list", "edit_course"];
 
 const validateRequest = jsonReq => jsonReq && OPS.includes(jsonReq.op) &&
     (jsonReq.op == "verify" ? jsonReq.code : jsonReq.id && jsonReq.org);

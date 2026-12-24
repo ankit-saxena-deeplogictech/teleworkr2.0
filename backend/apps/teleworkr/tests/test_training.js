@@ -64,6 +64,7 @@ exports.runTestsAsync = async function(argv) {
         await _testCatalogueProgress(w);
         await _testCheckpoint(w);
         await _testCourseEditor(w);
+        await _testAssignmentAudience(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  training tests threw: ${err}\n`); LOG.error(`Training tests threw: ${err.stack}`);
     } finally {
@@ -541,6 +542,74 @@ async function _testCourseEditor(w) {
         ["invalid reissue days", {reissue_days: 0}], ["invalid mode", {mode: "replace"}]
     ]) await _checkThrows(label, _ => training.publishCourseAsync({...draft, org_id: w.org_id,
         actor_person_id: w.carol, course_code: "invalid-course", ...changes}));
+}
+
+/** P6 resolves each audience on the server, including on retries. */
+async function _testAssignmentAudience(w) {
+    const post = require(`${TELEWORKR_CONSTANTS.APIDIR}/trainingpost.js`);
+    const actor = who => ({org: w.org_id, id: `${who}.${w.stamp}@example.invalid`});
+    const options = who => trainingapi.doService({...actor(who), op: "assignment_options"});
+    const course_code = "onboarding", reason = "Complete before handling customer records", due_date = _inDays(7);
+    const assign = (who, target) => post.doService({...actor(who), op: "assign_audience",
+        course_code, reason, due_date, ...target});
+    const course = {org_id: w.org_id, actor_person_id: w.carol, course_code, kind: "optional",
+        title: "Onboarding", modules: [{id: "intro", title: "Introduction", minutes: 5}]};
+    const first = await training.publishCourseAsync(course);
+    const lead = await options("bob"), admin = await options("dave"), hr = await options("carol");
+    const employees = {group: "role:employee", expected_count: 2};
+    _check("assignment options expose published titles and current group sizes to HR and admins",
+        [hr, admin].every(board => board.result && board.courses.some(c => c.course_code == course_code &&
+            c.title == course.title && !("modules" in c)) && board.people.length == 5 &&
+            board.groups.some(g => g.key == "managers" && g.count == 1) &&
+            board.groups.some(g => g.key == employees.group && g.count == 2)));
+    _check("a lead's picker contains only direct reports and no groups",
+        lead.result && !lead.groups.length && lead.people.map(p => p.person_id).sort().join() == [w.alice, w.erin].sort().join());
+    _check("employees cannot enumerate or assign, and leads cannot expand their scope",
+        !(await options("alice")).result && !(await assign("alice", {subject_person_id: w.erin})).result &&
+        !(await assign("bob", {subject_person_id: w.carol})).result && !(await assign("bob", employees)).result);
+    _check("invalid recipients, stale groups and invalid reasons or dates fail before writing",
+        !(await assign("carol", {subject_person_id: "outside"})).result &&
+        !(await assign("carol", {...employees, expected_count: 1})).result &&
+        !(await assign("carol", {...employees, reason: " "})).result &&
+        !(await assign("carol", {...employees, due_date: "2099-02-30"})).result &&
+        !(await assign("carol", {...employees, due_date: _inDays(-1)})).result &&
+        !(await dblayer.getQueryOrThrow("SELECT 1 FROM course_assignment WHERE org_id=? AND course_code=?",
+            [w.org_id, course_code])).length);
+
+    await training.startModuleAsync(w.org_id, w.alice, course_code, "intro");
+    await training.publishCourseAsync({...course, mode: "version", invalidates: "minor",
+        base_version_id: first.course_version_id, title: "Revised onboarding"});
+    const result = await assign("carol", employees), replay = await assign("carol", employees);
+    _check("role assignment is deduplicated by recipient and safe to retry",
+        result.result && result.assigned == 2 && replay.result && replay.assigned == 0 && replay.skipped == 2);
+    const alice = await training.catalogueForPersonAsync(w.org_id, w.alice);
+    const assigned = alice.required.find(c => c.course_code == course_code);
+    _check("promoting self-enrolment preserves the started version and displays the assignment reason",
+        assigned?.version == 1 && assigned.state == "in_progress" && assigned.source_rule == reason &&
+        assigned.due_date == due_date && !alice.recommended.some(c => c.course_code == course_code));
+    const audit = await dblayer.getQueryOrThrow(`SELECT subject_person_id FROM audit_event WHERE org_id=?
+        AND actor_person_id=? AND action='training.assigned' AND object_ref=? AND subject_person_id IS NOT NULL`,
+        [w.org_id, w.carol, course_code]);
+    _check("HR assignment writes one audit entry per recipient", audit.map(r => r.subject_person_id).sort().join() ==
+        [w.alice, w.erin].sort().join());
+    const managers = await assign("dave", {group: "managers", expected_count: 1});
+    _check("the admin can target employees who manage current reports",
+        managers.assigned == 1 && (await training.catalogueForPersonAsync(w.org_id, w.bob)).required
+            .some(c => c.course_code == course_code));
+    _check("a lead can assign another course to one report",
+        (await assign("bob", {subject_person_id: w.erin, course_code: "facilitation"})).assigned == 1);
+    await training.startModuleAsync(w.org_id, w.erin, course_code, "intro");
+    await training.completeModuleAsync(w.org_id, w.erin, {course_code, module_id: "intro",
+        elapsed_seconds: 15, client_event_id: "onboarding-complete"});
+    await training.passCourseAsync(w.org_id, w.erin, course_code);
+    const all = await assign("dave", {group: "all", expected_count: 5});
+    _check("assigning to everyone skips existing obligations and the completed current version",
+        all.assigned == 2 && all.skipped == 3 && !(await training.catalogueForPersonAsync(w.org_id, w.erin))
+            .required.some(c => c.course_code == course_code));
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.dave, capability: "training.assign",
+        scope_type: "org", effect: "deny", granted_by: w.carol});
+    _check("an explicit deny still overrides admin role grants after the form was opened",
+        !(await options("dave")).result && !(await assign("dave", {...employees, course_code: "editor-test"})).result);
 }
 
 async function _buildWorld() {
