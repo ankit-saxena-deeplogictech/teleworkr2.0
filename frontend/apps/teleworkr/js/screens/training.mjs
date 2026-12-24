@@ -47,12 +47,12 @@ export async function render(root) {
 async function _view() {
     clearInterval(state.ticker);
     const root = state.root;
-    const tabs = [["catalogue", trUI("Training")], ["certificates", trUI("My certificates")],
+    const tabs = [["catalogue", trUI("Courses")], ["certificates", trUI("My certificates")],
         ...(state.canTrack ? [["track", trUI("Assign & track")]] : []),
-        ...(state.canPublish ? [["courses", trUI("Courses")]] : [])];
+        ...(state.canPublish ? [["courses", trUI("Manage courses")]] : [])];
     root.innerHTML = `<div class="page tr">
         <div class="tr-tabs">${tabs.map(([id, label]) =>
-            `<button class="tr-tab${state.tab == id ? " on" : ""}" data-tr="tab" data-tab="${id}">${label}</button>`).join("")}
+            `<button class="tr-tab${state.tab == id ? " on" : ""}" data-tr="tab" data-tab="${id}" aria-pressed="${state.tab == id}">${label}</button>`).join("")}
         </div>
         <div class="tr-view" id="tr-view"></div>
     </div>`;
@@ -116,7 +116,7 @@ async function _catalogue(root) {
         clear.hidden = !query && state.filter == "all";
         const band = (key, title, empty) => {
             if (state.filter != "all" && state.filter != key) return "";
-            const items = response[key].filter(course => normalize(course.title).includes(query));
+            const items = response[key].filter(course => normalize(course.title).includes(query) || normalize(course.course_code || "").includes(query));
             return `<section class="tr-band" data-band="${key}">
                 <div class="tr-band-title"><span class="code">${title}</span>
                     <span class="sm t2">${items.length}</span></div>
@@ -147,7 +147,7 @@ async function _courseDetail(root, code) {
     const startedSomething = response.modules.some(module => module.state != "not_started");
 
     root.innerHTML = `
-        <button class="tr-back" data-tr="back">${trUI("← Training")}</button>
+        <button class="tr-back" data-tr="back">${trUI("← Courses")}</button>
         <div class="tr-card">
             <div class="tr-card-top">
                 <div class="grow"><h2>${states.esc(course.title)}</h2>

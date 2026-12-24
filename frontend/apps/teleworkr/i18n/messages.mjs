@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Manage courses": ["पाठ्यक्रम प्रबंधित करें","コース管理"],
+    "← Courses": ["← पाठ्यक्रम","← コース"],
     "All-hands": ["सभी सदस्य","全員参加"],
     "Partial overlap": ["आंशिक साझा समय","一部の重なり"],
     "Schedule in the overlap": ["साझा समय में बैठक रखें","共通時間に予定を設定"],
