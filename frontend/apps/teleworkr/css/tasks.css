@@ -9,14 +9,14 @@
 .page.tk { display: flex; flex-direction: column; gap: 12px; }
 
 /* ── head: search, status chips, create ── */
-.tk-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.tk-head { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
 .tk-q { min-width: 200px; }
 .tk-chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .tk-chip { padding: 5px 10px; font-size: 12px; border-radius: 99px; color: var(--t2);
     border: 1px solid var(--stroke); cursor: pointer; }
 .tk-chip:hover { color: var(--t1); }
 .tk-chip.on { color: var(--t1); border-color: var(--brand); background: var(--brand-w); }
-.tk-create { display: flex; gap: 8px; flex-wrap: wrap; background: var(--panel);
+.tk-create { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; background: var(--panel);
     border: 1px solid var(--stroke); border-radius: var(--r-md); padding: 12px; }
 
 /* ── list + drawer grid ── */

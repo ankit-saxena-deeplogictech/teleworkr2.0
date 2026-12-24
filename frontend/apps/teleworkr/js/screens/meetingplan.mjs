@@ -130,7 +130,7 @@ export async function renderMeetingScheduler(host, saved) {
             <label class="col sm">${trUI("Date")}<input class="inp" id="meet-date" type="date" required min="${localDate(new Date())}" value="${localDate(tomorrow)}"></label>
             <label class="col sm">${trUI`Start · ${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}`}
                 <input class="inp" id="meet-start" type="time" required value="10:00"></label>
-            <label class="col sm">${trUI("Duration")}<select class="inp" id="meet-duration">
+            <label class="col sm">${trUI("Duration")}<select class="inp" id="meet-duration" aria-required="true">
                 ${[15,30,45,60,90,120].map(n => `<option value="${n}"${n == 60 ? " selected" : ""}>${trUI`${n} min`}</option>`).join("")}
             </select></label>
         </div>

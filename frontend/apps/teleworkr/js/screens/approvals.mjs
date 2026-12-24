@@ -137,7 +137,9 @@ function _timesheetRowHtml(row) {
     const key = `${row.person_id}|${row.week_start}`;
     const open = state.openRow == key;
     return `<div class="tr-track-row" data-c7-row="${states.esc(key)}">
-        ${clean ? `<input type="checkbox" data-c7="select" data-key="${states.esc(key)}"${state.selected.has(key) ? " checked" : ""}>` :
+        ${clean ? `<label class="sm"><input type="checkbox" data-c7="select" data-key="${states.esc(key)}"
+            aria-label="${trUI("Select")} · ${states.esc(_nameOf(row.person_id))} · ${states.esc(row.week_start)}"${state.selected.has(key) ? " checked" : ""}>
+            ${trUI("Select")}</label>` :
             `<span style="display:inline-block;width:16px"></span>`}
         <span class="grow"><b>${states.esc(_nameOf(row.person_id))}</b> · ${states.esc(row.week_start)} – ${states.esc(row.week_end)}
             <br><span class="sm t3">${_hm(row.total_seconds)}${flags.length ?
@@ -158,7 +160,8 @@ function _returnFormHtml(row) {
             byTask.map(t => `<div class="sm">${states.esc(t.task_ref || trUI("(no task)"))} — ${_hm(t.seconds)}${
                 t.reconstructed ? ` · <span class="chip warn">${trUI("reconstructed")}</span>` : ""}</div>`).join("") : ""}
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp grow" id="c7-return-reason" placeholder="${trUI("Reason, shown to them")}">
+            <label class="tw-field grow">${trUI("Reason, shown to them")}
+                <input class="inp" required id="c7-return-reason" placeholder="${trUI("Reason, shown to them")}"></label>
         </div>
         <div class="row wrap" style="gap:4px;margin-top:6px">
             <label class="sm"><input type="checkbox" id="c7-return-all"> ${trUI("Unlock the whole week")}</label>
@@ -177,7 +180,8 @@ function _bulkBarHtml() {
         <span class="sm">${trUI`${n} selected`}</span>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <button class="btn sm pri" data-c7="bulk-approve">${trUI("Approve selected")}</button>
-            <input class="inp grow" id="c7-bulk-reason" placeholder="${trUI("Reason for a bulk return")}">
+            <label class="tw-field grow">${trUI("Reason for a bulk return")}
+                <input class="inp" required id="c7-bulk-reason" placeholder="${trUI("Reason for a bulk return")}"></label>
             <button class="btn sm danger" data-c7="bulk-return">${trUI("Return selected with a note")}</button>
         </div>
         <div class="sm t3" style="margin-top:4px">${trUI("Approving is a signature — each lands in the audit log with your name and the totals as they stood. A bulk return reopens each selected week whole.")}</div>
@@ -241,7 +245,8 @@ function _leaveRowHtml(request) {
 function _leaveDeclineFormHtml(leaveRequestId) {
     return `<div class="tr-panel" style="margin-top:4px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="c7-decline-reason" placeholder="${trUI("Reason, required")}">
+            <label class="tw-field grow">${trUI("Reason for declining")}
+                <input class="inp" required id="c7-decline-reason" placeholder="${trUI("Reason, required")}"></label>
             <button class="btn sm danger" data-c7="do-decline" data-id="${states.esc(leaveRequestId)}">${trUI("Decline")}</button>
         </div>
     </div>`;

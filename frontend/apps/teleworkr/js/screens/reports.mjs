@@ -50,9 +50,8 @@ function _render(root) {
         <div class="row wrap" style="gap:8px;align-items:center">
             <span class="up t3">${trUI("Reports · aggregates only")}</span>
             <span class="push"></span>
-            <input class="inp" type="date" id="rp-from" value="${state.from}" style="width:150px">
-            <span class="sm t3">${trUI("to")}</span>
-            <input class="inp" type="date" id="rp-to" value="${state.to}" style="width:150px">
+            <label class="tw-field">${trUI("From")}<input required class="inp" type="date" id="rp-from" value="${state.from}" style="width:150px"></label>
+            <label class="tw-field">${trUI("To")}<input required class="inp" type="date" id="rp-to" value="${state.to}" style="width:150px"></label>
             <button class="btn sm" data-rp="export">${trUI("Export CSV")}</button>
         </div>
         <p class="sm t3" style="margin-top:6px">${trUI("Nothing here is ranked by person. A leaderboard of hours is the\n            fastest way to make this product hated.")}</p>

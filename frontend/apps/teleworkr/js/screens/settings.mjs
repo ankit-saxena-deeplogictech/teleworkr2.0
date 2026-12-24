@@ -111,14 +111,15 @@ async function _notifications(root) {
         <div class="tr-track-row sm" data-meeting-alerts></div>
         ${Object.entries(CATEGORY_META).map(([category, meta]) => {
             const level = settings[category] || "live";
-            return `<div class="tr-track-row">
-                <span class="grow sm">${states.esc(trUI(meta.label))}</span>
-                ${meta.mutable ? `<select class="inp" data-st="level" data-category="${states.esc(category)}" style="width:100px">
+            const caption = `<span class="grow sm">${states.esc(trUI(meta.label))}</span>`;
+            if (!meta.mutable) return `<div class="tr-track-row">${caption}<span class="sm t3">${trUI("Fixed — always on")}</span></div>`;
+            return `<label class="tr-track-row">${caption}
+                <select class="inp" required data-st="level" data-category="${states.esc(category)}" style="width:100px">
                     <option value="live"${level=="live"?" selected":""}>${trUI("Live")}</option>
                     <option value="digest"${level=="digest"?" selected":""}>${trUI("Digest")}</option>
                     <option value="off"${level=="off"?" selected":""}>${trUI("Off")}</option>
-                </select>` : `<span class="sm t3">${trUI("Fixed — always on")}</span>`}
-            </div>`;
+                </select>
+            </label>`;
         }).join("")}
         <div class="sm t3" style="margin-top:10px">${trUI("Quiet hours follow your declared working window automatically.\n            Nothing pushes outside it unless it's marked urgent.")}</div>
     </div>`;
@@ -139,13 +140,13 @@ function _profile(root) {
     const person = state.person;
     root.innerHTML = `<div class="tr-card">
         <div class="up t3">${trUI("Profile")}</div>
-        <div class="sm" style="margin-top:8px">${trUI("Name")}</div>
-        <input class="inp" id="st-name" style="width:100%" value="${states.esc(person.display_name||"")}">
+        <label class="tw-field" style="margin-top:8px">${trUI("Name")}
+            <input class="inp" id="st-name" required style="width:100%" value="${states.esc(person.display_name||"")}"></label>
         <div class="sm" style="margin-top:8px">${trUI("Email")}</div>
         <div class="sm t3">${trUI`${states.esc(person.email||"—")} — managed by your identity provider`}</div>
-        <div class="sm" style="margin-top:8px">${trUI("Home timezone")}</div>
-        <input class="inp" id="st-tz" style="width:100%" placeholder="${trUI("IANA timezone, e.g. Asia/Kolkata")}"
-            value="${states.esc(person.home_timezone||"")}">
+        <label class="tw-field" style="margin-top:8px">${trUI("Home timezone")}
+            <input class="inp" id="st-tz" data-optional style="width:100%" placeholder="${trUI("IANA timezone, e.g. Asia/Kolkata")}"
+                value="${states.esc(person.home_timezone||"")}"></label>
         <button class="btn pri" data-st="save-profile" style="margin-top:10px">${trUI("Save")}</button>
     </div>`;
 
@@ -170,10 +171,10 @@ async function _clockPrefs(root) {
 
     root.innerHTML = `<div class="tr-card">
         <div class="up t3">${trUI("Clock &amp; timer")}</div>
-        <div class="tr-track-row">
+        <label class="tr-track-row">
             <span class="grow sm">${trUI("Ask before switching task")}</span>
             <input type="checkbox" id="st-confirm-switch" ${response.confirm_before_switch ? "checked" : ""}>
-        </div>
+        </label>
         <div class="sm t3" style="margin-top:10px">${trUI("Idle threshold, auto-pause on away and an end-of-day\n            reminder aren't built yet — none of their mechanisms exist in this product (there's no\n            automatic idle-detection loop and no scheduled job anywhere in this backend), so there's\n            nothing real yet for a setting to control.")}</div>
     </div>`;
 
@@ -194,18 +195,18 @@ async function _accessibility(root) {
 
     root.innerHTML = `<div class="tr-card">
         <div class="up t3">${trUI("Accessibility — the floor, not the ceiling")}</div>
-        <div class="tr-track-row">
+        <label class="tr-track-row">
             <span class="grow sm">${trUI("Reduce motion")}</span>
             <input type="checkbox" id="st-reduce-motion" ${prefs.reduce_motion ? "checked" : ""}>
-        </div>
-        <div class="tr-track-row">
+        </label>
+        <label class="tr-track-row">
             <span class="grow sm">${trUI("Increase contrast")}</span>
             <input type="checkbox" id="st-contrast" ${prefs.contrast == "high" ? "checked" : ""}>
-        </div>
-        <div class="tr-track-row">
+        </label>
+        <label class="tr-track-row">
             <span class="grow sm">${trUI("Keyboard-only mode (stronger focus outline)")}</span>
             <input type="checkbox" id="st-kbd-mode" ${prefs.kbd_mode ? "checked" : ""}>
-        </div>
+        </label>
         <div class="sm t3" style="margin-top:10px">${trUI("Press")} <span class="mono">?</span> ${trUI("anywhere for the keyboard\n            shortcut sheet.")}</div>
         <div class="sm t3" style="margin-top:6px">${trUI("Larger text isn't built yet — every font size in this\n            product is fixed, not scalable, so a text-size setting would need a CSS rework first, not just\n            a toggle. Disabling auto-playing video and captions-by-default have nothing to control yet\n            either — no video feature exists in this product.")}</div>
     </div>`;
@@ -231,41 +232,41 @@ function _locale(root) {
 
     root.innerHTML = `<div class="tr-card">
         <div class="up t3">${trUI("Language &amp; region")}</div>
-        <div class="tr-track-row"><span class="grow sm">${trUI("Language")}</span>
-            <select class="inp" id="st-lang" aria-label="${trUI("Language")}" style="width:140px">
+        <label class="tr-track-row"><span class="grow sm">${trUI("Language")}</span>
+            <select required class="inp" id="st-lang" aria-label="${trUI("Language")}" style="width:140px">
                 ${Object.entries(LANGUAGES).map(([code, label]) => opt(code, label, lang)).join("")}
-            </select></div>
-        <div class="tr-track-row"><span class="grow sm">${trUI("Region format")}</span>
-            <select class="inp" id="st-region" style="width:140px">
+            </select></label>
+        <label class="tr-track-row"><span class="grow sm">${trUI("Region format")}</span>
+            <select required class="inp" id="st-region" style="width:140px">
                 ${["IN", "US", "GB", "JP"].map(code =>
                     opt(code, {IN: trUI("India"), US: trUI("United States"), GB: trUI("United Kingdom"), JP: trUI("Japan")}[code], prefs.region)).join("")}
-            </select></div>
-        <div class="tr-track-row"><span class="grow sm">${trUI("Date")}</span>
-            <select class="inp" id="st-date-format" style="width:140px">
+            </select></label>
+        <label class="tr-track-row"><span class="grow sm">${trUI("Date format")}</span>
+            <select required class="inp" id="st-date-format" style="width:140px">
                 ${opt("DD/MM/YYYY", "DD/MM/YYYY", prefs.date_format)}
                 ${opt("MM/DD/YYYY", "MM/DD/YYYY", prefs.date_format)}
                 ${opt("YYYY-MM-DD", "YYYY-MM-DD", prefs.date_format)}
-            </select></div>
-        <div class="tr-track-row"><span class="grow sm">${trUI("Time")}</span>
-            <select class="inp" id="st-time-format" style="width:140px">
+            </select></label>
+        <label class="tr-track-row"><span class="grow sm">${trUI("Time format")}</span>
+            <select required class="inp" id="st-time-format" style="width:140px">
                 ${opt("24h", trUI("24-hour"), prefs.time_format)}
                 ${opt("12h", trUI("12-hour"), prefs.time_format)}
-            </select></div>
-        <div class="tr-track-row"><span class="grow sm">${trUI("Week starts")}</span>
-            <select class="inp" id="st-week-start" style="width:140px">
+            </select></label>
+        <label class="tr-track-row"><span class="grow sm">${trUI("Week starts")}</span>
+            <select required class="inp" id="st-week-start" style="width:140px">
                 ${opt("monday", trUI("Monday"), prefs.week_start)}
                 ${opt("sunday", trUI("Sunday"), prefs.week_start)}
-            </select></div>
-        <div class="tr-track-row"><span class="grow sm">${trUI("Numbers")}</span>
-            <select class="inp" id="st-number-format" style="width:170px">
+            </select></label>
+        <label class="tr-track-row"><span class="grow sm">${trUI("Number format")}</span>
+            <select required class="inp" id="st-number-format" style="width:170px">
                 ${opt("indian", "1,23,456.78", prefs.number_format)}
                 ${opt("western", "123,456.78", prefs.number_format)}
-            </select></div>
-        <div class="tr-track-row"><span class="grow sm">${trUI("Duration format")}</span>
-            <select class="inp" id="st-duration-format" style="width:170px">
+            </select></label>
+        <label class="tr-track-row"><span class="grow sm">${trUI("Duration format")}</span>
+            <select required class="inp" id="st-duration-format" style="width:170px">
                 ${opt("hm", trUI("1h 45m"), prefs.duration_format)}
                 ${opt("decimal", trUI("1.75h (decimal, for payroll)"), prefs.duration_format)}
-            </select></div>
+            </select></label>
         <div class="sm t3" style="margin-top:10px">${trUI("Your language applies across Teleworkr. You can choose regional formats separately.")}</div>
     </div>`;
 

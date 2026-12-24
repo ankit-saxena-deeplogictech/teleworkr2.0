@@ -101,7 +101,7 @@ export async function renderPendingRequests(root, refresh) {
                 <span class="sm" role="alert"></span></div>
             <label class="col sm">${trUI("Jurisdiction")}<input class="inp" name="jurisdiction" required maxlength="80"
                 value="${states.esc(row.jurisdiction)}"></label>
-            <label class="col sm">${trUI("Role")}<select class="inp" name="role">
+            <label class="col sm">${trUI("Role")}<select class="inp" name="role" aria-required="true">
                 <option value="employee">${trUI("Employee")}</option><option value="lead">${trUI("Lead")}</option>
                 <option value="hr">${trUI("HR")}</option><option value="guest">${trUI("Guest")}</option></select></label>
             <button class="btn pri" value="approved">${trUI("Approve")}</button>

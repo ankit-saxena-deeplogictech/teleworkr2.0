@@ -31,7 +31,8 @@ function _open(options) {
     const back = document.createElement("div");
     back.className = "confirm-back";
     back.innerHTML = `<div class="omnibar" role="dialog" aria-label="${trUI("Search and commands")}" aria-modal="true">
-        <input class="inp omni-input" placeholder="${trUI("Find something or type a command")}" autocomplete="off"
+        <label class="sm t2" for="omni-query">${trUI("Search and commands")}</label>
+        <input id="omni-query" class="inp omni-input" placeholder="${trUI("Find something or type a command")}" autocomplete="off"
             role="combobox" aria-label="${trUI("Search and commands")}" aria-expanded="true" aria-controls="omni-list" maxlength="200">
         <div class="omni-status sm" role="status"></div>
         <div class="omni-results" id="omni-list" role="listbox" aria-label="${trUI("Suggestions")}"></div>

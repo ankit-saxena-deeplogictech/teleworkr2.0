@@ -137,10 +137,10 @@ function _renderNew() {
     const people = checkbox => others.map(p => `<label><input type="${checkbox ? "checkbox" : "radio"}" name="ch-pick" value="${states.esc(p.person_id)}"> ${states.esc(p.display_name)}</label>`).join("");
     let body = "";
     if (state.newKind == "dm") body = `<div class="ch-pick">${people(false)}</div><button class="btn pri" data-go="dm">${trUI("Message")}</button>`;
-    else if (state.newKind == "group") body = `<input class="inp" id="ch-new-title" placeholder="${trUI("Group name")}" maxlength="80">
+    else if (state.newKind == "group") body = `<label class="tw-field">${trUI("Group name")}<input aria-required="true" class="inp" id="ch-new-title" maxlength="80"></label>
         <div class="ch-pick">${people(true)}</div><button class="btn pri" data-go="group">${trUI("Create group")}</button>`;
     else if (state.newKind == "channel") body = state.canCreateChannel ?
-        `<input class="inp" id="ch-new-title" placeholder="${trUI("channel-name")}" maxlength="80">
+        `<label class="tw-field">${trUI("Channel name")}<input aria-required="true" class="inp" id="ch-new-title" placeholder="${trUI("channel-name")}" maxlength="80"></label>
          <button class="btn pri" data-go="channel">${trUI("Create channel")}</button>` :
         `<div class="sm t3">${trUI("Creating channels is for team leads, HR and admins. You can still join any channel from")} <b>${trUI("Browse")}</b>.</div>`;
     else body = state.channels === null ? states.loading({rows: 2}) : (state.channels.length ? state.channels.map(c => `
@@ -207,7 +207,7 @@ function _renderThreadShell() {
         <div class="ch-composer">
             <div id="ch-pop"></div>
             <div class="ch-composer-row">
-                <textarea class="inp" id="ch-input" rows="1" placeholder="${trUI`Message ${states.esc(conversation.kind == "channel" ? "#" + conversation.title : conversation.title || "")} — @ to mention`}"></textarea>
+                <label class="tw-field grow">${trUI("Message")}<textarea aria-required="true" class="inp" id="ch-input" rows="1" placeholder="${trUI`Message ${states.esc(conversation.kind == "channel" ? "#" + conversation.title : conversation.title || "")} — @ to mention`}"></textarea></label>
                 <button class="btn" data-ch="emoji" title="${trUI("Emoji")}">☺</button>
                 <button class="btn pri" data-ch="send">${trUI("Send")}</button>
             </div>
@@ -372,7 +372,7 @@ function _renderMessages(stickToBottom) {
                 <div class="ch-who">${states.esc(message.sender_name)}<span class="ch-when">${_time(message.created_at)}${message.edited ? trUI(" · edited") : ""}</span>
                     ${message.is_mine ? `<span class="ch-msg-actions"><button data-edit="${states.esc(message.message_id)}">${trUI("Edit")}</button><button data-del="${states.esc(message.message_id)}">${trUI("Delete")}</button></span>` :
                     canModerate ? `<span class="ch-msg-actions"><button data-del="${states.esc(message.message_id)}" data-moderate>${trUI("Delete for everyone")}</button></span>` : ""}</div>
-                ${editing ? `<textarea class="inp" id="ch-edit-input" data-id="${states.esc(message.message_id)}" rows="2" style="width:100%">${states.esc(message.body)}</textarea>
+                ${editing ? `<label class="tw-field grow">${trUI("Edit message")}<textarea aria-required="true" class="inp" id="ch-edit-input" data-id="${states.esc(message.message_id)}" rows="2" style="width:100%">${states.esc(message.body)}</textarea></label>
                     <div class="row" style="gap:6px;margin-top:4px"><button class="btn pri" data-save="${states.esc(message.message_id)}">${trUI("Save")}</button><button class="btn" data-cancel="1">${trUI("Cancel")}</button></div>` :
                 `<div class="ch-text">${_bodyHtml(message)}</div>`}
             </div></div>`;

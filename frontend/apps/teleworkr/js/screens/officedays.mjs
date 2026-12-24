@@ -119,10 +119,12 @@ function _editPanelHtml(data) {
         <div class="up t3">${states.esc(_shortDate(state.editingDate))}</div>
         ${booking && booking.status != "released" ? `<p class="sm">${trUI("Changing to Home or Elsewhere releases your desk.")}</p>` : ""}
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <select class="inp" id="od-status">
-                ${["home", "office", "elsewhere"].map(s => `<option value="${s}"${entry?.status == s ? " selected" : ""}>${STATUS_LABELS[s]}</option>`).join("")}
-            </select>
-            <input class="inp grow" id="od-location" placeholder="${trUI("Where, optional — e.g. SF, LDN")}" value="${states.esc(entry?.location || "")}">
+            <label class="tw-field">${trUI("Work location")}
+                <select class="inp" required id="od-status">
+                    ${["home", "office", "elsewhere"].map(s => `<option value="${s}"${entry?.status == s ? " selected" : ""}>${STATUS_LABELS[s]}</option>`).join("")}
+                </select></label>
+            <label class="tw-field grow">${trUI("Location")}
+                <input class="inp" data-optional id="od-location" placeholder="${trUI("Where, optional — e.g. SF, LDN")}" value="${states.esc(entry?.location || "")}"></label>
             <button class="btn sm pri" data-od="save">${trUI("Save")}</button>
             <button class="btn sm" data-od="cancel-edit">${trUI("Cancel")}</button>
         </div>
@@ -182,8 +184,10 @@ function _deskPanel(data) {
 
 function _deskInputs(desk = {}) {
     return `<div class="row wrap od-inputs">
-        <input class="inp" required maxlength="80" pattern=".*\\S.*" placeholder="${trUI("Desk label")}" aria-label="${trUI("Desk label")}" value="${states.esc(desk.label || "")}">
-        <input class="inp grow" maxlength="300" placeholder="${trUI("Facilities")}" aria-label="${trUI("Facilities")}" value="${states.esc(desk.facilities || "")}">
+        <label class="tw-field">${trUI("Desk label")}
+            <input class="inp" required maxlength="80" pattern=".*\\S.*" placeholder="${trUI("Desk label")}" aria-label="${trUI("Desk label")}" value="${states.esc(desk.label || "")}"></label>
+        <label class="tw-field grow">${trUI("Facilities")}
+            <input class="inp" data-optional maxlength="300" placeholder="${trUI("Facilities")}" aria-label="${trUI("Facilities")}" value="${states.esc(desk.facilities || "")}"></label>
         <button type="button" class="btn" data-od="remove">${trUI("Remove")}</button></div>`;
 }
 
@@ -193,7 +197,7 @@ function _officeSetup(office) {
             <label>${trUI("Office name")} <input class="inp" name="office" maxlength="100" required pattern=".*\\S.*" value="${states.esc(office?.name || "")}"></label>
             <label>${trUI("Time zone")} <input class="inp" name="timezone" maxlength="80" required pattern=".*\\S.*" value="${states.esc(office?.timezone ||
                 Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label>
-            <label>${trUI("Release unclaimed desks at")} <input class="inp" type="time" name="release" value="${states.esc(office?.release_time || "")}"></label>
+            <label>${trUI("Release unclaimed desks at")} <input class="inp" data-optional type="time" name="release" value="${states.esc(office?.release_time || "")}"></label>
         </div>
         <p class="sm t2">${trUI("Leave the time blank to disable automatic release. Keep existing desk labels to preserve reservations.")}</p>
         <div id="od-desks">${(office?.desks || [{}]).map(_deskInputs).join("")}</div>

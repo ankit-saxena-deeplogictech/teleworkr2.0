@@ -131,7 +131,7 @@ function _logForm(root, draft, editable) {
                 min="${state.weekStart}" max="${_dateFor(state.weekStart, 6)}" value="${states.esc(draft.date)}"></label>
             <label class="col sm">${trUI("Minutes")}<input class="inp" id="log-minutes" type="number" min="1" max="1440"
                 required value="${states.esc(draft.minutes ?? "")}"></label>
-            <label class="col sm">${trUI("Task ID (optional)")}<input class="inp" id="log-task" placeholder="TASK-…" value="${states.esc(draft.task_ref)}"></label>
+            <label class="col sm">${trUI("Task ID")}<input data-optional class="inp" id="log-task" placeholder="TASK-…" value="${states.esc(draft.task_ref)}"></label>
             <label class="sm"><input type="checkbox" id="log-billable" checked> ${trUI("Billable")}</label>
         </div>
         <div class="row wrap">
@@ -215,10 +215,10 @@ async function _editEntry(root, event) {
     const minutes = Math.floor(((event.duration_seconds || 0)%3600)/60);
     const row = root.querySelector(`[data-entry="${event.entry_event_id}"]`);
     row.outerHTML = `<div class="ts-edit">
-        <input class="inp" type="number" min="0" id="ts-e-h" value="${hours}" style="width:70px"> h
-        <input class="inp" type="number" min="0" max="59" id="ts-e-m" value="${minutes}" style="width:70px"> m
-        <input class="inp grow" id="ts-e-note" placeholder="${trUI("note")}" value="${states.esc(event.note || "")}">
-        <input class="inp grow" id="ts-e-reason" placeholder="${trUI("reason — required, shown on the edit trail")}">
+        <label class="tw-field">${trUI("Hours")}<input data-optional class="inp" type="number" min="0" id="ts-e-h" value="${hours}" style="width:70px"></label>
+        <label class="tw-field">${trUI("Minutes")}<input data-optional class="inp" type="number" min="0" max="59" id="ts-e-m" value="${minutes}" style="width:70px"></label>
+        <label class="tw-field grow">${trUI("Note")}<input data-optional class="inp" id="ts-e-note" value="${states.esc(event.note || "")}"></label>
+        <label class="tw-field grow">${trUI("Reason")}<input aria-required="true" class="inp" id="ts-e-reason" placeholder="${trUI("reason — required, shown on the edit trail")}"></label>
         <button class="btn pri sm" data-ts="edit-save" data-entry="${states.esc(event.entry_event_id)}">${trUI("Save")}</button>
         <button class="btn sm" data-ts="edit-cancel">${trUI("Cancel")}</button>
     </div>`;

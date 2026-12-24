@@ -156,22 +156,22 @@ function _requisitionComposerHtml(draft, response, workflows) {
                 <p class="sm t2">${trUI("Headcount, band and the workflow chosen up front.")}</p></div>
         </div>
         <div class="row wrap">
-            <input class="inp grow" id="rq-title" placeholder="${trUI("Role title")}" value="${states.esc(draft.title)}">
-            <input class="inp" id="rq-team" placeholder="${trUI("Team")}" style="width:150px" value="${states.esc(draft.team)}">
-            <input class="inp" id="rq-positions" type="number" min="1" placeholder="${trUI("positions")}" style="width:100px" value="${draft.positions}">
-            <select class="inp" id="rq-type">
+            <label class="tw-field grow">${trUI("Role title")}<input class="inp" required id="rq-title" value="${states.esc(draft.title)}"></label>
+            <label class="tw-field">${trUI("Team")}<input class="inp" data-optional id="rq-team" style="width:150px" value="${states.esc(draft.team)}"></label>
+            <label class="tw-field">${trUI("Positions")}<input class="inp" data-optional id="rq-positions" type="number" min="1" style="width:100px" value="${draft.positions}"></label>
+            <label class="tw-field">${trUI("Requisition type")}<select class="inp" data-optional id="rq-type">
                 ${response.req_types.map(t => `<option value="${t}"${draft.req_type == t ? " selected" : ""}>${t}</option>`).join("")}
-            </select>
+            </select></label>
         </div>
         <div class="row wrap">
-            <input class="inp" id="rq-location" placeholder="${trUI("Location")}" style="width:170px" value="${states.esc(draft.location)}">
-            <input class="inp" id="rq-employment" placeholder="${trUI("Employment type")}" style="width:170px" value="${states.esc(draft.employment_type)}">
-            <input class="inp" id="rq-band" placeholder="${trUI("Band")}" style="width:110px" value="${states.esc(draft.band)}">
-            <input class="inp" id="rq-start" type="date" style="width:160px" value="${draft.target_start}">
+            <label class="tw-field">${trUI("Location")}<input class="inp" data-optional id="rq-location" style="width:170px" value="${states.esc(draft.location)}"></label>
+            <label class="tw-field">${trUI("Employment type")}<input class="inp" data-optional id="rq-employment" style="width:170px" value="${states.esc(draft.employment_type)}"></label>
+            <label class="tw-field">${trUI("Band")}<input class="inp" data-optional id="rq-band" style="width:110px" value="${states.esc(draft.band)}"></label>
+            <label class="tw-field">${trUI("Target start date")}<input class="inp" required id="rq-start" type="date" style="width:160px" value="${draft.target_start}"></label>
         </div>
         <div class="row wrap">
-            <input class="inp" id="rq-band-min" type="number" min="0" placeholder="${trUI("Band minimum")}" style="width:150px" value="${states.esc(draft.band_min)}">
-            <input class="inp" id="rq-band-max" type="number" min="0" placeholder="${trUI("Band maximum")}" style="width:150px" value="${states.esc(draft.band_max)}">
+            <label class="tw-field">${trUI("Band minimum")}<input class="inp" data-optional id="rq-band-min" type="number" min="0" style="width:150px" value="${states.esc(draft.band_min)}"></label>
+            <label class="tw-field">${trUI("Band maximum")}<input class="inp" data-optional id="rq-band-max" type="number" min="0" style="width:150px" value="${states.esc(draft.band_max)}"></label>
             <span class="sm t3">${trUI("Optional — an offer against this requisition can only compute its band position (K8) when both are set.")}</span>
         </div>
         <div class="row wrap">
@@ -179,11 +179,11 @@ function _requisitionComposerHtml(draft, response, workflows) {
                 ${trUI("Blind review — hide name, email, phone and résumé link until resume review is resolved")}</label>
         </div>
         <div class="row">
-            <select class="inp grow" id="rq-workflow">
+            <label class="tw-field grow">${trUI("Workflow")}<select class="inp" required id="rq-workflow">
                 <option value="">${trUI("Select a workflow…")}</option>
                 ${(workflows?.workflows || []).map(wf => `<option value="${states.esc(wf.workflow_code)}"${
                     draft.workflow_code == wf.workflow_code ? " selected" : ""}>${states.esc(wf.title)} (v${wf.version})</option>`).join("")}
-            </select>
+            </select></label>
             <button class="btn pri" data-rc="raise">${trUI("Raise requisition")}</button>
         </div>
         ${!workflows?.workflows?.length ? `<span class="sm t3">${trUI("No workflows published yet — publish one on the Workflows tab first.")}</span>` : ""}
@@ -287,9 +287,9 @@ function _workflowComposerHtml(draft) {
                 <p class="sm t2">${trUI("Rounds, sequence, and — for a scored round — its criteria.")}</p></div>
         </div>
         <div class="row wrap">
-            <input class="inp grow" id="wf-title" placeholder="${trUI("Title")}" value="${states.esc(draft.title)}">
-            <input class="inp" id="wf-code" placeholder="${trUI("workflow-code")}" style="width:180px" value="${states.esc(draft.workflow_code)}">
-            <input class="inp" id="wf-family" placeholder="${trUI("Job family (e.g. Engineering)")}" style="width:220px" value="${states.esc(draft.job_family)}">
+            <label class="tw-field grow">${trUI("Title")}<input class="inp" required id="wf-title" value="${states.esc(draft.title)}"></label>
+            <label class="tw-field">${trUI("Workflow code")}<input class="inp" required id="wf-code" placeholder="engineering-01" style="width:180px" value="${states.esc(draft.workflow_code)}"></label>
+            <label class="tw-field">${trUI("Job family")}<input class="inp" data-optional id="wf-family" placeholder="${trUI("Job family (e.g. Engineering)")}" style="width:220px" value="${states.esc(draft.job_family)}"></label>
         </div>
         <div class="up t3">${trUI("Rounds")}</div>
         ${draft.rounds.map(round => _roundHtml(round, draft.rounds)).join("")}
@@ -302,23 +302,23 @@ function _roundHtml(round, allRounds) {
     const earlier = allRounds.filter(r => r.draftId != round.draftId && Number(r.sequence) < Number(round.sequence));
     return `<div class="build-section" data-round="${round.draftId}">
         <div class="row wrap">
-            <input class="inp grow" placeholder="${trUI("Round title")}" data-r-title value="${states.esc(round.title)}">
-            <input class="inp" placeholder="${trUI("Round type")}" style="width:150px" data-r-type value="${states.esc(round.round_type)}">
-            <input class="inp" type="number" min="1" step="1" placeholder="${trUI("sequence")}" style="width:100px" data-r-sequence value="${round.sequence}">
-            <input class="inp" placeholder="${trUI("parallel group (optional)")}" style="width:170px" data-r-parallel value="${states.esc(round.parallel_group)}">
+            <label class="tw-field grow">${trUI("Round title")}<input class="inp" required data-r-title value="${states.esc(round.title)}"></label>
+            <label class="tw-field">${trUI("Round type")}<input class="inp" data-optional style="width:150px" data-r-type value="${states.esc(round.round_type)}"></label>
+            <label class="tw-field">${trUI("Sequence")}<input class="inp" required type="number" min="1" step="1" style="width:100px" data-r-sequence value="${round.sequence}"></label>
+            <label class="tw-field">${trUI("Parallel group")}<input class="inp" data-optional style="width:170px" data-r-parallel value="${states.esc(round.parallel_group)}"></label>
             <button class="btn sm" data-rc="remove-round">${trUI("Remove round")}</button>
         </div>
         <div class="row wrap">
-            <input class="inp" placeholder="${trUI("Owner role")}" style="width:150px" data-r-owner value="${states.esc(round.owner_role)}">
-            <input class="inp" type="number" min="0" placeholder="${trUI("SLA (days)")}" style="width:120px" data-r-sla value="${round.sla_days}">
+            <label class="tw-field">${trUI("Owner role")}<input class="inp" required style="width:150px" data-r-owner value="${states.esc(round.owner_role)}"></label>
+            <label class="tw-field">${trUI("SLA (days)")}<input class="inp" data-optional type="number" min="0" style="width:120px" data-r-sla value="${round.sla_days}"></label>
             <label class="build-check"><input type="checkbox" data-r-optional${round.optional ? " checked" : ""}> ${trUI("optional")}</label>
-            ${round.optional ? `<input class="inp grow" placeholder="${trUI("Skip authoriser role")}" data-r-skip value="${states.esc(round.skip_role)}">` : ""}
+            ${round.optional ? `<label class="tw-field grow">${trUI("Skip authoriser role")}<input class="inp" required data-r-skip value="${states.esc(round.skip_role)}"></label>` : ""}
         </div>
 
         <div class="build-q">
             <div class="sm t3">${trUI("Scorecard criteria — leave empty for a read-and-acknowledge round")}</div>
             ${round.criteria.map((label, ci) => `<div class="row" data-c="${ci}">
-                <input class="inp grow" placeholder="${trUI("Criterion")}" data-r-criterion value="${states.esc(label)}">
+                <label class="tw-field grow">${trUI("Criterion")}<input class="inp" data-optional data-r-criterion value="${states.esc(label)}"></label>
                 ${round.criteria.length > 1 ? `<button class="btn sm" data-rc="remove-criterion">×</button>` : ""}
             </div>`).join("")}
             <button class="btn sm" data-rc="add-criterion">${trUI("+ Criterion")}</button>
@@ -328,15 +328,15 @@ function _roundHtml(round, allRounds) {
             <label class="build-check"><input type="checkbox" data-r-conditional${round.conditional ? " checked" : ""}>
                 ${trUI("conditional on an earlier round's score")}</label>
             ${round.conditional ? `<div class="row wrap">
-                <select class="inp" data-r-cond-round>
+                <label class="tw-field">${trUI("Earlier round")}<select class="inp" required data-r-cond-round>
                     <option value="">${trUI("— earlier round —")}</option>
                     ${earlier.map(r => `<option value="${r.draftId}"${round.condition_round_draft_id == r.draftId ? " selected" : ""}>${
                         states.esc(r.title || trUI("(untitled)"))}</option>`).join("")}
-                </select>
-                <select class="inp" data-r-cond-op style="width:80px">
+                </select></label>
+                <label class="tw-field">${trUI("Operator")}<select class="inp" required data-r-cond-op style="width:80px">
                     ${["<", "<=", ">", ">=", "=="].map(op => `<option value="${op}"${round.condition_operator == op ? " selected" : ""}>${op}</option>`).join("")}
-                </select>
-                <input class="inp" type="number" step="0.1" style="width:100px" data-r-cond-value value="${round.condition_value}">
+                </select></label>
+                <label class="tw-field">${trUI("Score threshold")}<input class="inp" required type="number" step="0.1" style="width:100px" data-r-cond-value value="${round.condition_value}"></label>
                 <span class="sm t3">${earlier.length ? "" : trUI("No earlier round to condition on yet.")}</span>
             </div>` : ""}
         </div>
@@ -486,10 +486,10 @@ async function _pipeline(root) {
 function _renderPipeline(root, board, approved, load) {
     root.innerHTML = `
         <div class="row wrap">
-            <select class="inp" id="rc-req-select">
+            <label class="tw-field">${trUI("Requisition")}<select class="inp" id="rc-req-select">
                 ${approved.map(r => `<option value="${states.esc(r.requisition_id)}"${
                     r.requisition_id == state.selectedRequisitionId ? " selected" : ""}>${states.esc(r.title)}</option>`).join("")}
-            </select>
+            </select></label>
             ${state.canRecord ? `<button class="btn pri push" data-rc="add-candidate">${
                 state.addCandidateOpen ? trUI("Close") : trUI("+ Add candidate")}</button>` : ""}
         </div>
@@ -554,18 +554,18 @@ const _loadHtml = load => `<div class="tr-card">
 
 const _addCandidateHtml = _ => `<div class="tr-card">
     <div class="row wrap">
-        <input class="inp grow" id="rc-cand-name" placeholder="${trUI("Full name")}">
-        <input class="inp grow" id="rc-cand-email" placeholder="${trUI("Email")}">
-        <input class="inp" id="rc-cand-phone" placeholder="${trUI("Phone")}" style="width:150px">
-        <select class="inp" id="rc-cand-source">
+        <label class="tw-field grow">${trUI("Full name")}<input class="inp" required id="rc-cand-name"></label>
+        <label class="tw-field grow">${trUI("Email")}<input class="inp" required id="rc-cand-email" placeholder="name@example.com"></label>
+        <label class="tw-field">${trUI("Phone")}<input class="inp" data-optional id="rc-cand-phone" style="width:150px"></label>
+        <label class="tw-field">${trUI("Source")}<select class="inp" data-optional id="rc-cand-source">
             <option value="referral">${trUI("referral")}</option><option value="job_board">${trUI("job board")}</option>
             <option value="careers_page">${trUI("careers page")}</option><option value="internal">${trUI("internal")}</option>
             <option value="other" selected>${trUI("other")}</option>
-        </select>
+        </select></label>
     </div>
     <div class="row wrap">
-        <input class="inp" id="rc-cand-tz" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px">
-        <input class="inp grow" id="rc-cand-avail" placeholder="${trUI("When they said they can talk (optional)")}">
+        <label class="tw-field">${trUI("Timezone")}<input class="inp" data-optional id="rc-cand-tz" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px"></label>
+        <label class="tw-field grow">${trUI("Availability")}<input class="inp" data-optional id="rc-cand-avail" placeholder="${trUI("When they said they can talk")}"></label>
         <button class="btn pri" data-rc="submit-candidate">${trUI("Add")}</button>
     </div>
 </div>`;
@@ -620,10 +620,10 @@ async function _renderDrawer(root, focus=false) {
             trUI("No timezone recorded — panel times show in yours until one is")}${candidate.availability_notes ?
             trUI` · they said “${states.esc(candidate.availability_notes)}”` : ""}</div>
         ${state.canSchedule ? `<div class="row wrap">
-            <input class="inp" data-rc-tz placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px"
-                value="${states.esc(candidate.timezone || "")}">
-            <input class="inp grow" data-rc-avail placeholder="${trUI("When they said they can talk")}"
-                value="${states.esc(candidate.availability_notes || "")}">
+            <label class="tw-field">${trUI("Timezone")}<input class="inp" data-optional data-rc-tz placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" style="width:220px"
+                value="${states.esc(candidate.timezone || "")}"></label>
+            <label class="tw-field grow">${trUI("Availability")}<input class="inp" data-optional data-rc-avail placeholder="${trUI("When they said they can talk")}"
+                value="${states.esc(candidate.availability_notes || "")}"></label>
             <button class="btn sm" data-rc="save-availability">${trUI("Save")}</button>
         </div>` : ""}
 
@@ -706,15 +706,15 @@ function _currentRoundHtml(round, record) {
         ${round.submitted_by_me ? `<p class="sm">${trUI("Scorecard submitted.")}</p>` : ""}
         ${state.canScore && !round.submitted_by_me && round.scorecard_criteria.length ? `
             <div class="up t3">${trUI("Submit scorecard")}</div>
-            ${round.scorecard_criteria.map(criterion => `<div class="row" data-crit="${states.esc(criterion.id)}">
+            ${round.scorecard_criteria.map(criterion => `<label class="row" data-crit="${states.esc(criterion.id)}">
                 <span class="sm" style="flex:1">${states.esc(criterion.label)}</span>
-                <select class="inp" data-sc-rating style="width:70px">
+                <select class="inp" required data-sc-rating style="width:70px">
                     <option value="1">1</option><option value="2">2</option><option value="3" selected>3</option>
                     <option value="4">4</option><option value="5">5</option>
-                </select></div>`).join("")}
-            <label>${trUI("Evidence")}<textarea class="inp" data-sc-evidence placeholder="${trUI("Evidence (80+ chars for a rating below 3 or above 4)")}" style="width:100%;min-height:50px"></textarea></label>
+                </select></label>`).join("")}
+            <label>${trUI("Evidence (80+ chars for a rating below 3 or above 4)")}<textarea class="inp" data-optional data-sc-evidence style="width:100%;min-height:50px"></textarea></label>
             <div class="row wrap">
-                <label>${trUI("Recommendation")} <select class="inp" data-sc-recommendation style="width:140px">
+                <label>${trUI("Recommendation")} <select class="inp" required data-sc-recommendation style="width:140px">
                     <option value="strong_no">${trUI("Strong no")}</option><option value="no">${trUI("No")}</option>
                     <option value="lean_yes">${trUI("Lean yes")}</option><option value="yes" selected>${trUI("Yes")}</option>
                     <option value="strong_yes">${trUI("Strong yes")}</option>
@@ -729,17 +729,17 @@ function _currentRoundHtml(round, record) {
             <button class="btn danger" data-rc="reject">${trUI("Reject")}</button>
         </div>
         <form data-rejection hidden>
-            <div class="lv-fields"><label>${trUI("Rejection reason (required)")}
+            <div class="lv-fields"><label>${trUI("Rejection reason")}
                 <select class="inp" required name="reason"><option value="">${trUI("Select a reason")}</option>
                     ${record.rejection_reasons.map(key => `<option value="${states.esc(key)}">${states.esc(_reasonLabel(key))}</option>`).join("")}
                 </select></label>
-            <label>${trUI("Supporting details (optional)")}<textarea class="inp" name="detail" maxlength="2000"></textarea></label></div>
+            <label>${trUI("Supporting details")}<textarea data-optional class="inp" name="detail" maxlength="2000"></textarea></label></div>
             <div class="row"><button class="btn danger" type="submit">${trUI("Confirm rejection")}</button>
                 <button class="btn" type="button">${trUI("Cancel")}</button></div>
         </form>
         <div class="row wrap">
-            <label>${trUI("Hold or cancellation reason")} <input class="inp" data-tr-reason style="width:140px"></label>
-            <label>${trUI("Review date")} <input class="inp" type="date" data-tr-review style="width:150px"></label>
+            <label>${trUI("Hold or cancellation reason")} <input class="inp" required data-tr-reason style="width:140px"></label>
+            <label>${trUI("Review date for holds")} <input class="inp" required type="date" data-tr-review style="width:150px"></label>
             <button class="btn" data-rc="hold">${trUI("Hold")}</button>
             <button class="btn" data-rc="skip"${skip.legal ? "" : " disabled"} title="${states.esc(skip.why_not || "")}">${trUI`Skip${
                 skip.legal ? "" : ` — ${states.esc(skip.why_not)}`}`}</button>
@@ -778,10 +778,16 @@ function _wireCurrentRound(block, root, record) {
             if (feedback.isConnected && feedback.textContent) feedback.scrollIntoView({block: "nearest"});
         }
     };
+    const ratings = [...block.querySelectorAll("[data-sc-rating]")];
+    const evidence = block.querySelector("[data-sc-evidence]");
+    for (const rating of ratings) rating.addEventListener("change", () => {
+        evidence.required = ratings.some(field => Number(field.value) < 3 || Number(field.value) > 4);
+        evidence.toggleAttribute("data-optional", !evidence.required);
+    });
     const score = advance => perform(async () => {
         const criteria_ratings = [...block.querySelectorAll("[data-crit]")].map(row => ({
             criterion_id: row.dataset.crit, rating: Number(row.querySelector("[data-sc-rating]").value)}));
-        if (!await post("scorecard", {criteria_ratings, evidence: block.querySelector("[data-sc-evidence]").value,
+        if (!await post("scorecard", {criteria_ratings, evidence: evidence.value,
             recommendation: block.querySelector("[data-sc-recommendation]").value})) return;
         if (!advance || !block.isConnected) return trUI("Scorecard submitted.");
         if (!await post("transition", {kind: "advanced"}))
@@ -840,7 +846,7 @@ function _portalLinkHtml(links, suppliedToken) {
             ${active || suppliedToken ? `<div class="sm">${trUI`Active${active?.last_used_at ?
                     trUI` · last opened ${new Date(active.last_used_at*1000).toLocaleDateString(uiLanguage)}` : trUI(" · not opened yet")}`}</div>
                 <div class="row wrap" style="gap:6px">
-                    <input class="inp grow" aria-label="${trUI("Candidate portal link")}" readonly value="${states.esc(_portalUrl(active?.token || suppliedToken))}" onclick="this.select()">
+                    <label class="tw-field grow">${trUI("Candidate portal link")}<input class="inp" aria-label="${trUI("Candidate portal link")}" readonly value="${states.esc(_portalUrl(active?.token || suppliedToken))}" onclick="this.select()"></label>
                     ${active ? `<button class="btn sm" data-rc="revoke-portal-link" data-id="${states.esc(active.link_id)}">${trUI("Revoke")}</button>` : ""}
                 </div>` :
                 `<div class="sm t3">${trUI("No active link. Generate a link to share with the candidate.")}</div>
@@ -902,10 +908,10 @@ function _offerActionsHtml(current, recommendations, declineReasons) {
     if (["sent", "viewed"].includes(current.status)) {
         buttons.push(`<button class="btn" data-rc="offer-negotiate">${trUI("Negotiate")}</button>`,
             `<button class="btn pri" data-rc="offer-accept">${trUI("Accept")}</button>`,
-            `<select class="inp" data-offer-decline-reason style="width:160px"><option value="">${trUI("decline reason…")}</option>${
-                (declineReasons || []).map(reason => `<option value="${reason}">${states.esc(statusLabel(reason.replace(/_/g, " ")))}</option>`).join("")}</select>`,
+            `<label class="tw-field">${trUI("Reason for declining:")}<select class="inp" required data-offer-decline-reason style="width:160px"><option value="">${trUI("decline reason…")}</option>${
+                (declineReasons || []).map(reason => `<option value="${reason}">${states.esc(statusLabel(reason.replace(/_/g, " ")))}</option>`).join("")}</select></label>`,
             `<button class="btn danger" data-rc="offer-decline">${trUI("Decline")}</button>`,
-            `<input class="inp" data-offer-withdraw-reason placeholder="${trUI("withdraw reason")}" style="width:160px">`,
+            `<label class="tw-field">${trUI("Withdrawal reason")}<input class="inp" required data-offer-withdraw-reason style="width:160px"></label>`,
             `<button class="btn danger" data-rc="offer-withdraw">${trUI("Withdraw")}</button>`);
     }
     return buttons.length ? `<div class="row wrap">${buttons.join("")}</div>` : "";
@@ -915,21 +921,21 @@ function _offerComposerHtml(negotiating) {
     return `<div class="build-q">
         <div class="sm"><b>${negotiating ? trUI`Negotiate — revises v${negotiating.version}` : trUI("Build offer")}</b></div>
         <div class="row wrap">
-            <input class="inp" type="number" min="1" data-of-fixed placeholder="${trUI("Fixed amount")}" style="width:150px"
-                value="${negotiating ? negotiating.fixed_amount : ""}">
-            <input class="inp" type="number" min="0" data-of-variable placeholder="${trUI("Variable (optional)")}" style="width:150px"
-                value="${negotiating?.variable_amount ?? ""}">
-            <input class="inp" type="number" min="0" data-of-bonus placeholder="${trUI("Joining bonus (optional)")}" style="width:170px"
-                value="${negotiating?.joining_bonus ?? ""}">
+            <label class="tw-field">${trUI("Fixed amount")}<input class="inp" required type="number" min="1" data-of-fixed style="width:150px"
+                value="${negotiating ? negotiating.fixed_amount : ""}"></label>
+            <label class="tw-field">${trUI("Variable amount")}<input class="inp" data-optional type="number" min="0" data-of-variable style="width:150px"
+                value="${negotiating?.variable_amount ?? ""}"></label>
+            <label class="tw-field">${trUI("Joining bonus")}<input class="inp" data-optional type="number" min="0" data-of-bonus style="width:170px"
+                value="${negotiating?.joining_bonus ?? ""}"></label>
         </div>
         <div class="row wrap">
-            <input class="inp" type="date" data-of-start style="width:160px" value="${negotiating?.start_date || _tomorrow()}">
-            <input class="inp" type="date" data-of-expires style="width:160px" value="${negotiating?.expires_on || ""}">
+            <label class="tw-field">${trUI("Start date")}<input class="inp" required type="date" data-of-start style="width:160px" value="${negotiating?.start_date || _tomorrow()}"></label>
+            <label class="tw-field">${trUI("Expiry date")}<input class="inp" required type="date" data-of-expires style="width:160px" value="${negotiating?.expires_on || ""}"></label>
         </div>
-        <input class="inp grow" data-of-rationale placeholder="${trUI("Deviation rationale — required above the 75th percentile or above the band")}"
-            value="${states.esc(negotiating?.rationale || "")}">
-        <textarea class="inp" data-of-letter placeholder="${trUI("Letter note (optional)")}" style="min-height:44px">${
-            states.esc(negotiating?.letter_note || "")}</textarea>
+        <label class="tw-field grow">${trUI("Deviation rationale — required above the 75th percentile or above the band")}<input class="inp" data-of-rationale
+            value="${states.esc(negotiating?.rationale || "")}"></label>
+        <label class="tw-field">${trUI("Letter note")}<textarea class="inp" data-optional data-of-letter style="min-height:44px">${
+            states.esc(negotiating?.letter_note || "")}</textarea></label>
         <div class="row wrap">
             <button class="btn" data-rc="offer-composer-cancel">${trUI("Cancel")}</button>
             <button class="btn pri push" data-rc="offer-submit">${negotiating ? trUI("Send revision") : trUI("Build offer")}</button>
@@ -1056,10 +1062,10 @@ function _renderAnalytics(root, workflows, funnel, overview, load) {
 
     root.innerHTML = `
         <div class="row wrap">
-            <select class="inp" id="rc-analytics-workflow">
+            <label class="tw-field">${trUI("Workflow")}<select class="inp" id="rc-analytics-workflow">
                 ${workflows.map(w => `<option value="${states.esc(w.workflow_code)}"${
                     w.workflow_code == state.analyticsWorkflowCode ? " selected" : ""}>${states.esc(w.title)}</option>`).join("")}
-            </select>
+            </select></label>
             <span class="sm t3">${states.esc(funnel.from_date)} – ${states.esc(funnel.to_date)}</span>
         </div>
 
@@ -1163,15 +1169,15 @@ function _retentionPolicyCardHtml(policy) {
         <div class="up t3">${trUI`Retention policy${policy.published ? ` · v${policy.version}` : trUI(" · unpublished default")}`}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <label class="sm t3">${trUI("Rejected, no consent to retain")}<br>
-                <input class="inp" id="rc-ret-noconsent" type="number" min="0" value="${policy.no_consent_days}" style="width:100px"> ${trUI("days")}</label>
+                <input class="inp" required id="rc-ret-noconsent" type="number" min="0" value="${policy.no_consent_days}" style="width:100px"> ${trUI("days")}</label>
             <label class="sm t3">${trUI("Rejected, consented")}<br>
-                <input class="inp" id="rc-ret-consent" type="number" min="0" value="${policy.consent_days}" style="width:100px"> ${trUI("days")}</label>
+                <input class="inp" required id="rc-ret-consent" type="number" min="0" value="${policy.consent_days}" style="width:100px"> ${trUI("days")}</label>
             <label class="sm t3">${trUI("Withdrew")}<br>
-                <input class="inp" id="rc-ret-withdrawn" type="number" min="0" value="${policy.withdrawn_days}" style="width:100px"> ${trUI("days")}</label>
+                <input class="inp" required id="rc-ret-withdrawn" type="number" min="0" value="${policy.withdrawn_days}" style="width:100px"> ${trUI("days")}</label>
         </div>
         <p class="sm t3" style="margin-top:6px">${trUI("Hired candidates move to the employee record — never deleted by this\n            run. Rejected-and-consented candidates re-anchor their window on their own last \"keep my details\"\n            action, so consenting again in the portal extends it.")}</p>
         <div class="row wrap" style="gap:6px;margin-top:8px">
-            <label class="sm t3"><input type="checkbox" id="rc-ret-stepup"> ${trUI("I have re-authenticated for this action")}</label>
+            <label class="sm t3"><input type="checkbox" id="rc-ret-stepup" required> ${trUI("I have re-authenticated for this action")}</label>
             <button class="btn pri" data-rc="publish-retention">${trUI("Publish")}</button>
         </div>
     </div>`;
@@ -1215,7 +1221,7 @@ function _deletionRequestRowHtml(r) {
     </div>
     ${open ? `<div class="tr-panel" style="margin-top:4px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="rc-decline-deletion-reason" placeholder="${trUI("Reason, required")}">
+            <label class="tw-field grow">${trUI("Reason for declining:")}<input class="inp" required id="rc-decline-deletion-reason"></label>
             <button class="btn sm danger" data-rc="do-decline-deletion" data-id="${states.esc(r.application_id)}">${trUI("Decline")}</button>
         </div>
     </div>` : ""}`;
@@ -1304,14 +1310,14 @@ async function _fairness(root) {
 function _renderFairness(root, workflows, report) {
     root.innerHTML = `
         <div class="row wrap" style="gap:6px">
-            <select class="inp" id="rc-fair-workflow">
+            <label class="tw-field">${trUI("Workflow")}<select class="inp" id="rc-fair-workflow">
                 ${workflows.map(w => `<option value="${states.esc(w.workflow_code)}"${
                     w.workflow_code == state.fairnessWorkflowCode ? " selected" : ""}>${states.esc(w.title)}</option>`).join("")}
-            </select>
-            <select class="inp" id="rc-fair-dimension">
+            </select></label>
+            <label class="tw-field">${trUI("Group by")}<select class="inp" id="rc-fair-dimension">
                 ${["gender", "ethnicity", "disability_status"].map(d => `<option value="${d}"${
                     d == state.fairnessDimension ? " selected" : ""}>${states.esc(statusLabel(d.replace(/_/g, " ")))}</option>`).join("")}
-            </select>
+            </select></label>
         </div>
         <p class="sm t3" style="margin-top:6px">${trUI`Self-reported, optional, and shown only above a minimum group size.
             ${report.suppressed_group_count ? trUI`${report.suppressed_group_count} group(s) too small to report are omitted.` : ""}`}</p>

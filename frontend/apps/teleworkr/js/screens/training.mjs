@@ -94,8 +94,9 @@ async function _catalogue(root) {
                 ${["All", "Required", "Recommended"].map(label =>
                     `<button class="btn sm" data-filter="${label.toLowerCase()}">${trUI(label)}</button>`).join("")}
             </div>
-            <input type="search" class="inp" aria-label="${trUI("Search courses")}" placeholder="${trUI("Search courses")}"
-                value="${states.esc(state.search)}">
+            <label class="tw-field">${trUI("Search courses")}
+                <input type="search" class="inp" data-optional aria-label="${trUI("Search courses")}" placeholder="${trUI("Search courses")}"
+                    value="${states.esc(state.search)}"></label>
             <button class="btn sm" data-tr="clear-filters">${trUI("Clear filters")}</button>
             <button class="btn sm" data-tr="refresh">${trUI("Refresh")}</button>
         </div>
@@ -248,7 +249,7 @@ async function _player(root) {
             <div class="tr-play-body">
                 ${questions.length ? questions.map((question, i) =>
                     `<div style="margin-bottom:14px">${questionCard.render({id: question.id, text: question.text,
-                        type: question.type, options: question.options, required: false, free_text: false},
+                        type: question.type, options: question.options, required: true, free_text: false},
                         {index: i+1, answer: current.saved_answers?.[question.id], skipAllowed: false})}</div>`).join("")
                     : `<div class="tr-empty">${current.quiz_passed ? trUI("Quiz passed. Complete this module to log your time.") : trUI("This module has no questions — reading it completes it.")}</div>`}
                 ${questions.length ? `<button class="btn pri" data-tr="check">${trUI("Check answers")}</button>` :
@@ -447,10 +448,14 @@ async function _track(root) {
             <div class="up t3">${trUI("Assign — the exception, not the rule")}</div>
             <p class="sm t2">${trUI("Rule-based assignment lands with the day-one checklist. A manual\n                assignment carries a reason the person can see.")}</p>
             <div class="row wrap" style="margin-top:10px">
-                <input class="inp" id="tr-assign-course" placeholder="${trUI("course code")}" style="width:130px">
-                <input class="inp" id="tr-assign-person" placeholder="${trUI("person id")}" style="width:200px">
-                <input class="inp" id="tr-assign-due" type="date" style="width:150px">
-                <input class="inp grow" id="tr-assign-reason" placeholder="${trUI("reason — shown to the person")}" style="min-width:220px">
+                <label class="tw-field">${trUI("Course code")}
+                    <input class="inp" required id="tr-assign-course" placeholder="${trUI("course code")}" style="width:130px"></label>
+                <label class="tw-field">${trUI("Person id")}
+                    <input class="inp" required id="tr-assign-person" placeholder="${trUI("person id")}" style="width:200px"></label>
+                <label class="tw-field">${trUI("Due date")}
+                    <input class="inp" required id="tr-assign-due" type="date" style="width:150px"></label>
+                <label class="tw-field grow">${trUI("Reason, shown to them")}
+                    <input class="inp" required id="tr-assign-reason" placeholder="${trUI("reason — shown to the person")}" style="min-width:220px"></label>
                 <button class="btn pri" data-tr="assign">${trUI("Assign")}</button>
             </div>
         </div>`;
@@ -562,19 +567,19 @@ function _courseComposerHtml(draft, board) {
                 ${new Date(row.published_at * 1000).toISOString().slice(0, 10)}${row.version === existing.version ? trUI(" · Published") : ""}</p>`).join("")}
             </details>` : ""}
         <div class="tc-fields">
-            <label>${trUI("Course title")}<input class="inp" id="tc-title" value="${states.esc(draft.title)}"></label>
-            <label>${trUI("Course code")}<input class="inp" id="tc-code" placeholder="${trUI("course-code")}" ${existing ? "readonly" : ""}
+            <label>${trUI("Course title")}<input class="inp" required id="tc-title" value="${states.esc(draft.title)}"></label>
+            <label>${trUI("Course code")}<input class="inp" required id="tc-code" placeholder="${trUI("course-code")}" ${existing ? "readonly" : ""}
                 value="${states.esc(draft.code)}"></label>
-            <label>${trUI("Course type")}<select class="inp" id="tc-kind">${board.kinds.map(kind =>
+            <label>${trUI("Course type")}<select class="inp" required id="tc-kind">${board.kinds.map(kind =>
                 `<option value="${kind}"${draft.kind == kind ? " selected" : ""}>${states.esc(statusLabel(kind))}</option>`).join("")}</select></label>
-            <label>${trUI("Validity in years")}<input class="inp" id="tc-validity" type="number" min="1" placeholder="${trUI("No expiry")}"
+            <label>${trUI("Validity in years")}<input class="inp" data-optional id="tc-validity" type="number" min="1" placeholder="${trUI("No expiry")}"
                 value="${states.esc(draft.validity_years)}"></label>
-            <label>${trUI("Pass mark (%)")}<input class="inp" id="tc-passmark" type="number" min="1" max="100"
+            <label>${trUI("Pass mark (%)")}<input class="inp" ${draft.modules.some(module => module.questions.length) ? "required" : "data-optional"} id="tc-passmark" type="number" min="1" max="100"
                 value="${draft.pass_mark}"></label>
         </div>
         <span class="sm t3">${trUI("The pass mark applies to modules with questions. Reading completes other modules.")}</span>
         <label class="tr-band">${trUI("Applicable jurisdictions")}
-            <input class="inp" id="tc-juris" placeholder="${trUI("Comma-separated codes, for example IN, GB")}"
+            <input class="inp" data-optional id="tc-juris" placeholder="${trUI("Comma-separated codes, for example IN, GB")}"
                 value="${states.esc(draft.jurisdictions)}"></label>
         <div class="row wrap"><span class="t2 sm">${trUI("Recommended roles")}</span>
             ${Object.keys(draft.roles).map(role => `<label class="build-check">
@@ -585,9 +590,10 @@ function _courseComposerHtml(draft, board) {
         ${existing ? `
         <div class="up t3">${trUI`Changes to v${existing.version}`}</div>
         <div class="row wrap">
-            <select class="inp" id="tc-invalidates">${board.invalidations.map(inv =>
-                `<option value="${inv}"${draft.invalidates == inv ? " selected" : ""}>${states.esc(statusLabel(inv))}</option>`).join("")}</select>
-            ${draft.invalidates == "major" ? `<input class="inp" id="tc-reissue" type="number" min="1" placeholder="${trUI("reissue in (days)")}" style="width:170px" value="${draft.reissue_days}">` : ""}
+            <label class="tw-field">${trUI("Change impact")}
+                <select class="inp" required id="tc-invalidates">${board.invalidations.map(inv =>
+                    `<option value="${inv}"${draft.invalidates == inv ? " selected" : ""}>${states.esc(statusLabel(inv))}</option>`).join("")}</select></label>
+            ${draft.invalidates == "major" ? `<label class="tw-field">${trUI("Reissue in (days)")}<input class="inp" required id="tc-reissue" type="number" min="1" placeholder="${trUI("reissue in (days)")}" style="width:170px" value="${draft.reissue_days}"></label>` : ""}
         </div>
         <span class="sm t3">${draft.invalidates == "none" ?
             trUI("Typo fix — nobody retakes, certificates stay valid.") : draft.invalidates == "minor" ?
@@ -608,8 +614,9 @@ function _courseModuleHtml(module, mi) {
     return `<div class="build-section" data-section="${mi}">
         <div class="row wrap">
             <span class="t2 sm">${trUI`Module ${mi + 1}`}</span>
-            <input class="inp grow" placeholder="${trUI("Module title")}" data-mod-title value="${states.esc(module.title)}">
-            <label class="row">${trUI("Minutes")} <input class="inp" type="number" min="0" data-mod-minutes value="${module.minutes}" style="width:90px"></label>
+            <label class="tw-field grow">${trUI("Module title")}
+                <input class="inp" required placeholder="${trUI("Module title")}" data-mod-title value="${states.esc(module.title)}"></label>
+            <label class="row">${trUI("Minutes")} <input class="inp" required type="number" min="0" data-mod-minutes value="${module.minutes}" style="width:90px"></label>
             <button class="btn sm" data-move="-1" ${mi ? "" : "disabled"}>${trUI("Move up")}</button>
             <button class="btn sm" data-move="1" ${mi + 1 < state.draft.modules.length ? "" : "disabled"}>${trUI("Move down")}</button>
             <button class="btn sm" data-tr="remove-module">${trUI("Remove module")}</button>
@@ -622,14 +629,16 @@ function _courseModuleHtml(module, mi) {
 function _courseQuestionHtml(q, mi, qi) {
     return `<div class="build-q" data-qi="${qi}">
         <div class="row wrap">
-            <input class="inp grow" placeholder="${trUI("Question text")}" data-q-text value="${states.esc(q.text)}">
+            <label class="tw-field grow">${trUI("Question text")}
+                <input class="inp" required placeholder="${trUI("Question text")}" data-q-text value="${states.esc(q.text)}"></label>
             <button class="btn sm" data-tr="remove-question">${trUI("Remove")}</button>
         </div>
-        ${q.type === "text" ? `<label>${trUI("Correct answer")} <input class="inp" data-text-answer value="${states.esc(q.answer)}"></label>` :
+        ${q.type === "text" ? `<label>${trUI("Correct answer")} <input class="inp" required data-text-answer value="${states.esc(q.answer)}"></label>` :
         `<div class="build-opts">
             ${q.options.map((option, oi) => `<div class="row" data-oi="${oi}">
                 <label class="build-check"><input type="radio" name="tc-answer-${mi}-${qi}" data-q-answer${q.answer == oi ? " checked" : ""}> ${trUI("correct")}</label>
-                <input class="inp grow" placeholder="${trUI`Option ${String.fromCharCode(97 + oi)}`}" data-q-opt value="${states.esc(option)}">
+                <label class="tw-field grow">${trUI`Option ${String.fromCharCode(97 + oi)}`}
+                    <input class="inp" required placeholder="${trUI`Option ${String.fromCharCode(97 + oi)}`}" data-q-opt value="${states.esc(option)}"></label>
                 ${q.options.length > 2 ? `<button class="btn sm" data-tr="remove-option">×</button>` : ""}
             </div>`).join("")}
             <button class="btn sm" data-tr="add-option">${trUI("+ Option")}</button>

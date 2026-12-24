@@ -116,18 +116,20 @@ function _newRequestHtml() {
     return `<div class="tr-card" style="margin-top:10px">
         <div class="up t3">${trUI("New request")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <select class="inp" id="dg-req-type">
-                <option value="access">${trUI("Access")}</option>
-                <option value="erasure">${trUI("Erasure")}</option>
-                <option value="rectification">${trUI("Rectification")}</option>
-            </select>
-            <select class="inp" id="dg-req-subject">${state.roster.map(p =>
-                `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-            <input class="inp" id="dg-req-due" type="date">
+            <label class="tw-field">${trUI("Request type")}
+                <select required class="inp" id="dg-req-type">
+                    <option value="access">${trUI("Access")}</option>
+                    <option value="erasure">${trUI("Erasure")}</option>
+                    <option value="rectification">${trUI("Rectification")}</option>
+                </select></label>
+            <label class="tw-field">${trUI("Data subject")}
+                <select required class="inp" id="dg-req-subject">${state.roster.map(p =>
+                    `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
+            <label class="tw-field">${trUI("Due date")}<input required class="inp" id="dg-req-due" type="date"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="dg-req-requested-by" placeholder="${trUI("Requested by (name)")}">
-            <input class="inp grow" id="dg-req-notes" placeholder="${trUI("Notes")}">
+            <label class="tw-field">${trUI("Requested by (name)")}<input data-optional class="inp" id="dg-req-requested-by"></label>
+            <label class="tw-field grow">${trUI("Notes")}<input data-optional class="inp" id="dg-req-notes"></label>
             <button class="btn pri" data-dg="do-new-request">${trUI("Open request")}</button>
         </div>
     </div>`;
@@ -153,11 +155,12 @@ function _wireNewRequest(root, requests) {
 async function _erasure(root) {
     root.innerHTML = `
         <div class="row wrap" style="gap:6px">
-            <select class="inp" id="dg-erase-person">
-                <option value="">${trUI("Select a person…")}</option>
-                ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${
-                    p.person_id == state.erasePersonId ? " selected" : ""}>${states.esc(p.display_name)}</option>`).join("")}
-            </select>
+            <label class="tw-field">${trUI("Person")}
+                <select required class="inp" id="dg-erase-person">
+                    <option value="">${trUI("Select a person…")}</option>
+                    ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${
+                        p.person_id == state.erasePersonId ? " selected" : ""}>${states.esc(p.display_name)}</option>`).join("")}
+                </select></label>
             <button class="btn pri" data-dg="preview">${trUI("Preview")}</button>
         </div>
         <div id="dg-erase-result" style="margin-top:10px"></div>`;
@@ -200,10 +203,10 @@ function _renderPreview(root) {
         <div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("Execute")}</div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <input class="inp grow" id="dg-erase-reason" placeholder="${trUI("Reason (required)")}">
+                <label class="tw-field grow">${trUI("Reason")}<input required class="inp" id="dg-erase-reason"></label>
             </div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <label class="sm t3"><input type="checkbox" id="dg-erase-stepup"> ${trUI("I have re-authenticated for this action")}</label>
+                <label class="sm t3"><input type="checkbox" id="dg-erase-stepup" required> ${trUI("I have re-authenticated for this action")}</label>
                 <button class="btn danger" data-dg="execute">${trUI("Execute erasure")}</button>
             </div>
         </div>`;
@@ -270,12 +273,13 @@ function _newHoldHtml() {
     return `<div class="tr-card" style="margin-top:10px">
         <div class="up t3">${trUI("Place a legal hold")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <select class="inp" id="dg-hold-person">${state.roster.map(p =>
-                `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-            <input class="inp" id="dg-hold-entity" placeholder="${trUI("Entity (blank = everything)")}" style="width:220px">
+            <label class="tw-field">${trUI("Person")}
+                <select required class="inp" id="dg-hold-person">${state.roster.map(p =>
+                    `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
+            <label class="tw-field">${trUI("Entity")}<input data-optional class="inp" id="dg-hold-entity" placeholder="${trUI("Entity (blank = everything)")}" style="width:220px"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp grow" id="dg-hold-reason" placeholder="${trUI("Reason (required)")}">
+            <label class="tw-field grow">${trUI("Reason")}<input required class="inp" id="dg-hold-reason"></label>
             <button class="btn pri" data-dg="do-hold">${trUI("Place hold")}</button>
         </div>
     </div>`;
@@ -299,18 +303,19 @@ function _wireNewHold(root, holds) {
 function _export(root) {
     root.innerHTML = `
         <div class="row wrap" style="gap:6px">
-            <select class="inp" id="dg-export-person">
-                <option value="">${trUI("Select a person…")}</option>
-                ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${
-                    p.person_id == state.exportPersonId ? " selected" : ""}>${states.esc(p.display_name)}</option>`).join("")}
-            </select>
+            <label class="tw-field">${trUI("Person")}
+                <select required class="inp" id="dg-export-person">
+                    <option value="">${trUI("Select a person…")}</option>
+                    ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${
+                        p.person_id == state.exportPersonId ? " selected" : ""}>${states.esc(p.display_name)}</option>`).join("")}
+                </select></label>
         </div>
         <div class="tr-card" style="margin-top:10px">
             <div class="row wrap" style="gap:6px">
-                <input class="inp grow" id="dg-export-reason" placeholder="${trUI("Reason (required)")}">
+                <label class="tw-field grow">${trUI("Reason")}<input required class="inp" id="dg-export-reason"></label>
             </div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <label class="sm t3"><input type="checkbox" id="dg-export-stepup"> ${trUI("I have re-authenticated for this action")}</label>
+                <label class="sm t3"><input type="checkbox" id="dg-export-stepup" required> ${trUI("I have re-authenticated for this action")}</label>
                 <button class="btn pri" data-dg="do-export">${trUI("Export")}</button>
             </div>
             <div class="sm t3" style="margin-top:6px">${trUI("Downloads their full record as a JSON file — the same\n                bundle they can download themselves from their own \"What your manager sees\" screen. Always\n                logged as a signature, with the reason.")}</div>

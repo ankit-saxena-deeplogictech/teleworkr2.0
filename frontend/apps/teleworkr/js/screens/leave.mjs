@@ -159,17 +159,17 @@ function _requestForm(view, state, types, show) {
     view.innerHTML = `<form class="lv-card">
         <fieldset class="lv-editor">
             <div class="lv-fields">
-                <label>${trUI("Leave type")}<select class="inp" id="lv-type">${types.map(type =>
+                <label>${trUI("Leave type")}<select class="inp" aria-required="true" id="lv-type">${types.map(type =>
                     `<option value="${esc(type.code)}"${draft.leave_type == type.code ? " selected" : ""}>${esc(type.label || type.code)}</option>`).join("")}</select></label>
                 <label>${trUI("From")}<input class="inp" type="date" id="lv-from" value="${esc(draft.from_date)}" required></label>
                 <label>${trUI("To")}<input class="inp" type="date" id="lv-to" value="${esc(draft.to_date)}" required></label>
-                <label>${trUI("Duration")}<select class="inp" id="lv-duration">
+                <label>${trUI("Duration")}<select class="inp" aria-required="true" id="lv-duration">
                     <option value="full">${trUI("Full days")}</option><option value="am">${trUI("Morning only")}</option>
                     <option value="pm">${trUI("Afternoon only")}</option></select></label>
             </div>
             <p class="sm t3" id="lv-duration-hint"></p>
-            <label>${trUI("Reason for your approver (optional)")}
-                <textarea class="inp" id="lv-reason" rows="2" maxlength="4000">${esc(draft.reason)}</textarea></label>
+            <label>${trUI("Reason for your approver")}
+                <textarea class="inp" data-optional id="lv-reason" rows="2" maxlength="4000">${esc(draft.reason)}</textarea></label>
             <button class="btn" data-lv="evaluate" type="submit">${trUI("Check deduction")}</button>
         </fieldset>
         <div id="lv-preview" aria-live="polite"></div>

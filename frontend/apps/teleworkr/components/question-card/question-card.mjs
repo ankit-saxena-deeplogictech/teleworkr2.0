@@ -40,14 +40,14 @@ function render(question, context={}) {
     const options = question.options || [];
     let control = "";
     if (question.type == "text") {
-        control = `<textarea class="q-text" data-q="text" rows="3"
+        control = `<textarea id="answer-${_esc(question.id)}" aria-required="${!!question.required}" class="q-text" data-q="text" rows="3"
             placeholder="${trUI("Type your answer")}">${_esc(answer ?? "")}</textarea>
             ${question.free_text !== false ? `<div class="q-warn">${_esc(context.freeTextWarning ||
                 trUI("Details that identify you can't be removed after you send this."))}</div>` : ""}`;
     } else {
         const optionKey = option => option.code ?? String(option.value);
         const optionLabel = option => option.label || option.text || String(option.value ?? option.code);
-        control = `<div class="q-options" role="radiogroup" aria-label="${_esc(question.text)}">${
+        control = `<div class="q-options" role="radiogroup" aria-required="${!!question.required}" aria-label="${_esc(question.text)}">${
             options.map((option, i) => {
                 const key = optionKey(option);
                 return `<label class="q-opt${answer == key ? " on" : ""}">
@@ -62,8 +62,9 @@ function render(question, context={}) {
         <div class="q-head">
             <span class="q-num">${context.index ?? 1}</span>
             <div class="grow">
-                <div class="q-text-label">${_esc(question.text)}</div>
-                ${question.required ? `<span class="q-req">${trUI("required")}</span>` : ""}
+                ${question.type == "text" ? `<label class="q-text-label" for="answer-${_esc(question.id)}">${_esc(question.text)}</label>` :
+                    `<div class="q-text-label">${_esc(question.text)}</div>`}
+                <span class="q-req">${question.required ? trUI("required") : trUI("Optional")}</span>
             </div>
         </div>
         ${control}

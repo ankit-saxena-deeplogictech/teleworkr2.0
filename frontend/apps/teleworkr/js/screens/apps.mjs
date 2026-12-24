@@ -98,7 +98,7 @@ function _render(root) {
         <div class="row wrap" style="gap:8px;align-items:center">
             <span class="up t3">${trUI`Apps · ${state.catalogue.apps.length} in the catalogue`}</span>
             <span class="push"></span>
-            <input class="inp" id="ap-q" placeholder="${trUI("Search apps")}" value="${states.esc(state.q)}" style="width:180px">
+            <label class="tw-field">${trUI("Search apps")}<input data-optional class="inp" id="ap-q" value="${states.esc(state.q)}" style="width:180px"></label>
             ${["all", "mine", "requestable"].map(f => `<button class="chip${state.filter==f?" warn":""}" data-ap="filter" data-f="${f}">${
                 f == "all" ? trUI("All") : f == "mine" ? trUI("Mine") : trUI("Requestable")}</button>`).join("")}
         </div>
@@ -174,7 +174,7 @@ function _requestPanelHtml(a) {
         <div class="sm t2">${states.esc(a.name)}${cost ? trUI` · ${states.esc(cost)}/month` : ""}${
             a.approver_person_id ? trUI` · approver: ${states.esc(_nameOf(a.approver_person_id))}` : ""}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp grow" id="ap-reason" placeholder="${trUI("Why do you need this?")}">
+            <label class="tw-field grow">${trUI("Reason")}<input required class="inp" id="ap-reason" placeholder="${trUI("Why do you need this?")}"></label>
             <button class="btn sm pri" data-ap="do-request" data-id="${states.esc(a.app_id)}">${trUI("Send request")}</button>
         </div>
         ${a.avg_decision_seconds != null ? `<div class="sm t3" style="margin-top:4px">${trUI`Typically decided in about ${_hoursText(a.avg_decision_seconds)}.`}</div>` : ""}
@@ -185,8 +185,8 @@ function _linkFormHtml() {
     return `<div class="tr-panel" style="margin-top:4px">
         <div class="sm t2">${trUI`Attach a link for ${states.esc(state.catalogue.running_task_ref)}`}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ap-link-label" placeholder="${trUI("Label, e.g. apibot-hero-v3")}" style="width:220px">
-            <input class="inp grow" id="ap-link-url" placeholder="URL">
+            <label class="tw-field">${trUI("Link label")}<input required class="inp" id="ap-link-label" placeholder="${trUI("Label, e.g. apibot-hero-v3")}" style="width:220px"></label>
+            <label class="tw-field grow">${trUI("URL")}<input required class="inp" id="ap-link-url" placeholder="https://…"></label>
             <button class="btn sm pri" data-ap="do-link">${trUI("Save")}</button>
         </div>
     </div>`;
@@ -226,7 +226,7 @@ function _approverRowHtml(r) {
 function _denyFormHtml(requestId) {
     return `<div class="tr-panel" style="margin-top:4px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="ap-deny-reason" placeholder="${trUI("Reason, required")}">
+            <label class="tw-field grow">${trUI("Reason")}<input required class="inp" id="ap-deny-reason"></label>
             <button class="btn sm danger" data-ap="do-deny" data-id="${states.esc(requestId)}">${trUI("Deny")}</button>
         </div>
     </div>`;
@@ -262,19 +262,20 @@ function _adminFormHtml(editing) {
     return `<div class="tr-panel" style="margin-top:8px">
         <div class="up t3">${editing ? trUI`Edit ${states.esc(editing.name)}` : trUI("New app")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ap-f-name" placeholder="${trUI("Name")}" value="${states.esc(a.name||"")}" style="width:160px">
-            <input class="inp" id="ap-f-category" placeholder="${trUI("Category")}" value="${states.esc(a.category||"")}" style="width:140px">
-            <input class="inp grow" id="ap-f-url" placeholder="${trUI("Launch URL")}" value="${states.esc(a.launch_url||"")}">
-            <input class="inp" id="ap-f-label" placeholder="${trUI("Button label")}" value="${states.esc(a.launch_label||trUI("Open"))}" style="width:120px">
+            <label class="tw-field">${trUI("Name")}<input required class="inp" id="ap-f-name" value="${states.esc(a.name||"")}" style="width:160px"></label>
+            <label class="tw-field">${trUI("Category")}<input data-optional class="inp" id="ap-f-category" value="${states.esc(a.category||"")}" style="width:140px"></label>
+            <label class="tw-field grow">${trUI("Launch URL")}<input data-optional class="inp" id="ap-f-url" value="${states.esc(a.launch_url||"")}"></label>
+            <label class="tw-field">${trUI("Button label")}<input data-optional class="inp" id="ap-f-label" value="${states.esc(a.launch_label||trUI("Open"))}" style="width:120px"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <label class="sm"><input type="checkbox" id="ap-f-requires"${a.requires_request ? " checked" : ""}> ${trUI("Needs a request")}</label>
-            <input class="inp" id="ap-f-cost" type="number" placeholder="${trUI("Cost/seat (minor units)")}" value="${a.cost_per_seat_minor ?? ""}" style="width:180px">
-            <input class="inp" id="ap-f-currency" placeholder="GBP" value="${states.esc(a.cost_currency||"")}" style="width:70px">
-            <select class="inp" id="ap-f-approver" style="width:190px">
-                <option value="">${trUI("No named approver")}</option>
-                ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${a.approver_person_id==p.person_id?" selected":""}>${states.esc(p.display_name)}</option>`).join("")}
-            </select>
+            <label class="tw-field">${trUI("Cost/seat (minor units)")}<input data-optional class="inp" id="ap-f-cost" type="number" value="${a.cost_per_seat_minor ?? ""}" style="width:180px"></label>
+            <label class="tw-field">${trUI("Currency")}<input data-optional class="inp" id="ap-f-currency" placeholder="GBP" value="${states.esc(a.cost_currency||"")}" style="width:70px"></label>
+            <label class="tw-field">${trUI("Approver")}
+                <select data-optional class="inp" id="ap-f-approver" style="width:190px">
+                    <option value="">${trUI("No named approver")}</option>
+                    ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${a.approver_person_id==p.person_id?" selected":""}>${states.esc(p.display_name)}</option>`).join("")}
+                </select></label>
             <label class="sm"><input type="checkbox" id="ap-f-deprecated"${a.deprecated ? " checked" : ""}> ${trUI("Deprecated")}</label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:8px">

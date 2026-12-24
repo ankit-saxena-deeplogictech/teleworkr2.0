@@ -15,12 +15,12 @@ function _manualRow(person) {
         ${Object.entries(fields).map(([name,label]) => {
             const optional = ["manager_email","home_timezone"].includes(name);
             const type = name.endsWith("email") ? "email" : name == "start_date" ? "date" : "text";
-            return `<label class="col sm">${label}${optional ? trUI(" (optional)") : ""}
-                ${name == "employment_status" ? `<select name="${name}" class="inp">
+            return `<label class="col sm">${label}
+                ${name == "employment_status" ? `<select aria-required="true" name="${name}" class="inp">
                     ${["active","probation","notice","suspended","ended"].map(status =>
                         `<option value="${status}" ${person[name] == status ? "selected" : ""}>${statusLabel(status)}</option>`).join("")}</select>` :
                     `<input class="inp" name="${name}" type="${type}" value="${esc(person[name])}"
-                        ${optional ? "" : "required"} ${name == "home_timezone" ? 'placeholder="Asia/Kolkata"' : ""}>`}
+                        ${optional ? "data-optional" : "required"} ${name == "home_timezone" ? 'placeholder="Asia/Kolkata"' : ""}>`}
             </label>`;
         }).join("")}
         <button class="btn sm" type="button" data-remove>${trUI("Remove")}</button>
@@ -62,7 +62,7 @@ export async function render(root, call, draft, invite, changed) {
                 <div><button type="button" class="btn sm" data-add>${trUI("Add person")}</button></div>` :
               source == "csv" ? `
                 <div class="row wrap sm">
-                    <label>${trUI("Upload CSV")} <input type="file" accept=".csv,text/csv" data-file></label>
+                    <label>${trUI("Upload CSV")} <input type="file" data-optional accept=".csv,text/csv" data-file></label>
                     <a class="btn sm" download="teleworkr-people.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(header+"\r\n")}">${trUI("Download template")}</a>
                 </div>
                 <label class="sm">${trUI("Or paste CSV with a header row")}
@@ -71,7 +71,7 @@ export async function render(root, call, draft, invite, changed) {
                 <p class="sm t2">${trUI("Required columns are email, display_name, start_date (YYYY-MM-DD), jurisdiction and contract_type.\n                    Add manager_email for reporting lines and home_timezone for email delivery.")}</p>` : `
                 <p class="sm">${trUI("Review directory submissions here. To stage a LoginCat export, choose a JSON file containing an array of user records.\n                    Pending batches expire after 24 hours.")}</p>
                 <div class="row wrap sm">
-                    <label>${trUI("Directory JSON")} <input type="file" accept=".json,application/json" data-file></label>
+                    <label>${trUI("Directory JSON")} <input type="file" data-optional accept=".json,application/json" data-file></label>
                     <button class="btn sm" type="button" data-refresh>${trUI("Refresh inbox")}</button>
                 </div>
                 <div data-inbox class="row wrap sm"></div>
@@ -127,7 +127,7 @@ export async function render(root, call, draft, invite, changed) {
         }
         find("[data-pe=preview]").disabled = !pushes.length;
         if (!pushes.length) {area.textContent = trUI("No directory submissions waiting."); return;}
-        area.innerHTML = `<label>${trUI("Pending batch")} <select class="inp">${pushes.map(p =>
+        area.innerHTML = `<label>${trUI("Pending batch")} <select class="inp" aria-required="true">${pushes.map(p =>
             `<option value="${esc(p.push_id)}" ${draft.push_id == p.push_id ? "selected" : ""}>
                 ${trUI`${new Date(p.submitted_at*1000).toLocaleString(uiLanguage)} · ${p.row_count} rows · ${esc(p.push_id.slice(0,8))}`}</option>`).join("")}
             </select></label><button type="button" class="btn sm" data-discard>${trUI("Discard")}</button>`;

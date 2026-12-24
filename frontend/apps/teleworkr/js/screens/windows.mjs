@@ -31,7 +31,8 @@ const _inDays = days => new Date(Date.now() + days*86400000).toISOString().subst
 const _midDate = (fromISO, toISO) => new Date(
     (Date.parse(`${fromISO}T00:00:00Z`) + Date.parse(`${toISO}T00:00:00Z`)) / 2).toISOString().substring(0, 10);
 
-const DAY_LABELS = {1: "M", 2: "T", 3: "W", 4: "T", 5: "F", 6: "S", 7: "S"};
+const DAY_LABELS = {1: trUI("Mon"), 2: trUI("Tue"), 3: trUI("Wed"), 4: trUI("Thu"),
+    5: trUI("Fri"), 6: trUI("Sat"), 7: trUI("Sun")};
 const _hhmm = minutes => minutes == null ? "" :
     `${String(Math.floor(minutes/60)).padStart(2, "0")}:${String(minutes%60).padStart(2, "0")}`;
 const _minutesFromHHMM = value => {const [h, m] = (value||"0:0").split(":").map(Number); return h*60 + (m||0);};
@@ -108,10 +109,9 @@ function _editFormHtml() {
     const days = w ? JSON.parse(w.days) : [1,2,3,4,5];
     return `<div class="tr-panel" style="margin-top:6px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="wd-start" type="time" value="${w ? _hhmm(w.start_minute) : "09:00"}" style="width:110px">
-            <span class="sm t3">${trUI("to")}</span>
-            <input class="inp" id="wd-end" type="time" value="${w ? _hhmm(w.end_minute) : "17:30"}" style="width:110px">
-            <input class="inp grow" id="wd-tz" placeholder="${trUI("IANA timezone, e.g. Asia/Kolkata")}" value="${states.esc(w?.timezone || "")}">
+            <label class="tw-field">${trUI("Start time")}<input aria-required="true" class="inp" id="wd-start" type="time" value="${w ? _hhmm(w.start_minute) : "09:00"}" style="width:110px"></label>
+            <label class="tw-field">${trUI("End time")}<input aria-required="true" class="inp" id="wd-end" type="time" value="${w ? _hhmm(w.end_minute) : "17:30"}" style="width:110px"></label>
+            <label class="tw-field grow">${trUI("Timezone")}<input aria-required="true" class="inp" id="wd-tz" placeholder="${trUI("IANA timezone, e.g. Asia/Kolkata")}" value="${states.esc(w?.timezone || "")}"></label>
         </div>
         <div class="row wrap" style="gap:4px;margin-top:6px">
             ${[1,2,3,4,5,6,7].map(d => `<label class="sm"><input type="checkbox" data-wd-day="${d}"${days.includes(d) ? " checked" : ""}> ${DAY_LABELS[d]}</label>`).join("")}
@@ -151,15 +151,13 @@ function _travelFormHtml() {
     const w = state.window;
     return `<div class="tr-panel" style="margin-top:6px">
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="wd-travel-from" type="date" value="${_inDays(1)}">
-            <span class="sm t3">${trUI("to")}</span>
-            <input class="inp" id="wd-travel-to" type="date" value="${_inDays(8)}">
+            <label class="tw-field">${trUI("From date")}<input aria-required="true" class="inp" id="wd-travel-from" type="date" value="${_inDays(1)}"></label>
+            <label class="tw-field">${trUI("To date")}<input aria-required="true" class="inp" id="wd-travel-to" type="date" value="${_inDays(8)}"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp grow" id="wd-travel-tz" placeholder="${trUI("Timezone while travelling")}">
-            <input class="inp" id="wd-travel-start" type="time" value="${w ? _hhmm(w.start_minute) : ""}" style="width:110px">
-            <span class="sm t3">${trUI("to")}</span>
-            <input class="inp" id="wd-travel-end" type="time" value="${w ? _hhmm(w.end_minute) : ""}" style="width:110px">
+            <label class="tw-field grow">${trUI("Travel timezone")}<input aria-required="true" class="inp" id="wd-travel-tz" placeholder="${trUI("Timezone while travelling")}"></label>
+            <label class="tw-field">${trUI("Start time")}<input aria-required="true" class="inp" id="wd-travel-start" type="time" value="${w ? _hhmm(w.start_minute) : ""}" style="width:110px"></label>
+            <label class="tw-field">${trUI("End time")}<input aria-required="true" class="inp" id="wd-travel-end" type="time" value="${w ? _hhmm(w.end_minute) : ""}" style="width:110px"></label>
         </div>
         <div class="sm t3" style="margin-top:4px">${trUI("Hours default to your usual window — change them if travel shifts when you work.\n            The team overlap board reads this the moment it's saved; there's no separate \"tell my team\" step.")}</div>
         <button class="btn pri sm" data-wd="save-travel" style="margin-top:6px">${trUI("Save")}</button>

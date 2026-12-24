@@ -120,10 +120,10 @@ async function _lobby() {
             <div id="tmt-planner" hidden></div>
             <div id="tmt-instant">
                 <div class="row wrap" style="gap:8px">
-                    <input class="inp" id="tmt-title" placeholder="${trUI("What's it about?")}" maxlength="120" style="width:260px">
-                    <input class="inp" id="tmt-task" placeholder="${trUI("Task, e.g. TASK-1042 (optional)")}" style="width:230px">
+                    <label class="tw-field">${trUI("Call title")}<input aria-required="true" class="inp" id="tmt-title" placeholder="${trUI("What's it about?")}" maxlength="120" style="width:260px"></label>
+                    <label class="tw-field">${trUI("Task ID")}<input data-optional class="inp" id="tmt-task" placeholder="TASK-1042" style="width:230px"></label>
                 </div>
-                <div class="up t3">${trUI("Invite — up to five others join live")}</div>
+                <div class="up t3">${trUI("Invite 1 to 5 other participants")}</div>
                 <div class="tmt-pick">${state.roster.filter(p => p.person_id != state.myId).map(p => `
                     <label><input type="checkbox" value="${states.esc(p.person_id)}"> ${states.esc(p.display_name)}</label>`).join("") ||
                     `<span class="sm t3">${trUI("No one else is in this org yet.")}</span>`}</div>
@@ -654,13 +654,13 @@ function _renderSide(full) {
     if (full || !side.querySelector("#tmt-people")) side.innerHTML = `
         <div class="tmt-card"><div class="up t3">${trUI("In this call")}</div><div id="tmt-people"></div></div>
         <div class="tmt-card"><div class="up t3">${trUI("Chat — deleted when the call ends")}</div><div class="tmt-chat" id="tmt-chat"></div>
-            <div class="tmt-add"><input class="inp" id="tmt-chat-text" placeholder="${trUI("Message everyone in the call…")}" maxlength="500"></div>
+            <div class="tmt-add"><label class="tw-field grow">${trUI("Message")}<input aria-required="true" class="inp" id="tmt-chat-text" placeholder="${trUI("Message everyone in the call…")}" maxlength="500"></label></div>
             <button class="btn" id="tmt-chat-send">${trUI("Send")}</button></div>
         <div class="tmt-card"><div class="up t3">${trUI("Shared notes")}</div><div class="tmt-notes" id="tmt-notes"></div>
             <div class="tmt-add">
-                <input class="inp" id="tmt-note-text" placeholder="${trUI("Type a note…")}" maxlength="500">
-                <select class="inp" id="tmt-note-assignee" style="display:none;width:120px"><option value="">${trUI("Assign to…")}</option>${
-                    data.people.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
+                <label class="tw-field grow">${trUI("Note")}<input aria-required="true" class="inp" id="tmt-note-text" placeholder="${trUI("Type a note…")}" maxlength="500"></label>
+                <label class="tw-field" hidden>${trUI("Assignee")}<select data-optional class="inp" id="tmt-note-assignee" style="width:120px"><option value="">${trUI("Assign to…")}</option>${
+                    data.people.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
             </div>
             <div class="row" style="gap:6px"><button class="btn" data-add="note">${trUI("Add note")}</button>
                 <button class="btn" data-add="action">${trUI("＋ Action")}</button><button class="btn" data-add="decision">${trUI("＋ Decision")}</button></div>
@@ -702,7 +702,7 @@ function _renderSide(full) {
         const assignee = side.querySelector("#tmt-note-assignee");
         for (const button of side.querySelectorAll("[data-add]")) button.addEventListener("click", async _ => {
             const kind = button.getAttribute("data-add"), input = side.querySelector("#tmt-note-text");
-            if (kind == "action") assignee.style.display = "";
+            if (kind == "action") assignee.closest("label").hidden = false;
             if (!input.value.trim()) {input.focus(); return;}
             const response = await _call(API, "note_add", {room_id: rtc.room_id, kind, text: _text(input.value),
                 assignee_person_id: kind == "action" && assignee.value ? assignee.value : undefined});
@@ -714,7 +714,7 @@ function _renderSide(full) {
 async function _editLine(line_id) {
     const line = state.data.notes.find(n => n.line_id == line_id); if (!line) return;
     const row = state.root.querySelector(`[data-line="${CSS.escape(line_id)}"]`);
-    row.innerHTML = `<input class="inp" style="flex:1" value="${states.esc(line.text)}" maxlength="500"><button class="btn pri" data-save="1">${trUI("Save")}</button><button class="btn" data-cancel="1">${trUI("Cancel")}</button>`;
+    row.innerHTML = `<label class="tw-field grow">${trUI("Edit note")}<input aria-required="true" class="inp" value="${states.esc(line.text)}" maxlength="500"></label><button class="btn pri" data-save="1">${trUI("Save")}</button><button class="btn" data-cancel="1">${trUI("Cancel")}</button>`;
     const input = row.querySelector("input"); input.focus();
     row.querySelector("[data-cancel]").addEventListener("click", _ => _renderSide());
     row.querySelector("[data-save]").addEventListener("click", async _ => {

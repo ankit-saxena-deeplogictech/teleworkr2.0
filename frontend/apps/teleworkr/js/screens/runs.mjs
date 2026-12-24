@@ -35,7 +35,7 @@ export async function render(root) {
         <form class="lv-card">
             <div class="row wrap" style="align-items:flex-end">
                 <label class="col sm t2">${trUI("Run type")}
-                    <select class="inp" name="kind">${Object.entries(KINDS).map(([kind, item]) =>
+                    <select class="inp" name="kind" aria-required="true">${Object.entries(KINDS).map(([kind, item]) =>
                         `<option value="${kind}">${esc(item.label)}</option>`).join("")}</select>
                 </label>
                 <div class="row wrap" data-period></div>

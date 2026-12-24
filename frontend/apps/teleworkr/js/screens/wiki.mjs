@@ -104,11 +104,13 @@ function _loadFailed(root) {
 function _renderBrowse(root, pages) {
     root.innerHTML = `
         <div class="row wrap">
-            <select class="inp" id="wk-space-select">
-                ${state.spaces.map(s => `<option value="${states.esc(s.space_id)}"${
-                    s.space_id == state.selectedSpaceId ? " selected" : ""}>${states.esc(s.name)}</option>`).join("")}
-            </select>
-            <input class="inp" id="wk-search" placeholder="${trUI("Search this space…")}" value="${states.esc(state.searchQuery)}" style="width:220px">
+            <label class="tw-field">${trUI("Wiki space")}
+                <select class="inp" required id="wk-space-select">
+                    ${state.spaces.map(s => `<option value="${states.esc(s.space_id)}"${
+                        s.space_id == state.selectedSpaceId ? " selected" : ""}>${states.esc(s.name)}</option>`).join("")}
+                </select></label>
+            <label class="tw-field">${trUI("Search this space")}
+                <input class="inp" data-optional id="wk-search" placeholder="${trUI("Search this space…")}" value="${states.esc(state.searchQuery)}" style="width:220px"></label>
             <button class="btn pri push" data-wk="new-space" ${state.canWrite ? "" : "disabled"}>${state.newSpaceOpen ? trUI("Close") : trUI("+ New space")}</button>
             <button class="btn" data-wk="new-page" ${_space()?.can_write ? "" : "disabled"}>${state.newPageOpen ? trUI("Close") : trUI("+ New page")}</button>
         </div>
@@ -165,7 +167,7 @@ function _creationHtml(space) {
             ${space ? `<label class="sm">${trUI("Owner")}
                     <select name="owner" id="wk-owner" class="inp" required>${candidates}</select></label>
                 <label class="sm">${trUI("Default visibility")}
-                    <select class="inp" name="visibility" id="wk-space-visibility">
+                    <select class="inp" aria-required="true" name="visibility" id="wk-space-visibility">
                         ${["space","private","org"].map(v => `<option value="${v}">${_audience(v)}</option>`).join("")}
                     </select></label>
                 <details style="width:100%"><summary class="sm">${trUI("Members")}</summary>
@@ -176,7 +178,7 @@ function _creationHtml(space) {
                 </details>` : `<div class="sm">${trUI("Owner")} · ${states.esc(_owner(_myId()))}<br>
                     ${trUI("Audience")} · ${states.esc(_audience(_space().default_visibility))}</div>
                 <label class="sm">${trUI("Review cadence")}
-                    <select class="inp" id="wk-review-cadence" name="cadence">
+                    <select class="inp" aria-required="true" id="wk-review-cadence" name="cadence">
                         ${[3,6,12].map(m => `<option value="${m}">${trUI`Review every ${m} months`}</option>`).join("")}
                     </select></label>
                 <label class="sm">${trUI("Review date")}
@@ -331,13 +333,16 @@ function _editorHtml(data) {
     const editor = state.editors.get(id);
     return `<div style="margin-top:8px" id="wk-sections">
         ${editor.sections.map((s, i) => `<div class="row wrap" style="margin-top:6px;align-items:flex-start">
-            <input class="inp" data-wk-heading="${i}" placeholder="${trUI("Heading")}" value="${states.esc(s.heading)}" style="width:200px">
-            <textarea class="inp grow" data-wk-body="${i}" placeholder="${trUI("Body")}" rows="3">${states.esc(s.body)}</textarea>
+            <label class="tw-field">${trUI("Heading")}
+                <input class="inp" required data-wk-heading="${i}" placeholder="${trUI("Heading")}" value="${states.esc(s.heading)}" style="width:200px"></label>
+            <label class="tw-field grow">${trUI("Body")}
+                <textarea class="inp" data-optional data-wk-body="${i}" placeholder="${trUI("Body")}" rows="3">${states.esc(s.body)}</textarea></label>
             <button class="btn" data-wk="remove-section" data-i="${i}" style="padding:3px 7px">${trUI("Remove")}</button>
         </div>`).join("")}
         <button class="btn" data-wk="add-section" style="margin-top:6px">${trUI("+ Section")}</button>
         <div class="row wrap" style="margin-top:8px;gap:6px">
-            <input class="inp grow" id="wk-save-reason" value="${states.esc(editor.reason)}" placeholder="${trUI("Reason for this change")}">
+            <label class="tw-field grow">${trUI("Reason for this change")}
+                <input class="inp" data-optional id="wk-save-reason" value="${states.esc(editor.reason)}" placeholder="${trUI("Reason for this change")}"></label>
             <button class="btn pri" data-wk="save-draft">${trUI("Save draft")}</button>
             <span role="alert" class="sm" style="color:var(--ember)"></span>
         </div>
@@ -401,20 +406,22 @@ function _reviewHtml(data, isOwner) {
             ${mine == r && r.status == "pending" ? `<button class="btn pri" data-wk="approve">${trUI("Approve this version")}</button>` : ""}
             </div>`).join("")}
         ${isOwner ? `<div class="row wrap" style="margin-top:8px">
-            ${eligible.length ? `<select class="inp" id="wk-reviewer" aria-label="${trUI("Reviewer")}">
-                ${eligible.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
+            ${eligible.length ? `<label class="tw-field">${trUI("Reviewer")}<select class="inp" required id="wk-reviewer" aria-label="${trUI("Reviewer")}">
+                ${eligible.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
                 <button class="btn" data-wk="request-review">${trUI("Request review")}</button>` :
                 !reviews.length ? `<span class="sm">${trUI("No other eligible readers have access to this page.")}</span>` : ""}
-            <select class="inp push" id="wk-cadence" aria-label="${trUI("Review cadence")}">
-                ${[3,6,12].map(m => `<option value="${m}" ${page.review_cadence_months == m ? "selected" : ""}>${trUI`Review every ${m} months`}</option>`).join("")}
-            </select><button class="btn pri" data-wk="publish" ${ready ? "" : "disabled"}>${trUI("Publish")}</button>
+            <label class="tw-field push">${trUI("Review cadence")}
+                <select class="inp" required id="wk-cadence" aria-label="${trUI("Review cadence")}">
+                    ${[3,6,12].map(m => `<option value="${m}" ${page.review_cadence_months == m ? "selected" : ""}>${trUI`Review every ${m} months`}</option>`).join("")}
+                </select></label><button class="btn pri" data-wk="publish" ${ready ? "" : "disabled"}>${trUI("Publish")}</button>
         </div>` : ""}
         ${isOwner && data.space_candidates?.length ? `<details style="margin-top:10px">
             <summary>${trUI("Add a reviewer to the space")}</summary>
             <p class="sm">${trUI("Space members can read and contribute to this space. Add a member only if they should have that access.")}</p>
-            <select class="inp" id="wk-member" aria-label="${trUI("New space member")}">
-                ${data.space_candidates.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
-            </select><button class="btn" data-wk="add-member">${trUI("Add space member")}</button>
+            <label class="tw-field">${trUI("New space member")}
+                <select class="inp" required id="wk-member" aria-label="${trUI("New space member")}">
+                    ${data.space_candidates.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
+                </select></label><button class="btn" data-wk="add-member">${trUI("Add space member")}</button>
         </details>` : ""}
         ${data.published_version_id ? `<details style="margin-top:10px" id="wk-compare">
             <summary>${trUI("Compare with published version")}</summary>
@@ -465,7 +472,8 @@ function _shareHtml(shares) {
     return `<div class="tr-card" style="margin-top:8px">
         <div class="up t3">${trUI("Share a link")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="wk-share-name" placeholder="${trUI("Recipient name")}">
+            <label class="tw-field">${trUI("Recipient name")}
+                <input class="inp" required id="wk-share-name" placeholder="${trUI("Recipient name")}"></label>
             <button class="btn pri" data-wk="do-share">${trUI("Create link")}</button>
         </div>
         ${shares.map(s => `<div class="tr-track-row"><span class="grow">${states.esc(s.recipient_name)}${
@@ -480,8 +488,10 @@ function _publicRequestHtml() {
     return `<div class="tr-card" style="margin-top:8px">
         <div class="up t3">${trUI("Request public visibility")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="wk-public-slug" placeholder="public-url-slug">
-            <input class="inp grow" id="wk-public-reason" placeholder="${trUI("Reason")}">
+            <label class="tw-field">${trUI("URL slug")}
+                <input class="inp" required id="wk-public-slug" placeholder="public-url-slug"></label>
+            <label class="tw-field grow">${trUI("Reason")}
+                <input class="inp" required id="wk-public-reason" placeholder="${trUI("Reason")}"></label>
             <label class="sm t3"><input type="checkbox" id="wk-public-indexing"> ${trUI("allow search engines")}</label>
             <button class="btn pri" data-wk="do-request-public">${trUI("Submit")}</button>
         </div>

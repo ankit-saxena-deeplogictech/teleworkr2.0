@@ -38,9 +38,8 @@ async function _view() {
     const root = state.root;
     root.innerHTML = `<div class="page tr">
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="mt-from" type="date" value="${states.esc(state.fromDate)}">
-            <span class="sm t3">${trUI("to")}</span>
-            <input class="inp" id="mt-to" type="date" value="${states.esc(state.toDate)}">
+            <label class="tw-field">${trUI("From")}<input data-optional class="inp" id="mt-from" type="date" value="${states.esc(state.fromDate)}"></label>
+            <label class="tw-field">${trUI("To")}<input data-optional class="inp" id="mt-to" type="date" value="${states.esc(state.toDate)}"></label>
             <button class="btn" data-mt="rollup">${trUI("Retention rollup…")}</button>
         </div>
         <div id="mt-view"></div>

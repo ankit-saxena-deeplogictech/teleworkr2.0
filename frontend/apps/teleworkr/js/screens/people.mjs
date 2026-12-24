@@ -156,9 +156,10 @@ function _importBalances(root) {
             <div class="sm t3 mt">${trUI("Each row becomes a single dated ledger entry, attributed to the source system —\n                never a stored balance (A6). CSV with a header row:")} <span class="mono xs">${BALANCE_COLUMNS.join(",")}</span>.
                 ${trUI("Import people first. A balance row needs a person to attach to.")}</div>
             <label class="col sm t3" style="margin-top:8px;max-width:220px">${trUI("Cutover date")}
-                <input class="inp" type="date" id="pe-cutover" value="${states.esc(imp.cutover)}"></label>
-            <textarea class="inp pe-csv" id="pe-balances-csv" rows="8"
-                placeholder="${trUI("email,leave_type,days&#10;jane@acme.test,annual,9")}">${states.esc(imp.text)}</textarea>
+                <input class="inp" type="date" id="pe-cutover" required value="${states.esc(imp.cutover)}"></label>
+            <label class="tw-field">${trUI("Leave balances (CSV)")}
+                <textarea required class="inp pe-csv" id="pe-balances-csv" rows="8"
+                    placeholder="${trUI("email,leave_type,days&#10;jane@acme.test,annual,9")}">${states.esc(imp.text)}</textarea></label>
             <div class="row" style="gap:8px;margin-top:8px">
                 <button class="btn pri" data-pe="preview">${trUI("Preview")}</button>
                 ${imp.preview?.ok_rows ? `<button class="btn" data-pe="commit">${trUI`Commit ${imp.preview.ok_rows} row${englishSuffix(imp.preview.ok_rows)}`}</button>` : ""}

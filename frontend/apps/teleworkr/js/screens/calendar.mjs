@@ -228,16 +228,16 @@ async function _paintDay(root, focus) {
     if (focus) return _focusForm(panel, focus);
     panel.insertAdjacentHTML("beforeend", `<div class="up t3">${trUI("New meeting")}</div>
         <div class="row wrap">
-            <input class="inp" id="meet-title" placeholder="${trUI("Title")}" style="width:200px">
-            <input class="inp" id="meet-start" type="time" style="width:110px" value="10:00">
-            <select class="inp" id="meet-duration" style="width:100px">
+            <label class="tw-field">${trUI("Meeting title")}<input aria-required="true" class="inp" id="meet-title" placeholder="${trUI("Title")}" style="width:200px"></label>
+            <label class="tw-field">${trUI("Start time")}<input aria-required="true" class="inp" id="meet-start" type="time" style="width:110px" value="10:00"></label>
+            <label class="tw-field">${trUI("Duration")}<select aria-required="true" class="inp" id="meet-duration" style="width:100px">
                 <option value="15">${trUI("15 min")}</option>
                 <option value="30">${trUI("30 min")}</option>
                 <option value="45">${trUI("45 min")}</option>
                 <option value="60" selected>${trUI("60 min")}</option>
                 <option value="90">${trUI("90 min")}</option>
                 <option value="120">${trUI("120 min")}</option>
-            </select>
+            </select></label>
             <label class="build-check"><input type="checkbox" id="meet-recurring"> ${trUI("Project weekly cost")}</label>
         </div>
         <div class="row wrap">${state.roster.map(p => `<label class="build-check">

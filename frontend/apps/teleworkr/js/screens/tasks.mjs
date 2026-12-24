@@ -50,7 +50,7 @@ async function _view(item) {
             `<button class="tk-chip${state.filter.view == view ? " on" : ""}" data-tk="view" data-view="${view}"
                 aria-pressed="${state.filter.view == view}">${label}</button>`).join("")}</div>
         <div class="tk-head">
-            <input class="inp tk-q grow" id="tk-q" placeholder="${trUI("Search tasks")}" value="${states.esc(state.filter.q)}">
+            <label class="tw-field grow tk-q">${trUI("Search tasks")}<input class="inp" id="tk-q" placeholder="${trUI("Filter by title")}" value="${states.esc(state.filter.q)}"></label>
             <div class="tk-chips" role="group" aria-label="${trUI("Status")}">${STATUSES.map(status =>
                 `<button class="tk-chip${state.filter.status == status ? " on" : ""}" data-tk="filter" data-status="${status}"
                     aria-pressed="${state.filter.status == status}">${
@@ -58,11 +58,11 @@ async function _view(item) {
             <button class="btn pri" data-tk="create-toggle">${trUI("+ New task")}</button>
         </div>
         <div class="tk-create" id="tk-create" style="display:none">
-            <input class="inp grow" id="tk-c-title" placeholder="${trUI("What needs doing?")}" style="min-width:160px">
-            <input class="inp" id="tk-c-project" placeholder="${trUI("project (optional)")}" style="width:160px">
-            <input class="inp" id="tk-c-due" type="date" style="width:140px">
-            <label class="row sm t2">${trUI("Assignee")}
-                <select class="inp" id="tk-c-assignee" style="width:170px" disabled>
+            <label class="tw-field grow">${trUI("Task title")}<input aria-required="true" class="inp" id="tk-c-title" placeholder="${trUI("What needs doing?")}" style="min-width:160px"></label>
+            <label class="tw-field">${trUI("Project")}<input data-optional class="inp" id="tk-c-project" style="width:160px"></label>
+            <label class="tw-field">${trUI("Due date")}<input data-optional class="inp" id="tk-c-due" type="date" style="width:140px"></label>
+            <label class="tw-field">${trUI("Assignee")}
+                <select class="inp" id="tk-c-assignee" data-optional data-default style="width:170px" disabled>
                     <option value="">${trUI("Me")}</option>
                 </select>
             </label>
@@ -245,12 +245,12 @@ function _renderDetail(root, drawer, detail, caps) {
         </div>
         ${task.description ? `<p class="t2 sm">${states.esc(task.description)}</p>` : ""}
         <div class="tk-drawer-actions">
-            <select class="inp" aria-label="${trUI("Status")}" data-tk="status" ${editable ? "" : "disabled"}>
+            <label class="tw-field">${trUI("Status")}<select aria-required="true" class="inp" aria-label="${trUI("Status")}" data-tk="status" ${editable ? "" : "disabled"}>
                 ${task.status == "blocked" ? `<option value="blocked" selected disabled>${trUI("Blocked")}</option>` : ""}
                 ${NON_TERMINAL.map(status => `<option value="${status}"${task.status == status ? " selected" : ""}>${
                     STATUS_LABELS[status]}</option>`).join("")}
                 <option value="done"${task.status == "done" ? " selected" : ""}>${trUI("Done")}</option>
-            </select>
+            </select></label>
             <button class="btn pri sm" data-tk="timer">${trUI("Start timer")}</button>
             <button class="btn sm" data-tk="comment-btn">${trUI("Comment")}</button>
             <button class="btn sm" data-tk="watch">${watching ? trUI("Unwatch") : trUI("Watch")}</button>
@@ -280,7 +280,7 @@ function _renderDetail(root, drawer, detail, caps) {
                 <span class="tk-status-chip s-${states.esc(sub.status)} sm">${states.esc(STATUS_LABELS[sub.status] || sub.status)}</span></div>`).join("") :
                 `<p class="t3 sm">${trUI("No subtasks yet.")}</p>`}
             <div class="row" style="margin-top:6px; display:none" id="tk-subtask-form">
-                <input class="inp grow" id="tk-subtask-title" placeholder="${trUI("Subtask title")}">
+                <label class="tw-field grow">${trUI("Subtask title")}<input aria-required="true" class="inp" id="tk-subtask-title" placeholder="${trUI("Subtask title")}"></label>
                 <button class="btn sm" data-tk="subtask-add">${trUI("Add")}</button>
             </div>
         </div>
@@ -292,7 +292,7 @@ function _renderDetail(root, drawer, detail, caps) {
                     <span class="t3 xs"> · ${states.esc(comment.display_name || trUI("someone"))} · ${_ago(comment.created_at)}</span></div>`).join("") :
                 `<p class="t3 sm">${trUI("No comments yet.")}</p>`}
             <div class="row" style="margin-top:8px">
-                <input class="inp grow" id="tk-comment" placeholder="${trUI("Add a comment")}">
+                <label class="tw-field grow">${trUI("Comment")}<input aria-required="true" class="inp" id="tk-comment" placeholder="${trUI("Add a comment")}"></label>
                 <button class="btn sm" data-tk="comment-send">${trUI("Send")}</button>
             </div>
         </div>
@@ -312,8 +312,8 @@ function _renderDetail(root, drawer, detail, caps) {
         <div class="tk-drawer-section" ${editable ? "" : "hidden"}>
             <div class="up t3">${trUI("Block this task on another")}</div>
             <div class="row" style="margin-top:6px">
-                <input class="inp" id="tk-blocker" placeholder="${trUI("TASK- that blocks this one")}" style="width:210px">
-                <input class="inp grow" id="tk-block-reason" placeholder="${trUI("reason — required")}">
+                <label class="tw-field">${trUI("Blocking task ID")}<input aria-required="true" class="inp" id="tk-blocker" placeholder="${trUI("TASK- that blocks this one")}" style="width:210px"></label>
+                <label class="tw-field grow">${trUI("Reason")}<input aria-required="true" class="inp" id="tk-block-reason"></label>
                 <button class="btn sm" data-tk="block">${trUI("Block")}</button>
             </div>
         </div>

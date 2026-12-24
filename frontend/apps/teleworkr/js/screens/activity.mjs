@@ -47,8 +47,8 @@ async function _view() {
         <div class="tr-tabs">${tab("logins", trUI("Login log"))}${tab("people", trUI("People"))}${tab("apps", trUI("Apps"))}</div>
         <div class="sm t3" style="margin:6px 0 10px">${states.esc(NOTE)}</div>
         <div class="tr-card"><div class="row wrap" style="gap:6px;align-items:center">
-            <input class="inp" id="ac-from" type="date" value="${states.esc(state.from)}">
-            <input class="inp" id="ac-to" type="date" value="${states.esc(state.to)}">
+            <label class="tw-field">${trUI("From")}<input data-optional class="inp" id="ac-from" type="date" value="${states.esc(state.from)}"></label>
+            <label class="tw-field">${trUI("To")}<input data-optional class="inp" id="ac-to" type="date" value="${states.esc(state.to)}"></label>
             <span id="ac-filters" class="row wrap" style="gap:6px;align-items:center"></span>
             <button class="btn" id="ac-apply">${trUI("Apply")}</button>
             <button class="btn" id="ac-export">${trUI("Export CSV")}</button>
@@ -71,9 +71,10 @@ async function _view() {
 }
 
 function _renderFilters(host) {
-    const personSelect = (required) => `<select class="inp" id="ac-person" style="width:200px">
-        ${required ? `<option value="">${trUI("Choose a person…")}</option>` : `<option value="">${trUI("Everyone")}</option>`}
-        ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${p.person_id == state.person_id ? " selected" : ""}>${states.esc(p.display_name)}</option>`).join("")}</select>`;
+    const personSelect = (required) => `<label class="tw-field">${trUI("Person")}
+        <select ${required ? "required" : "data-optional"} class="inp" id="ac-person" style="width:200px">
+            ${required ? `<option value="">${trUI("Choose a person…")}</option>` : `<option value="">${trUI("Everyone")}</option>`}
+            ${state.roster.map(p => `<option value="${states.esc(p.person_id)}"${p.person_id == state.person_id ? " selected" : ""}>${states.esc(p.display_name)}</option>`).join("")}</select></label>`;
     if (state.tab == "logins") host.innerHTML = `${personSelect(false)}
         <label class="sm"><input type="checkbox" id="ac-flagged"${state.flagged_only ? " checked" : ""}> ${trUI("needs review only")}</label>`;
     else if (state.tab == "people") host.innerHTML = personSelect(true);

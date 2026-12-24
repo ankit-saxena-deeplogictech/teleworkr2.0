@@ -166,9 +166,10 @@ function _signalSentence(signal) {
 const _shareComposerHtml = _ => `<div class="tr-card" style="margin-top:10px">
     <div class="up t3">${trUI("Share a summary")}</div>
     <div class="row wrap" style="gap:6px;margin-top:6px">
-        <select class="inp" id="wc-share-recipient">
-            ${(state.roster || []).map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
-        </select>
+        <label class="tw-field">${trUI("Recipient")}
+            <select class="inp" required id="wc-share-recipient">
+                ${(state.roster || []).map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
+            </select></label>
         <span class="sm t3">${trUI("Last 14 days · expires in 14 days · revocable")}</span>
         <button class="btn pri push" data-wc="do-share">${trUI("Share")}</button>
     </div>
@@ -286,14 +287,22 @@ function _renderSignals(root, result) {
 function _openSignalEditor(root, result, signal_code) {
     const current = result.signals.find(s => s.signal_code == signal_code);
     const keys = Object.keys(current.threshold);
+    const labels = {
+        percent_over: trUI("Above contracted hours (%)"),
+        window_weeks: trUI("Averaging period (weeks)"),
+        consecutive_days: trUI("Consecutive days worked"),
+        days_per_fortnight: trUI("Days outside working hours per fortnight"),
+        unused_percent: trUI("Unused leave (%)"),
+        check_after_day_of_year: trUI("Check after day of year"),
+        percent: trUI("Blocked task time (%)")
+    };
     const editor = root.querySelector("#wc-signal-editor");
     editor.innerHTML = `<div class="tr-card" style="margin-top:10px">
         <div class="up t3">${trUI`Publish — ${states.esc(current.label)}`}</div>
-        ${keys.map(key => `<div class="row" style="margin-top:6px">
-            <span class="sm t3" style="width:180px">${states.esc(key)}</span>
-            <input class="inp" type="number" id="wc-th-${states.esc(key)}" value="${current.threshold[key]}" style="width:100px"></div>`).join("")}
-        <div class="row" style="margin-top:6px"><span class="sm t3" style="width:180px">offer_after_days</span>
-            <input class="inp" type="number" id="wc-ladder-offer" value="${current.ladder.offer_after_days}" style="width:100px"></div>
+        ${keys.map(key => `<label class="tw-field" style="margin-top:6px">${states.esc(labels[key] || key)}
+            <input class="inp" required type="number" id="wc-th-${states.esc(key)}" value="${current.threshold[key]}" style="width:100px"></label>`).join("")}
+        <label class="tw-field" style="margin-top:6px">${trUI("Offer support after (days)")}
+            <input class="inp" required type="number" id="wc-ladder-offer" value="${current.ladder.offer_after_days}" style="width:100px"></label>
         <button class="btn pri" data-wc="publish-signal" style="margin-top:8px">${trUI("Publish")}</button>
     </div>`;
     editor.querySelector("[data-wc=\"publish-signal\"]").addEventListener("click", async _ => {

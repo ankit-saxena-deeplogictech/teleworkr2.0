@@ -17,6 +17,10 @@
  */
 
 import {trUI} from "./messages.mjs";
+import {observeFields} from "./fieldlabels.mjs";
+
+// Desktop, mobile and the standalone applicant portal all render in place.
+if (typeof document != "undefined" && typeof MutationObserver != "undefined") observeFields(document);
 const TOAST_MS = 6000;      // A4: bottom-left, 6 seconds, one at a time
 
 /** Everything rendered here may carry text a person typed, so nothing is trusted. */

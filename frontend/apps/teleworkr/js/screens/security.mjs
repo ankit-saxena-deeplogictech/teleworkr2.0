@@ -126,17 +126,19 @@ function _renderDetection(root, sessionRows) {
     <div class="tr-card" style="margin-top:10px">
         <div class="up t3">${trUI("Bulk revoke")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <select class="inp" id="sc-revoke-target">
-                <option value="person">${trUI("One person")}</option>
-                <option value="role">${trUI("Everyone holding a role")}</option>
-                <option value="org">${trUI("The whole org")}</option>
-            </select>
-            <select class="inp" id="sc-revoke-person" style="width:200px">${state.roster.map(p =>
-                `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-            <input class="inp" id="sc-revoke-role" placeholder="${trUI("Role name")}" style="width:160px;display:none">
+            <label class="tw-field">${trUI("Revoke sessions for")}
+                <select required class="inp" id="sc-revoke-target">
+                    <option value="person">${trUI("One person")}</option>
+                    <option value="role">${trUI("Everyone holding a role")}</option>
+                    <option value="org">${trUI("The whole org")}</option>
+                </select></label>
+            <label class="tw-field">${trUI("Person")}
+                <select required class="inp" id="sc-revoke-person" style="width:200px">${state.roster.map(p =>
+                    `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
+            <label class="tw-field">${trUI("Role name")}<input required class="inp" id="sc-revoke-role" style="width:160px"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp grow" id="sc-revoke-reason" placeholder="${trUI("Reason")}">
+            <label class="tw-field grow">${trUI("Reason")}<input data-optional class="inp" id="sc-revoke-reason"></label>
             <button class="btn danger" data-sc="do-revoke">${trUI("Revoke")}</button>
         </div>
     </div>`;
@@ -145,8 +147,8 @@ function _renderDetection(root, sessionRows) {
     const personSelect = root.querySelector("#sc-revoke-person");
     const roleInput = root.querySelector("#sc-revoke-role");
     const refresh = _ => {
-        personSelect.style.display = targetSelect.value == "person" ? "" : "none";
-        roleInput.style.display = targetSelect.value == "role" ? "" : "none";
+        personSelect.closest("label").style.display = targetSelect.value == "person" ? "" : "none";
+        roleInput.closest("label").style.display = targetSelect.value == "role" ? "" : "none";
     };
     targetSelect.addEventListener("change", refresh); refresh();
 
@@ -183,8 +185,8 @@ function _renderIncidents(root, incidentRows) {
         ${state.newIncidentOpen ? `<div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("New incident")}</div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <input class="inp grow" id="sc-incident-title" placeholder="${trUI("Title")}">
-                <input class="inp" id="sc-incident-aware" type="date" title="${trUI("First aware on (optional, defaults to now)")}">
+                <label class="tw-field grow">${trUI("Title")}<input required class="inp" id="sc-incident-title"></label>
+                <label class="tw-field">${trUI("First aware on")}<input data-optional class="inp" id="sc-incident-aware" type="date" title="${trUI("First aware on (optional, defaults to now)")}"></label>
                 <button class="btn pri" data-sc="do-open-incident">${trUI("Open")}</button>
             </div>
         </div>` : ""}
@@ -243,15 +245,17 @@ function _renderIncidentDetail(root, {incident, actions, regulatory_clock_second
         <div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("Contain")}</div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <select class="inp" id="sc-contain-target">
-                    <option value="person">${trUI("One person")}</option>
-                    <option value="role">${trUI("Everyone holding a role")}</option>
-                    <option value="org">${trUI("The whole org")}</option>
-                </select>
-                <select class="inp" id="sc-contain-person" style="width:200px">${state.roster.map(p =>
-                    `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-                <input class="inp" id="sc-contain-role" placeholder="${trUI("Role name")}" style="width:140px;display:none">
-                <input class="inp grow" id="sc-contain-reason" placeholder="${trUI("Reason")}">
+                <label class="tw-field">${trUI("Revoke sessions for")}
+                    <select required class="inp" id="sc-contain-target">
+                        <option value="person">${trUI("One person")}</option>
+                        <option value="role">${trUI("Everyone holding a role")}</option>
+                        <option value="org">${trUI("The whole org")}</option>
+                    </select></label>
+                <label class="tw-field">${trUI("Person")}
+                    <select required class="inp" id="sc-contain-person" style="width:200px">${state.roster.map(p =>
+                        `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
+                <label class="tw-field">${trUI("Role name")}<input required class="inp" id="sc-contain-role" style="width:140px"></label>
+                <label class="tw-field grow">${trUI("Reason")}<input data-optional class="inp" id="sc-contain-reason"></label>
                 <button class="btn danger" data-sc="do-contain">${trUI("Revoke sessions")}</button>
             </div>
         </div>
@@ -259,10 +263,11 @@ function _renderIncidentDetail(root, {incident, actions, regulatory_clock_second
         <div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("Assess — what did this person touch")}</div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <select class="inp" id="sc-assess-person" style="width:200px">${state.roster.map(p =>
-                    `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-                <input class="inp" id="sc-assess-from" type="date">
-                <input class="inp" id="sc-assess-to" type="date">
+                <label class="tw-field">${trUI("Person")}
+                    <select required class="inp" id="sc-assess-person" style="width:200px">${state.roster.map(p =>
+                        `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
+                <label class="tw-field">${trUI("From")}<input required class="inp" id="sc-assess-from" type="date"></label>
+                <label class="tw-field">${trUI("To")}<input required class="inp" id="sc-assess-to" type="date"></label>
                 <button class="btn" data-sc="do-assess">${trUI("Assess")}</button>
             </div>
             <div id="sc-assess-result" class="sm t3" style="margin-top:6px"></div>
@@ -271,9 +276,11 @@ function _renderIncidentDetail(root, {incident, actions, regulatory_clock_second
         <div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("Notify")}</div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <select class="inp" id="sc-notify-people" multiple style="height:80px;width:220px">${state.roster.map(p =>
-                    `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-                <textarea class="inp grow" id="sc-notify-message" placeholder="${trUI("Message")}" style="min-height:80px"></textarea>
+                <label class="tw-field">${trUI("Recipients")}
+                    <select required class="inp" id="sc-notify-people" multiple style="height:80px;width:220px">${state.roster.map(p =>
+                        `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
+                <label class="tw-field grow">${trUI("Message")}
+                    <textarea required class="inp" id="sc-notify-message" style="min-height:80px"></textarea></label>
             </div>
             <button class="btn" data-sc="do-notify" style="margin-top:6px">${trUI("Record notification")}</button>
         </div>
@@ -281,7 +288,7 @@ function _renderIncidentDetail(root, {incident, actions, regulatory_clock_second
         <div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("Note")}</div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <input class="inp grow" id="sc-note-text" placeholder="${trUI("Add a note to the timeline")}">
+                <label class="tw-field grow">${trUI("Note")}<input required class="inp" id="sc-note-text" placeholder="${trUI("Add a note to the timeline")}"></label>
                 <button class="btn" data-sc="do-note">${trUI("Add")}</button>
             </div>
         </div>
@@ -289,7 +296,7 @@ function _renderIncidentDetail(root, {incident, actions, regulatory_clock_second
         <div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("Close")}</div>
             <div class="row wrap" style="gap:6px;margin-top:6px">
-                <input class="inp grow" id="sc-close-conclusion" placeholder="${trUI("Conclusion (required)")}">
+                <label class="tw-field grow">${trUI("Conclusion")}<input required class="inp" id="sc-close-conclusion"></label>
                 <button class="btn pri" data-sc="do-close">${trUI("Close incident")}</button>
             </div>
         </div>` : ""}`;
@@ -301,8 +308,8 @@ function _renderIncidentDetail(root, {incident, actions, regulatory_clock_second
     const containPerson = root.querySelector("#sc-contain-person");
     const containRole = root.querySelector("#sc-contain-role");
     const refreshContain = _ => {
-        containPerson.style.display = containTarget.value == "person" ? "" : "none";
-        containRole.style.display = containTarget.value == "role" ? "" : "none";
+        containPerson.closest("label").style.display = containTarget.value == "person" ? "" : "none";
+        containRole.closest("label").style.display = containTarget.value == "role" ? "" : "none";
     };
     containTarget.addEventListener("change", refreshContain); refreshContain();
 

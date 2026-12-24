@@ -32,7 +32,7 @@ export function panelsHtml(round, record, state) {
             ${panel.status == "scheduled" && state.canSchedule ? `<fieldset class="row wrap rc-interview-actions">
                 <button class="btn sm" data-rc="panel-move">${trUI("Reschedule")}</button>
                 <button class="btn sm pri" data-rc="panel-held">${trUI("Held · log time")}</button>
-                <input class="inp grow" data-panel-reason maxlength="2000" aria-label="${trUI("Reason for cancellation or no-show")}" placeholder="${trUI("Reason for cancellation or no-show")}">
+                <label class="tw-field grow">${trUI("Reason for cancellation or no-show")}<input class="inp" required data-panel-reason maxlength="2000" aria-label="${trUI("Reason for cancellation or no-show")}"></label>
                 <button class="btn sm" data-rc="panel-cancel">${trUI("Cancel interview")}</button>
                 <button class="btn sm" data-rc="panel-noshow">${trUI("Panel no-show")}</button>
             </fieldset>` : ""}
@@ -73,7 +73,7 @@ function composerHtml(record, state, moving) {
         <div class="sm t2">${base ? "" : trUI("Candidate timezone missing. Showing your timezone. ")}
             ${availability ? trUI("Candidate availability · ") + esc(availability) :
                 trUI("The candidate hasn’t shared availability yet.")}</div>
-        <div class="up t3">${trUI("Interviewers")}</div>
+        <div class="up t3">${trUI("Interviewers")} · ${trUI("Required")}</div>
         <div class="row wrap rc-roster">${(state.roster || []).map(person => `<label class="sm">
             <input type="checkbox" data-pc-person="${esc(person.person_id)}"${selected.includes(person.person_id) ? " checked" : ""}${
                 moving ? " disabled" : ""}>${esc(person.display_name || person.person_id)}</label>`).join("") ||
@@ -81,7 +81,7 @@ function composerHtml(record, state, moving) {
         <div class="row wrap rc-interview-actions">
             <label class="sm">${trUI("From date")}<input class="inp" type="date" data-pc-date required
                 value="${current?.date || today(zones[0])}"></label>
-            <label class="sm">${trUI("Timezone")}<select class="inp" data-pc-zone>${zones.map(z =>
+            <label class="sm">${trUI("Timezone")}<select class="inp" required data-pc-zone>${zones.map(z =>
                 `<option value="${esc(z)}">${esc(label(z))}</option>`).join("")}</select></label>
             <label class="sm">${trUI("Duration (min)")}<input class="inp" type="number" min="15" max="240" step="1" required
                 data-pc-minutes value="${minutes}"></label>
@@ -90,11 +90,11 @@ function composerHtml(record, state, moving) {
         <div class="sm t2">${trUI("Checks seven days of working hours, meetings, leave and capacity.")}</div>
         <div data-pc-results aria-live="polite"></div>
         <label class="sm">${trUI`Meeting link the candidate can open${moving?.meeting_url ? trUI(" (leave unchanged to reuse)") : ""}`}
-            <input type="url" class="inp" placeholder="https://…" maxlength="2048" data-pc-meeting ${moving?.meeting_url ? "" : "required"}
+            <input type="url" class="inp" placeholder="https://…" maxlength="2048" data-pc-meeting ${moving?.meeting_url ? "data-optional" : "required"}
                 value="${esc(moving?.meeting_url || "")}"></label>
-        ${moving ? `<input class="inp" data-pc-reason maxlength="2000" placeholder="${trUI("Why this interview is moving (optional)")}">` : ""}
+        ${moving ? `<label class="tw-field">${trUI("Reason for this change")}<input class="inp" data-optional data-pc-reason maxlength="2000"></label>` : ""}
         <div class="row wrap rc-interview-actions">
-            <label class="sm">${trUI("Manual start on first date")}<input class="inp" type="time" data-pc-start value="${current?.time || ""}"></label>
+            <label class="sm">${trUI("Manual start on first date")}<input class="inp" data-optional type="time" data-pc-start value="${current?.time || ""}"></label>
             <button class="btn" data-rc="panel-submit">${moving ? trUI("Move interview") : trUI("Schedule now")}</button>
             ${canOffer ? `<button class="btn pri" data-rc="panel-offer" disabled>${trUI("Offer slots to candidate")}</button>` : ""}
         </div>

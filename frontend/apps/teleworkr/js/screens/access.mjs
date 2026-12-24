@@ -139,10 +139,11 @@ function _renderRoles(root, roles, catalogue) {
             ${roles.map(role => `<div class="tr-track-row" style="align-items:flex-start">
                 <span class="grow"><b>${states.esc(role.is_builtin ? trUI(catalogue.builtin_roles[role.name]?.label || role.name) : role.name)}</b>${role.is_builtin ? "" : trUI(" · custom")}
                     <br><span class="sm t3">${trUI`${role.capabilities.length} capabilit${englishSuffix(role.capabilities.length, "y", "ies")} · ${role.holder_count} holder${englishSuffix(role.holder_count)}`}</span></span>
-                <select class="inp" data-ac="assign-person" data-role="${states.esc(role.name)}" style="width:160px">
-                    <option value="">${trUI("Assign to…")}</option>
-                    ${state.roster.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
-                </select>
+                <label class="tw-field">${trUI("Assign to")}
+                    <select data-optional class="inp" data-ac="assign-person" data-role="${states.esc(role.name)}" style="width:160px">
+                        <option value="">${trUI("Assign to…")}</option>
+                        ${state.roster.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}
+                    </select></label>
             </div>`).join("")}
         </div>`;
 
@@ -163,15 +164,16 @@ function _newRoleHtml(catalogue) {
     return `<div class="tr-card" style="margin-top:10px">
         <div class="up t3">${trUI("New role")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ac-role-name" placeholder="${trUI("Name")}">
-            <input class="inp grow" id="ac-role-desc" placeholder="${trUI("Description")}">
+            <label class="tw-field">${trUI("Role name")}<input required class="inp" id="ac-role-name"></label>
+            <label class="tw-field grow">${trUI("Description")}<input data-optional class="inp" id="ac-role-desc"></label>
         </div>
         <div style="margin-top:8px;max-height:220px;overflow-y:auto">
             ${capNames.map(cap => `<div class="row" style="gap:6px;padding:2px 0">
                 <label class="sm grow"><input type="checkbox" data-ac="cap-check" value="${states.esc(cap)}"> ${states.esc(trUI(catalogue.catalogue[cap].label))}</label>
-                <select class="inp" data-ac="cap-scope" data-cap="${states.esc(cap)}" style="width:140px">
-                    ${catalogue.catalogue[cap].scopes.map(s => `<option value="${states.esc(s)}">${states.esc(statusLabel(s))}</option>`).join("")}
-                </select>
+                <label class="tw-field">${trUI("Scope")}
+                    <select required class="inp" data-ac="cap-scope" data-cap="${states.esc(cap)}" style="width:140px">
+                        ${catalogue.catalogue[cap].scopes.map(s => `<option value="${states.esc(s)}">${states.esc(statusLabel(s))}</option>`).join("")}
+                    </select></label>
             </div>`).join("")}
         </div>
         <button class="btn pri" data-ac="do-new-role" style="margin-top:8px">${trUI("Create role")}</button>
@@ -240,14 +242,17 @@ function _grantHtml(catalogue) {
     return `<div class="tr-card" style="margin-top:10px">
         <div class="up t3">${trUI("Grant a time-boxed elevation")}</div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <select class="inp" id="ac-grant-person">${state.roster.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select>
-            <select class="inp" id="ac-grant-capability">${capNames.map(c => `<option value="${states.esc(c)}">${states.esc(trUI(catalogue.catalogue[c].label))}</option>`).join("")}</select>
-            <select class="inp" id="ac-grant-scope" style="width:140px"></select>
-            <input class="inp" id="ac-grant-scope-ref" placeholder="${trUI("Scope reference")}" style="width:120px;display:none">
+            <label class="tw-field">${trUI("Person")}
+                <select required class="inp" id="ac-grant-person">${state.roster.map(p => `<option value="${states.esc(p.person_id)}">${states.esc(p.display_name)}</option>`).join("")}</select></label>
+            <label class="tw-field">${trUI("Capability")}
+                <select required class="inp" id="ac-grant-capability">${capNames.map(c => `<option value="${states.esc(c)}">${states.esc(trUI(catalogue.catalogue[c].label))}</option>`).join("")}</select></label>
+            <label class="tw-field">${trUI("Scope")}
+                <select required class="inp" id="ac-grant-scope" style="width:140px"></select></label>
+            <label class="tw-field">${trUI("Scope reference")}<input required class="inp" id="ac-grant-scope-ref" style="width:120px"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="ac-grant-valid-to" type="date" placeholder="${trUI("Expires")}">
-            <input class="inp grow" id="ac-grant-reason" placeholder="${trUI("Reason (required)")}">
+            <label class="tw-field">${trUI("Expiry date")}<input required class="inp" id="ac-grant-valid-to" type="date"></label>
+            <label class="tw-field grow">${trUI("Reason")}<input required class="inp" id="ac-grant-reason"></label>
             <button class="btn pri" data-ac="do-grant">${trUI("Grant")}</button>
         </div>
     </div>`;
@@ -261,10 +266,10 @@ function _wireGrant(root, grants, catalogue) {
     const refreshScopes = _ => {
         const scopes = catalogue.catalogue[capSelect.value].scopes;
         scopeSelect.innerHTML = scopes.map(s => `<option value="${states.esc(s)}">${states.esc(statusLabel(s))}</option>`).join("");
-        scopeRefInput.style.display = needsRef.has(scopeSelect.value) ? "" : "none";
+        scopeRefInput.closest("label").style.display = needsRef.has(scopeSelect.value) ? "" : "none";
     };
     capSelect.addEventListener("change", refreshScopes);
-    scopeSelect.addEventListener("change", _ => {scopeRefInput.style.display = needsRef.has(scopeSelect.value) ? "" : "none";});
+    scopeSelect.addEventListener("change", _ => {scopeRefInput.closest("label").style.display = needsRef.has(scopeSelect.value) ? "" : "none";});
     refreshScopes();
 
     root.querySelector("[data-ac=\"do-grant\"]").addEventListener("click", async _ => {
@@ -290,10 +295,11 @@ async function _whoCan(root) {
     if (!state.whoCanCapability) state.whoCanCapability = Object.keys(catalogue.catalogue)[0];
     root.innerHTML = `
         <div class="row wrap">
-            <select class="inp" id="ac-whocan-capability">
-                ${Object.keys(catalogue.catalogue).map(c => `<option value="${states.esc(c)}"${
-                    c == state.whoCanCapability ? " selected" : ""}>${states.esc(trUI(catalogue.catalogue[c].label))}</option>`).join("")}
-            </select>
+            <label class="tw-field">${trUI("Capability")}
+                <select required class="inp" id="ac-whocan-capability">
+                    ${Object.keys(catalogue.catalogue).map(c => `<option value="${states.esc(c)}"${
+                        c == state.whoCanCapability ? " selected" : ""}>${states.esc(trUI(catalogue.catalogue[c].label))}</option>`).join("")}
+                </select></label>
         </div>
         <div class="tr-card" style="margin-top:10px" id="ac-whocan-results">${states.loading({rows: 2})}</div>`;
     root.querySelector("#ac-whocan-capability").addEventListener("change", async event => {

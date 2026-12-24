@@ -122,7 +122,7 @@ function _offerHtml(offer, candidate) {
     return `<fieldset class="tr-card" data-offer="${states.esc(offer.offer_id)}">
         <h3>${trUI`Choose an interview time · ${states.esc(offer.round_title)}`}</h3>
         ${slots.length ? `<p class="sm t2">${trUI`Times in ${states.esc(zone)}. Choose one to confirm your interview.`}</p>
-            ${slots.map(s => `<label class="sm row"><input type="radio" name="${states.esc(offer.offer_id)}"
+            ${slots.map(s => `<label class="sm row"><input type="radio" required name="${states.esc(offer.offer_id)}"
                 value="${s.scheduled_start}">${states.esc(slotText(s, zone))}</label>`).join("")}
             <div><button class="btn pri" data-pt="choose-slot" disabled>${trUI("Confirm interview")}</button></div>` :
             `<p class="sm t2">${trUI("These times have passed. Ask your recruiter for new options.")}</p>`}
@@ -238,8 +238,8 @@ function _availabilityHtml(candidate) {
     return `<div class="tr-card">
         <div class="up t3">${trUI("Your availability")}</div>
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="pt-tz" aria-label="${trUI("Time zone")}" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" value="${states.esc(candidate.timezone || "")}">
-            <input class="inp grow" id="pt-avail" aria-label="${trUI("Availability")}" placeholder="${trUI("When you're generally free")}" value="${states.esc(candidate.availability_notes || "")}">
+            <label class="tw-field">${trUI("Time zone")}<input class="inp" ${hours ? "required" : "data-optional"} id="pt-tz" aria-label="${trUI("Time zone")}" placeholder="${trUI("Timezone, e.g. Asia/Kolkata")}" value="${states.esc(candidate.timezone || "")}"></label>
+            <label class="tw-field grow">${trUI("Availability")}<input class="inp" data-optional id="pt-avail" aria-label="${trUI("Availability")}" placeholder="${trUI("When you're generally free")}" value="${states.esc(candidate.availability_notes || "")}"></label>
         </div>
         <label class="sm"><input type="checkbox" id="pt-hours"${hours ? " checked" : ""}>
             ${trUI("Limit interview suggestions to my weekly availability")}</label>
@@ -250,8 +250,8 @@ function _availabilityHtml(candidate) {
                     ${weekday.format(Date.UTC(2024, 0, day))}</label>`).join("")}
             </div>
             <div class="row wrap" style="gap:10px;margin-top:6px">
-                <label class="sm">${trUI("Start time")} <input class="inp" type="time" id="pt-start" value="${time(hours?.start_minute ?? 540)}"></label>
-                <label class="sm">${trUI("End time")} <input class="inp" type="time" id="pt-end" value="${time(hours?.end_minute ?? 1020)}"></label>
+                <label class="sm">${trUI("Start time")} <input class="inp" required type="time" id="pt-start" value="${time(hours?.start_minute ?? 540)}"></label>
+                <label class="sm">${trUI("End time")} <input class="inp" required type="time" id="pt-end" value="${time(hours?.end_minute ?? 1020)}"></label>
             </div>
         </div>
         <div class="row wrap" style="gap:6px">
@@ -273,10 +273,10 @@ function _myRecordHtml(record) {
     return `<div class="tr-card">
         <div class="up t3">${trUI("Your record")}</div>
         <div class="row wrap" style="gap:6px">
-            <input class="inp" id="pt-rec-name" placeholder="${trUI("Full name")}" value="${states.esc(record.full_name)}">
-            <input class="inp" id="pt-rec-email" placeholder="${trUI("Email")}" value="${states.esc(record.email)}">
-            <input class="inp" id="pt-rec-phone" placeholder="${trUI("Phone")}" value="${states.esc(record.phone || "")}">
-            <input class="inp grow" id="pt-rec-resume" placeholder="${trUI("Résumé link")}" value="${states.esc(record.resume_ref || "")}">
+            <label class="tw-field">${trUI("Full name")}<input class="inp" required id="pt-rec-name" value="${states.esc(record.full_name)}"></label>
+            <label class="tw-field">${trUI("Email")}<input class="inp" required id="pt-rec-email" placeholder="name@example.com" value="${states.esc(record.email)}"></label>
+            <label class="tw-field">${trUI("Phone")}<input class="inp" data-optional id="pt-rec-phone" value="${states.esc(record.phone || "")}"></label>
+            <label class="tw-field grow">${trUI("Résumé link")}<input class="inp" data-optional id="pt-rec-resume" placeholder="https://…" value="${states.esc(record.resume_ref || "")}"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <button class="btn sm pri" data-pt="save-record">${trUI("Save")}</button>
@@ -314,7 +314,7 @@ function _deletionHtml(status) {
     return `<div class="tr-card">
         <div class="up t3">${trUI("Delete my data")}</div>
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="pt-delete-reason" placeholder="${trUI("Reason (optional)")}">
+            <label class="tw-field grow">${trUI("Reason")}<input class="inp" data-optional id="pt-delete-reason"></label>
             <button class="btn sm danger" data-pt="do-delete-request">${trUI("Send request")}</button>
             <button class="btn sm" data-pt="delete-request-cancel">${trUI("Cancel")}</button>
         </div>
@@ -332,7 +332,7 @@ function _diversityHtml(data) {
         <p class="sm t3">${trUI("Used only in anonymous, aggregate fairness reporting — never seen by anyone making a\n            decision about you, and never shown below a minimum group size.")}</p>
         <button class="btn sm" data-pt="diversity-open" style="margin-top:6px">${trUI("Tell us about yourself")}</button>
     </div>`;
-    const selectHtml = (id, options, current) => `<select class="inp" id="${id}">
+    const selectHtml = (id, options, current) => `<select class="inp" data-optional id="${id}">
         ${options.map(([value, label]) => `<option value="${states.esc(value)}"${value == (current || "") ? " selected" : ""}>${states.esc(label)}</option>`).join("")}
     </select>`;
     return `<div class="tr-card">
@@ -341,7 +341,7 @@ function _diversityHtml(data) {
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <label class="sm t3">${trUI("Gender")}<br>${selectHtml("pt-div-gender", GENDER_OPTIONS, data.gender)}</label>
             <label class="sm t3">${trUI("Disability status")}<br>${selectHtml("pt-div-disability", DISABILITY_OPTIONS, data.disability_status)}</label>
-            <label class="sm t3">${trUI("Ethnicity")}<br><input class="inp" id="pt-div-ethnicity" placeholder="${trUI("Optional, free text")}" value="${states.esc(data.ethnicity || "")}"></label>
+            <label class="sm t3">${trUI("Ethnicity")}<br><input class="inp" data-optional id="pt-div-ethnicity" placeholder="${trUI("Optional, free text")}" value="${states.esc(data.ethnicity || "")}"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
             <button class="btn sm pri" data-pt="save-diversity">${trUI("Save")}</button>
@@ -356,6 +356,8 @@ function _wire(root, status, myRecord, accessLog, diversityData) {
         root.querySelector("#pt-schedule").hidden = !hours.checked;
         error.textContent = "";
         const zone = root.querySelector("#pt-tz");
+        zone.required = hours.checked;
+        zone.toggleAttribute("data-optional", !hours.checked);
         if (hours.checked && !zone.value.trim()) zone.value = localZone();
     });
     root.querySelector("[data-pt=\"save-availability\"]")?.addEventListener("click", async event => {

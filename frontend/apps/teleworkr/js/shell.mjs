@@ -232,20 +232,20 @@ function _renderOrgBootstrap(loginResponse) {
             <p class="t2 sm">${trUI("Your identity is verified.")} <b>${states.esc(orgName)}</b> ${trUI("does not exist\n                here yet — creating it makes you its first admin.")}</p>
             <div class="orgboot-form">
                 <label class="col sm t3">${trUI("Organisation name")}
-                    <input class="inp" id="ob-name" value="${states.esc(orgName)}"></label>
+                    <input class="inp" id="ob-name" aria-required="true" value="${states.esc(orgName)}"></label>
                 <label class="col sm t3">${trUI("Home jurisdiction")}
-                    <input class="inp" id="ob-home" placeholder="e.g. IN"></label>
+                    <input class="inp" id="ob-home" data-optional placeholder="e.g. IN"></label>
                 <label class="col sm t3">${trUI("Your jurisdiction")}
-                    <input class="inp" id="ob-jur" placeholder="e.g. IN"></label>
+                    <input class="inp" id="ob-jur" aria-required="true" placeholder="e.g. IN"></label>
                 <label class="col sm t3">${trUI("Start date")}
-                    <input class="inp" id="ob-start" type="date" value="${today}"></label>
+                    <input class="inp" id="ob-start" aria-required="true" type="date" value="${today}"></label>
                 <label class="col sm t3">${trUI("Employment status")}
-                    <select class="inp" id="ob-status">
+                    <select class="inp" id="ob-status" aria-required="true">
                         <option value="active">${trUI("active")}</option><option value="on_probation">${trUI("on probation")}</option>
                         <option value="terminated">${trUI("terminated")}</option><option value="retired">${trUI("retired")}</option>
                     </select></label>
                 <label class="col sm t3">${trUI("Contract type")}
-                    <select class="inp" id="ob-contract">
+                    <select class="inp" id="ob-contract" aria-required="true">
                         <option value="employee">${trUI("employee")}</option><option value="contractor">${trUI("contractor")}</option>
                     </select></label>
                 <button class="btn pri" id="ob-create">${trUI("Create organisation")}</button>
@@ -302,7 +302,7 @@ function _renderWizardStep1() {
             <p class="t2 sm">${states.esc(person.email || "")}</p>
             <div class="orgboot-form">
                 <label class="col sm t3" style="grid-column:1/-1">${trUI("Timezone")}
-                    <input class="inp" id="wz-tz" value="${states.esc(wizardTimezone)}"></label>
+                    <input class="inp" id="wz-tz" data-optional value="${states.esc(wizardTimezone)}"></label>
                 <button class="btn pri" id="wz-continue">${trUI("Continue")}</button>
                 <button class="btn" id="wz-skip">${trUI("Skip — you can finish later")}</button>
             </div>
@@ -333,15 +333,13 @@ async function _renderWizardStep2() {
             <div class="tr-card" style="flex:1;min-width:280px">
                 <div class="up t3">${trUI("Hours")}</div>
                 <div class="row wrap" style="gap:8px;margin-top:8px">
-                    <input class="inp" id="wz-start" type="time" value="09:00" style="width:110px">
-                    <span class="sm t3">${trUI("to")}</span>
-                    <input class="inp" id="wz-end" type="time" value="17:30" style="width:110px">
+                    <label class="tw-field">${trUI("Start time")}<input aria-required="true" class="inp" id="wz-start" type="time" value="09:00" style="width:110px"></label>
+                    <label class="tw-field">${trUI("End time")}<input aria-required="true" class="inp" id="wz-end" type="time" value="17:30" style="width:110px"></label>
                 </div>
-                <div class="sm t3" style="margin-top:6px">${trUI("Timezone")}</div>
-                <input class="inp" id="wz-window-tz" value="${states.esc(wizardTimezone)}" style="margin-top:4px;width:100%">
+                <label class="tw-field" style="margin-top:6px;width:100%">${trUI("Timezone")}<input aria-required="true" class="inp" id="wz-window-tz" value="${states.esc(wizardTimezone)}" style="margin-top:4px;width:100%"></label>
                 <div class="sm t3" style="margin-top:8px">${trUI("Days")}</div>
                 <div class="row wrap" style="gap:4px;margin-top:4px">
-                    ${[1,2,3,4,5,6,7].map(d => `<label class="sm"><input type="checkbox" data-wz-day="${d}"${d<=5?" checked":""}> ${["M","T","W","T","F","S","S"][d-1]}</label>`).join("")}
+                    ${[1,2,3,4,5,6,7].map(d => `<label class="sm"><input type="checkbox" data-wz-day="${d}"${d<=5?" checked":""}> ${[trUI("Mon"),trUI("Tue"),trUI("Wed"),trUI("Thu"),trUI("Fri"),trUI("Sat"),trUI("Sun")][d-1]}</label>`).join("")}
                 </div>
                 <div class="sm t3" style="margin-top:8px" id="wz-target"></div>
                 <button class="btn sm" id="wz-preview" style="margin-top:10px">${trUI("Preview against the team")}</button>
@@ -818,8 +816,9 @@ async function _renderNotifSettings(body) {
         Object.entries(CATEGORY_META).map(([category, meta]) => {
         const level = settings[category] || "live";
         return `<div class="tr-track-row">
-            <span class="grow sm">${states.esc(trUI(meta.label))}</span>
-            ${meta.mutable ? `<select class="inp" data-notif="level" data-category="${states.esc(category)}" style="width:90px">
+            ${meta.mutable ? `<label class="grow sm" for="notif-${states.esc(category)}">${states.esc(trUI(meta.label))}</label>` :
+                `<span class="grow sm">${states.esc(trUI(meta.label))}</span>`}
+            ${meta.mutable ? `<select class="inp" id="notif-${states.esc(category)}" aria-required="true" data-notif="level" data-category="${states.esc(category)}" style="width:90px">
                 <option value="live"${level == "live" ? " selected" : ""}>${trUI("Live")}</option>
                 <option value="digest"${level == "digest" ? " selected" : ""}>${trUI("Digest")}</option>
                 <option value="off"${level == "off" ? " selected" : ""}>${trUI("Off")}</option>

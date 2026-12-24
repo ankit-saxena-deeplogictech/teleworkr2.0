@@ -95,12 +95,12 @@ function _renderOverview(root, {provider, attribute_map, mfa_policy}) {
 
         <div class="tr-card" style="margin-top:10px">
             <div class="up t3">${trUI("Multi-factor policy — declared, not enforced by this app")}</div>
-            ${mfa_policy.map(row => `<div class="tr-track-row">
+            ${mfa_policy.map(row => `<label class="tr-track-row">
                 <span class="grow">${states.esc(TIER_LABELS[row.role_tier] || row.role_tier)}${row.is_default ? ` <span class="sm t3">${trUI("default")}</span>` : ""}</span>
-                <select class="inp" data-id="mfa-strength" data-tier="${states.esc(row.role_tier)}" style="width:220px">
+                <select required class="inp" data-id="mfa-strength" data-tier="${states.esc(row.role_tier)}" style="width:220px">
                     ${MFA_STRENGTHS.map(s => `<option value="${s}"${s == row.strength ? " selected" : ""}>${MFA_STRENGTH_LABELS[s]}</option>`).join("")}
                 </select>
-            </div>`).join("")}
+            </label>`).join("")}
         </div>`;
 
     for (const select of root.querySelectorAll("[data-id=\"mfa-strength\"]")) select.addEventListener("change", async event => {
@@ -145,13 +145,14 @@ function _renderFlagged(root, people) {
 function _resolveFormHtml(person) {
     return `<div class="tr-card" style="width:100%;margin:4px 0 0 0">
         <div class="row wrap" style="gap:6px">
-            <select class="inp" id="id-resolve-status">${EMPLOYMENT_STATUSES.map(s => `<option value="${s}">${s}</option>`).join("")}</select>
-            <input class="inp" id="id-resolve-jurisdiction" placeholder="${trUI("Jurisdiction (e.g. IN)")}" style="width:140px">
-            <input class="inp" id="id-resolve-contract" placeholder="${trUI("Contract type")}" style="width:140px">
+            <label class="tw-field">${trUI("Employment status")}
+                <select required class="inp" id="id-resolve-status">${EMPLOYMENT_STATUSES.map(s => `<option value="${s}">${s}</option>`).join("")}</select></label>
+            <label class="tw-field">${trUI("Jurisdiction")}<input required class="inp" id="id-resolve-jurisdiction" placeholder="${trUI("Jurisdiction (e.g. IN)")}" style="width:140px"></label>
+            <label class="tw-field">${trUI("Contract type")}<input required class="inp" id="id-resolve-contract" style="width:140px"></label>
         </div>
         <div class="row wrap" style="gap:6px;margin-top:6px">
-            <input class="inp" id="id-resolve-start" type="date">
-            <input class="inp grow" id="id-resolve-manager" placeholder="${trUI("Manager's email (optional)")}">
+            <label class="tw-field">${trUI("Start date")}<input required class="inp" id="id-resolve-start" type="date"></label>
+            <label class="tw-field grow">${trUI("Manager email")}<input data-optional class="inp" id="id-resolve-manager"></label>
             <button class="btn pri" data-id="do-resolve" data-person="${states.esc(person.person_id)}">${trUI("Resolve")}</button>
         </div>
     </div>`;

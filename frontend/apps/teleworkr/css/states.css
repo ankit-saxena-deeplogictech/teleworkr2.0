@@ -68,3 +68,16 @@
 .conflict .side h4 { font-size: 12px; color: var(--t3); margin-bottom: 6px; }
 .conflict .side pre { margin: 0; font-family: var(--f-data); font-size: 11.5px; white-space: pre-wrap;
     word-break: break-word; color: var(--t1); }
+
+/* Persistent captions on inline editors as well as full-page forms. */
+label.tw-field {
+    display: inline-flex; flex-direction: column; gap: 4px; vertical-align: bottom;
+    min-width: 0; max-width: 100%; font-size: 12px; color: var(--t2); line-height: 1.4;
+}
+label.tw-field[hidden] { display: none; }
+label.tw-field > .inp { max-width: 100%; min-width: 0; }
+label.tw-field.grow { min-width: min(160px, 100%); }
+.tw-caption { overflow-wrap: anywhere; }
+.tw-caption small { margin-inline-start: 5px; font-size: 11px; font-weight: 400; color: var(--t2); }
+.tw-caption .tw-required { color: var(--brand); font-weight: 600; }
+.tw-caption .tw-prefilled { color: var(--t2); font-style: italic; }

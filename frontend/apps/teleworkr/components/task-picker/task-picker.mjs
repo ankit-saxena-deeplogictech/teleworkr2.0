@@ -28,7 +28,7 @@ function pick(options={}) {
         back.className = "confirm-back";
         back.innerHTML = `<div class="picker" role="dialog" aria-modal="true">
             <h3>${_esc(options.title || trUI("Pick a task"))}</h3>
-            <input class="inp picker-q" placeholder="${trUI("Filter by title or TASK-id")}">
+            <label class="tw-field" style="width:100%">${trUI("Search tasks")}<input class="inp picker-q" placeholder="${trUI("Filter by title or TASK-id")}"></label>
             <div class="picker-list">${_rows(tasks)}</div>
             <div class="actions">
                 <button class="btn" data-x="cancel">${trUI("Cancel")}</button>

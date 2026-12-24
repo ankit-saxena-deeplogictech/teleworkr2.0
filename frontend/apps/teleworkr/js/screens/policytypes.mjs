@@ -14,8 +14,8 @@ const _check = (name, label, checked, value="yes") => `<label class="sm lp-check
 const _options = (choices, current) => Object.entries(choices).map(([key, label]) =>
     `<option value="${esc(key)}"${key == current ? " selected" : ""}>${esc(label)}</option>`).join("");
 const _number = (name, label, value, min=0, step="any") => `<label>${label}
-    <input class="inp" type="number" name="${name}" value="${esc(value)}" min="${min}" step="${step}"></label>`;
-const _codes = (name, label, codes) => `<label>${label}<input class="inp" name="${name}"
+    <input class="inp" data-optional type="number" name="${name}" value="${esc(value)}" min="${min}" step="${step}"></label>`;
+const _codes = (name, label, codes) => `<label>${label}<input class="inp" data-optional name="${name}"
     value="${esc(codes?.join?.(", "))}" placeholder="${trUI("Leave codes, comma separated")}"></label>`;
 
 export const statusFields = (name, values=[]) => Object.entries(STATUSES).map(([key, label]) =>
@@ -48,12 +48,12 @@ export function typeRow(type, lockCode) {
             ${_number("backdate", trUI("Backdating (days)"), type.backdating?.allowed_days, 0, 1)}
             ${_number("maximum", trUI("Max per request (days)"), type.max_per_request, 0.5, 0.5)}
             ${_number("cap", trUI("Max per period (days)"), type.max_per_period?.days, 0.5, 0.5)}
-            <label>${trUI("Period")}<select class="inp" name="period">
+            <label>${trUI("Period")}<select class="inp" data-optional name="period">
                 ${_options({quarter:trUI("Quarter"), year:trUI("Year")}, type.max_per_period?.period)}</select></label>
         </div>
         <div class="row wrap lp-checks">${_check("exception", trUI("Allow a short-notice exception"), type.notice?.short_notice_approvable)}</div>
         <div class="lv-fields">
-            <label>${trUI("Weekends and holidays")}<select class="inp" name="clubbing">
+            <label>${trUI("Weekends and holidays")}<select class="inp" data-optional name="clubbing">
                 ${_options(CLUBBING, type.clubbing?.mode)}</select></label>
             <label>${trUI("Clubbing window")}<select class="inp" name="window">
                 <option value="">${trUI("Choose a window")}</option>${_options(WINDOWS, type.clubbing?.window)}</select></label>
@@ -67,7 +67,7 @@ export function typeRow(type, lockCode) {
         </div>
         <div class="lv-fields">
             ${Array.from({length: 4}, (_, i) => `<label>${i ? trUI`Approval step ${i+1}` : trUI("Approval route")}
-                <select class="inp" name="${i ? "step" : "route"}" ${i ? "" : "required"}>
+                <select class="inp" name="${i ? "step" : "route"}" ${i ? "data-optional" : "required"}>
                     <option value="">${i ? trUI("No further step") : trUI("Choose an approver")}</option>
                     ${_options(APPROVERS, route[i])}</select></label>`).join("")}
         </div>

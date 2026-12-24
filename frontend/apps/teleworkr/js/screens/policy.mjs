@@ -67,7 +67,7 @@ function _edit(view, data, location, selectedId, reload, base, validation) {
     view.innerHTML = `<fieldset class="lv-editor lv-form" data-panel>
         <div class="row wrap lp-tools">
             <label class="sm grow">${trUI("Drafts and version history")}
-                <select class="inp" name="version">
+                <select class="inp" data-optional name="version">
                     ${options(drafts, trUI("Drafts"), "draft_id", d =>
                         trUI`${scopeLabel(d.policy.scope)} · Draft r${d.revision} · ${d.author_name}${!d.is_owner ? trUI(" · For approval") : ""}`)}
                     ${options(versions, trUI("Version history"), "policy_version_id", v =>
@@ -83,7 +83,7 @@ function _edit(view, data, location, selectedId, reload, base, validation) {
             <div class="row wrap lp-tools">
                 <div class="grow"><h3 data-title>${esc(title)}</h3>
                     <div class="sm t2">${esc(selected?.author_name)}${!editing ? trUI(" · Read only") : ""}</div></div>
-                ${prior.length ? `<label class="sm">${trUI("Compare with")}<select class="inp" name="compare">
+                ${prior.length ? `<label class="sm">${trUI("Compare with")}<select class="inp" data-optional name="compare">
                     ${prior.map(v => `<option value="${esc(v.policy_version_id)}" ${v.policy_version_id == basedOn ? "selected" : ""}>
                         v${esc(v.version)} · ${esc(v.effective_from)}</option>`).join("")}
                 </select></label><button class="btn sm" data-compare>${trUI("Compare")}</button>` : ""}
@@ -92,13 +92,13 @@ function _edit(view, data, location, selectedId, reload, base, validation) {
             <fieldset class="lv-editor" data-scope ${editing ? "" : "disabled"}>
                 <div class="lv-fields">
                     <label>${trUI("Jurisdiction")}<input class="inp" name="jurisdiction" required value="${esc(scope.jurisdiction)}" ${locked ? "readonly" : ""}></label>
-                    <label>${trUI("Contract type")}<input class="inp" name="contract" placeholder="${trUI("All contracts")}" value="${esc(scope.contract_type)}" ${locked ? "readonly" : ""}></label>
+                    <label>${trUI("Contract type")}<input class="inp" data-optional name="contract" placeholder="${trUI("All contracts")}" value="${esc(scope.contract_type)}" ${locked ? "readonly" : ""}></label>
                     <label>${trUI("Effective date")}<input class="inp" type="date" name="effective" required value="${esc(effective)}"></label>
-                    <label>${trUI("Escalate after (days)")}<input class="inp" type="number" name="escalation" min="1" step="1"
+                    <label>${trUI("Escalate after (days)")}<input class="inp" data-optional type="number" name="escalation" min="1" step="1"
                         value="${esc(policy.escalation_after_days)}"></label>
                 </div>
                 <label>${trUI("Public holidays (optional, comma-separated YYYY-MM-DD dates)")}
-                    <input class="inp" name="holidays" value="${esc((policy.holidays || []).join(", "))}"></label>
+                    <input class="inp" data-optional name="holidays" value="${esc((policy.holidays || []).join(", "))}"></label>
                 <fieldset class="lv-editor row wrap lp-checks" ${locked ? "disabled" : ""}>
                     <span class="sm">${trUI("Employment status · blank includes all")}</span>${statusFields("status", scope.status)}
                 </fieldset>

@@ -124,13 +124,14 @@ function _renderFull(root) {
 
     root.innerHTML = `
         <div class="row wrap" style="gap:6px">
-            <input class="inp grow" id="au-search" placeholder="${trUI("Search actor, object or id")}" value="${states.esc(state.searchText)}">
-            <select class="inp" id="au-category" style="width:160px">
-                <option value="">${trUI("All types")}</option>
-                ${state.coverage.categories.map(c => `<option value="${states.esc(c.name)}"${c.name == state.category ? " selected" : ""}>${states.esc(c.label)}</option>`).join("")}
-            </select>
-            <input class="inp" id="au-from" type="date" value="${states.esc(state.fromDate)}">
-            <input class="inp" id="au-to" type="date" value="${states.esc(state.toDate)}">
+            <label class="tw-field grow">${trUI("Search")}<input data-optional class="inp" id="au-search" placeholder="${trUI("Search actor, object or id")}" value="${states.esc(state.searchText)}"></label>
+            <label class="tw-field">${trUI("Category")}
+                <select data-optional class="inp" id="au-category" style="width:160px">
+                    <option value="">${trUI("All types")}</option>
+                    ${state.coverage.categories.map(c => `<option value="${states.esc(c.name)}"${c.name == state.category ? " selected" : ""}>${states.esc(c.label)}</option>`).join("")}
+                </select></label>
+            <label class="tw-field">${trUI("From")}<input data-optional class="inp" id="au-from" type="date" value="${states.esc(state.fromDate)}"></label>
+            <label class="tw-field">${trUI("To")}<input data-optional class="inp" id="au-to" type="date" value="${states.esc(state.toDate)}"></label>
             <button class="btn" data-au="export">${trUI("Export")}</button>
             ${state.canReadAll ? `<button class="btn" data-au="verify">${trUI("Integrity check")}</button>` : ""}
         </div>

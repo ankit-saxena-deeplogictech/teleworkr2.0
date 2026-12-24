@@ -486,14 +486,17 @@ const _manageRow = (survey, hasDraft) => `
         <div class="sv-manage-actions">
             ${!hasDraft && survey.status != "withdrawn" ? _button("new-version", trUI("New version")) : ""}
             ${survey.status == "published" ? `
-                <input class="inp" type="date" data-sv-extend aria-label="${trUI("New close date")}">
+                <label class="tw-field">${trUI("New close date")}
+                    <input class="inp" required type="date" data-sv-extend aria-label="${trUI("New close date")}"></label>
                 ${_button("extend", trUI("Extend"))}${_button("close", trUI("Close survey"))}` : ""}
             ${survey.can_view_results && ["closed", "results_published"].includes(survey.status) ? _button("results", trUI("Results")) : ""}
             ${survey.is_owner && survey.status == "closed" ? `
-                <input class="inp" data-sv-response placeholder="${trUI("What we're doing about it")}">
+                <label class="tw-field">${trUI("What we're doing about it")}
+                    <input class="inp" data-optional data-sv-response placeholder="${trUI("What we're doing about it")}"></label>
                 ${_button("publish-results", trUI("Publish results"), "pri")}` : ""}
             ${survey.status != "withdrawn" ? `<details><summary>${trUI("Withdraw")}</summary>
-                <input class="inp" data-sv-reason placeholder="${trUI("Reason")}">${_button("withdraw", trUI("Withdraw"), "danger")}</details>` : ""}
+                <label class="tw-field">${trUI("Reason")}
+                    <input class="inp" required data-sv-reason placeholder="${trUI("Reason")}"></label>${_button("withdraw", trUI("Withdraw"), "danger")}</details>` : ""}
         </div>
     </div>`;
 
@@ -574,11 +577,11 @@ function _composer(root, board, draft, review = null) {
             <span class="chip" data-stage>${states.esc(_stage(draft.status))}</span>
             ${_button("composer-close", trUI("Back to surveys"), "push")}</div>
         <div class="row wrap">
-            <label class="grow sm">${trUI("Title")}<input class="inp" id="sv-b-title" placeholder="${trUI("Title")}" value="${states.esc(draft.title)}"></label>
-            <label class="sm">${trUI("Survey code")}<input class="inp" id="sv-b-code" placeholder="${trUI("survey-code")}"
+            <label class="grow sm">${trUI("Title")}<input class="inp" required id="sv-b-title" placeholder="${trUI("Title")}" value="${states.esc(draft.title)}"></label>
+            <label class="sm">${trUI("Survey code")}<input class="inp" required id="sv-b-code" placeholder="${trUI("survey-code")}"
                 value="${states.esc(draft.code)}" ${draft.revision || versions.length ? "readonly" : ""}></label>
-            <label class="sm">${trUI("Opens")}<input class="inp" type="date" id="sv-b-opens" value="${states.esc(draft.opens_on)}"></label>
-            <label class="sm">${trUI("Closes")}<input class="inp" type="date" id="sv-b-closes" value="${states.esc(draft.closes_on)}"></label>
+            <label class="sm">${trUI("Opens")}<input class="inp" required type="date" id="sv-b-opens" value="${states.esc(draft.opens_on)}"></label>
+            <label class="sm">${trUI("Closes")}<input class="inp" required type="date" id="sv-b-closes" value="${states.esc(draft.closes_on)}"></label>
         </div>
         <div class="up t3">${trUI("Confidentiality · fixed at publication")}</div>
         <div class="sv-mode-pick">
@@ -589,9 +592,9 @@ function _composer(root, board, draft, review = null) {
                 </label>`).join("")}
         </div>
         <div class="row wrap">
-            <label class="grow sm">${trUI("Audience by jurisdiction")}<input class="inp" id="sv-b-juris"
+            <label class="grow sm">${trUI("Audience by jurisdiction")}<input class="inp" data-optional id="sv-b-juris"
                 placeholder="${trUI("Comma-separated codes, blank for all")}" value="${states.esc(draft.jurisdictions)}"></label>
-            <label class="sm">${trUI("Results visible to")}<select class="inp" id="sv-b-visibility">
+            <label class="sm">${trUI("Results visible to")}<select class="inp" required id="sv-b-visibility">
                 ${["invited", "owner"].map(value => `<option value="${value}" ${draft.results_visible_to == value ?
                     "selected" : ""}>${_visibility(value)}</option>`).join("")}</select></label>
         </div>
@@ -607,8 +610,8 @@ function _composer(root, board, draft, review = null) {
         <div class="row wrap">${_button("add-section", trUI("+ Section"))}</div>
         <div class="row wrap">
             ${_button("preview", trUI("Preview as respondent"))}
-            ${versions.length ? `<select class="inp" id="sv-b-version" aria-label="${trUI("Published version")}">${versions.map((v, i) =>
-                `<option value="${i}">${trUI`Published v${states.esc(v.version)}`}</option>`).join("")}</select>${_button("compare", trUI("Compare"))}` : ""}
+            ${versions.length ? `<label class="tw-field">${trUI("Published version")}<select class="inp" data-optional id="sv-b-version" aria-label="${trUI("Published version")}">${versions.map((v, i) =>
+                `<option value="${i}">${trUI`Published v${states.esc(v.version)}`}</option>`).join("")}</select></label>${_button("compare", trUI("Compare"))}` : ""}
             ${_button("save-draft", trUI("Save draft"), "push")}${_button("review", ready ? trUI("Recheck") : trUI("Request review"), "pri")}
         </div>
         <div data-inspection></div>
@@ -629,42 +632,49 @@ function _composer(root, board, draft, review = null) {
 function _sectionHtml(section, si, mode, templates) {
     return `<div class="build-section" data-section="${si}">
         <div class="row wrap"><span class="up t3">${trUI`Section ${si + 1}`}</span>
-            <input class="inp grow" placeholder="${trUI("Section title")}" data-sec-title value="${states.esc(section.title)}">
+            <label class="tw-field grow">${trUI("Section title")}
+                <input class="inp" data-optional placeholder="${trUI("Section title")}" data-sec-title value="${states.esc(section.title)}"></label>
             ${_button("remove-section", trUI("Remove section"))}</div>
         ${section.questions.map((q, qi) => _questionHtml(q, qi, mode)).join("")}
         <div class="row wrap">${_button("add-question", trUI("+ Question"))}
-            <select class="inp" data-sv-template aria-label="${trUI("Question template")}">
-                ${templates.map(({name}, i) => `<option value="${i}">${states.esc(name)}</option>`).join("")}
-            </select>${_button("use-template", trUI("Use template"))}</div>
+            <label class="tw-field">${trUI("Question template")}
+                <select class="inp" data-optional data-sv-template aria-label="${trUI("Question template")}">
+                    ${templates.map(({name}, i) => `<option value="${i}">${states.esc(name)}</option>`).join("")}
+                </select></label>${_button("use-template", trUI("Use template"))}</div>
     </div>`;
 }
 
 function _questionHtml(q, qi, mode) {
     return `<div class="build-q" data-qi="${qi}">
         <div class="row wrap">
-            <input class="inp grow" placeholder="${trUI("Question text")}" data-q-text value="${states.esc(q.text)}">
-            <select class="inp" data-q-type aria-label="${trUI("Question type")}">
-                <option value="scale"${q.type == "scale" ? " selected" : ""}>${trUI`Scale ${q.scale ? states.esc(q.scale[0].value + "–" + q.scale.at(-1).value) : "1–5"}`}</option>
-                <option value="choice"${q.type == "choice" ? " selected" : ""}>${trUI("Choice")}</option>
-                <option value="text"${q.type == "text" ? " selected" : ""}>${trUI("Free text")}</option>
-            </select>
+            <label class="tw-field grow">${trUI("Question text")}
+                <input class="inp" required placeholder="${trUI("Question text")}" data-q-text value="${states.esc(q.text)}"></label>
+            <label class="tw-field">${trUI("Question type")}
+                <select class="inp" required data-q-type aria-label="${trUI("Question type")}">
+                    <option value="scale"${q.type == "scale" ? " selected" : ""}>${trUI`Scale ${q.scale ? states.esc(q.scale[0].value + "–" + q.scale.at(-1).value) : "1–5"}`}</option>
+                    <option value="choice"${q.type == "choice" ? " selected" : ""}>${trUI("Choice")}</option>
+                    <option value="text"${q.type == "text" ? " selected" : ""}>${trUI("Free text")}</option>
+                </select></label>
             <label class="build-check"><input type="checkbox" data-q-required${q.required ? " checked" : ""}${mode != "attributed" ?
                 " disabled" : ""}> ${trUI("Required")}</label>
             ${_button("remove-question", trUI("Remove"))}
         </div>
         ${q.type == "scale" ? `<div class="row wrap">
-            <input class="inp grow" aria-label="${trUI("Low label")}" placeholder="${trUI("Low label")}" data-q-low value="${states.esc(q.low)}">
-            <input class="inp grow" aria-label="${trUI("High label")}" placeholder="${trUI("High label")}" data-q-high value="${states.esc(q.high)}">
+            <label class="tw-field grow">${trUI("Low label")}
+                <input class="inp" data-optional aria-label="${trUI("Low label")}" placeholder="${trUI("Low label")}" data-q-low value="${states.esc(q.low)}"></label>
+            <label class="tw-field grow">${trUI("High label")}
+                <input class="inp" data-optional aria-label="${trUI("High label")}" placeholder="${trUI("High label")}" data-q-high value="${states.esc(q.high)}"></label>
         </div>` : ""}
         ${q.type == "choice" ? `<div class="build-opts">
             ${q.choices.map((choice, ci) => `<div class="row" data-oi="${ci}">
-                <input class="inp grow" placeholder="${trUI`Option ${ci + 1}`}" data-q-opt value="${states.esc(choice)}">
+                <label class="tw-field grow">${trUI`Option ${ci + 1}`}
+                    <input class="inp" required placeholder="${trUI`Option ${ci + 1}`}" data-q-opt value="${states.esc(choice)}"></label>
                 ${q.choices.length > 2 ? _button("remove-option", trUI("Remove option")) : ""}
             </div>`).join("")}
             ${_button("add-option", trUI("+ Option"))}
         </div>` : ""}
         ${q.type == "text" ? `<span class="sm t3">${trUI("Respondents will see a warning about identifying details.")}</span>` : ""}
-        <div class="row wrap"><input class="inp" placeholder="${trUI("Template name")}" data-template-name value="${states.esc(q.templateName)}">
+        <div class="row wrap"><label class="tw-field">${trUI("Template name")}<input class="inp" data-optional placeholder="${trUI("Template name")}" data-template-name value="${states.esc(q.templateName)}"></label>
             ${_button("save-template", trUI("Save as template"))}</div>
     </div>`;
 }

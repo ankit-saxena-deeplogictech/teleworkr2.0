@@ -80,7 +80,7 @@ function _batch(card, call, id, people, data, refresh) {
                     ${p.window_declared ? trUI("Hours declared") : trUI("Hours pending")}</span>
             </label>`).join("")}</div>
         ${ready ? `<div class="pe-batch">
-            <input class="inp grow" data-invite="url" aria-label="${trUI("Sign-in link")}" readonly>
+            <label class="tw-field grow">${trUI("Sign-in link")}<input class="inp" data-invite="url" aria-label="${trUI("Sign-in link")}" readonly></label>
             <button class="btn sm" data-invite="copy">${trUI("Copy sign-in link")}</button>
             <span class="sm t2">${trUI("Everyone uses the same sign-in page. Share the link directly.")}</span>
         </div>` : ""}

@@ -429,7 +429,7 @@ function _leaveRowHtml(row) {
         <div class="sm t3">${trUI`${states.esc(row.from_date)} – ${states.esc(row.to_date)} · ${row.days_deducted} day(s)${
             row.short_notice ? trUI(" · short notice") : ""}`}</div>
         ${declining ? `
-            <input class="inp" id="decline-reason-${states.esc(row.leave_request_id)}" placeholder="${trUI("Reason")}" style="min-height:44px">
+            <label class="tw-field">${trUI("Decline reason")}<input aria-required="true" class="inp" id="decline-reason-${states.esc(row.leave_request_id)}" placeholder="${trUI("Reason")}" style="min-height:44px"></label>
             <div class="row" style="gap:8px">
                 <button class="btn" data-who="cancel-decline" style="flex:1;min-height:44px">${trUI("Cancel")}</button>
                 <button class="btn danger" data-who="confirm-decline" data-id="${states.esc(row.leave_request_id)}"
