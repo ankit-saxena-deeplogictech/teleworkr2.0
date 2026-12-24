@@ -114,8 +114,9 @@ const GENERATED_INTERVIEW = `CASE WHEN p.meeting_id IS NOT NULL AND m.title LIKE
 
 // Only the meeting attendees receive a conference URL. Keep it out of
 // meeting titles, public availability projections and push payloads.
-const CALENDAR_EVENTS = `SELECT ${MEETING_COLUMNS}, p.meeting_url, ${GENERATED_INTERVIEW} FROM meeting m LEFT JOIN panel_assignment p
+const CALENDAR_FROM = `FROM meeting m LEFT JOIN panel_assignment p
     ON p.org_id=m.org_id AND p.meeting_id=m.meeting_id WHERE m.org_id=?`;
+const CALENDAR_EVENTS = `SELECT ${MEETING_COLUMNS}, p.meeting_url, ${GENERATED_INTERVIEW} ${CALENDAR_FROM}`;
 
 /**
  * Cancels a meeting. Only the owner may cancel it.
@@ -169,6 +170,19 @@ exports.forRangeAsync = async function(org_id, person_id, from_date, to_date) {
 async function _forParticipant(rows, person_id) {
     const visible = rows.map(row => ({...row, attendees: JSON.parse(row.attendees), is_owner: row.owner_person_id == person_id}))
         .filter(row => row.owner_person_id == person_id || row.attendees.includes(person_id));
+    return _localizeTitles(visible, person_id);
+}
+
+/** Find also covers past meetings. Keep the attendee list, agenda and join URLs out of the search projection. */
+exports.searchEventsAsync = async function(org_id, person_id) {
+    const visible = await dblayer.getQueryOrThrow(
+        `SELECT m.org_id, m.meeting_id, m.title, m.starts_at, ${GENERATED_INTERVIEW} ${CALENDAR_FROM}
+            AND m.status=? AND (m.owner_person_id=? OR EXISTS (SELECT 1 FROM json_each(m.attendees) WHERE value=?))
+            ORDER BY m.starts_at DESC`, [org_id, STATUSES.SCHEDULED, person_id, person_id]);
+    return _localizeTitles(visible, person_id);
+}
+
+async function _localizeTitles(visible, person_id) {
     const language = visible.some(row => row.generated_interview) && await languages.preferenceAsync(visible[0].org_id, person_id);
     return visible.map(({generated_interview, ...row}) => generated_interview ?
         {...row, title: notifications.interviewTitle(row.title, language)} : row);

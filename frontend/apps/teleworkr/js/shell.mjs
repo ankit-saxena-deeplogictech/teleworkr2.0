@@ -854,7 +854,7 @@ async function _notifOp(op, extra={}, silent=false) {
 function _wireChrome() {
     document.querySelector("#omni").addEventListener("click", _ => omniBar.open({
         myPersonId: projection?.person?.person_id, managerId: projection?.employment?.manager_person_id,
-        capabilities: projection?.capabilities || [], canReach: _canReach, setSurface, refreshClock: _refreshClock}));
+        surfaces: _reachable(), capabilities: projection?.capabilities || [], canReach: _canReach, setSurface, refreshClock: _refreshClock}));
 
     const menu = document.querySelector("#memenu"), avatar = document.querySelector("#avatar");
     avatar.addEventListener("click", event => {

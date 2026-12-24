@@ -1,7 +1,7 @@
 /** A3 — node --test frontend/tests/commands.test.mjs */
 import test from "node:test";
 import assert from "node:assert/strict";
-import {actions, localDate, matchesTarget, parseCommand, suggest} from "../apps/teleworkr/components/omni-bar/commands.mjs";
+import {findSections, actions, localDate, matchesTarget, parseCommand, suggest} from "../apps/teleworkr/components/omni-bar/commands.mjs";
 
 import {clientEventId} from "../apps/teleworkr/js/clientevent.mjs";
 
@@ -42,4 +42,13 @@ test("focus and log prefills use local dates and minute units", () => {
     assert.deepEqual(parseCommand("log 30m to 1038"),
         {action: "log", minutes: 30, date: localDate(), fragment: "1038"});
     assert.equal(parseCommand("who's free at 3").free[1], "3");
+});
+
+test("Find matches only reachable navigation labels, partial names and screen codes", () => {
+    const surfaces = [{id: "calendar", label: "Calendar", screen: "E1"}, {id: "team", label: "Team", screen: "E3"}];
+    for (const query of ["Calendar (E1)", "calen", "Calednar", "e1"])
+        assert.equal(findSections(query, surfaces)[0].id, "calendar");
+    assert.equal(findSections("e3", surfaces)[0].id, "team");
+    assert.deepEqual(findSections("Settings", surfaces), []);
+    assert.deepEqual(findSections("I1", surfaces), []);
 });

@@ -8,6 +8,7 @@ const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const wiki = require(`${TELEWORKR_CONSTANTS.LIBDIR}/wiki.js`);
+const meetings = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetings.js`);
 
 const PER_TYPE = 6, MAX_QUERY = 200, MESSAGE_BATCH = 250;
 const _normal = text => text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "")
@@ -30,10 +31,10 @@ function _score(query, tokens, item, text) {
     const ref = _normal(item.id);
     if (query == ref || query == label) return 100;
     if (item.type == "task") {
-        const number = ref.replace(/^task /, "");
-        if (number == query || ref.replaceAll(" ", "") == query) return 99;
-        if (ref.startsWith(query) || number.startsWith(query)) return 80;
-    }
+        const number = ref.replace(/^task /, ""), compact = ref.replaceAll(" ", "");
+        if (number == query || compact == query) return 99;
+        if (ref.startsWith(query) || number.startsWith(query) || compact.startsWith(query)) return 80;
+    } else if (query.length >= 4 && ref.includes(query)) return 80;
     if (label.startsWith(query)) return 90;
     if (label.includes(" " + query)) return 85;
     if (label.includes(query)) return 75;
@@ -128,5 +129,8 @@ exports.searchAsync = async function({org_id, actor_person_id, query}) {
             WHERE r.org_id=? AND i.person_id=? AND r.ended_at IS NULL ORDER BY r.created_at DESC`, [org_id, actor_person_id]);
         for (const row of rooms) offer({type: "room", id: row.room_id, label: row.title, sub: "Telemeet"});
     }
+    // Calendar visibility is independent of the capability to join live calls.
+    for (const row of await meetings.searchEventsAsync(org_id, actor_person_id))
+        offer({type: "meeting", id: row.meeting_id, label: row.title, sub: "Calendar", starts_at: row.starts_at});
     return {items: [...groups.values()].flatMap(group => group.map(match => match.item))};
 }

@@ -47,3 +47,28 @@ export function matchesTarget(fragment, task) {
     const ref = fragment.match(/^(?:task[- ]?)?(\d+)$/i);
     return !ref || task.id.toUpperCase() == "TASK-" + ref[1];
 }
+
+// Match the current shell projection, including translated labels and screen codes.
+export function findSections(query, surfaces) {
+    const normalize = value => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    const text = normalize(query);
+    if (!text) return [];
+    const tokens = text.split(" ");
+    const near = (token, word) => {
+        if (token.length < 4 || /\d/.test(token) || Math.abs(word.length-token.length) > 1) return false;
+        let i = 0;
+        while (i < token.length && token[i] == word[i]) i++;
+        if (token.length != word.length) return token.slice(i + Number(token.length > word.length)) ==
+            word.slice(i + Number(word.length > token.length));
+        return token.slice(i+1) == word.slice(i+1) || (token[i] == word[i+1] && token[i+1] == word[i] &&
+            token.slice(i+2) == word.slice(i+2));
+    };
+    return surfaces.flatMap(({id, label, screen}) => {
+        const translated = trUI(label);
+        const names = [translated, label, id, screen].map(normalize);
+        const words = names.join(" ").split(" ");
+        const rank = names.includes(text) ? 0 : tokens.every(t => words.some(w => w.includes(t))) ? 1 :
+            tokens.every(t => words.some(w => w.includes(t) || near(t, w))) ? 2 : 3;
+        return rank == 3 ? [] : [{type: "section", id, label: translated, sub: screen, rank}];
+    }).sort((a,b) => a.rank - b.rank).slice(0, 6);
+}

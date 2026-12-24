@@ -10,6 +10,7 @@ const wiki = require(`${TELEWORKR_CONSTANTS.LIBDIR}/wiki.js`);
 const chat = require(`${TELEWORKR_CONSTANTS.LIBDIR}/chat.js`);
 const apps = require(`${TELEWORKR_CONSTANTS.LIBDIR}/apps.js`);
 const telemeet = require(`${TELEWORKR_CONSTANTS.LIBDIR}/telemeet.js`);
+const meetings = require(`${TELEWORKR_CONSTANTS.LIBDIR}/meetings.js`);
 const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/search.js`);
 
 exports.runTestsAsync = async function(argv) {
@@ -71,13 +72,27 @@ exports.runTestsAsync = async function(argv) {
         check("cannot spoof the actor", !(await request("Confidential", {actor_person_id: owner.person_id})).items.length);
         check("memberships protect both page titles and embedded names", !(await find("playbook")).length && !(await find("Poster")).length);
         await wiki.addSpaceMemberAsync({...base, space_id, person_id: actor.person_id});
+        const starts_at = Math.floor(Date.now()/1000) + 3600;
+        const event = await meetings.createAsync({org_id, owner_person_id: owner.person_id, title: "Atlas roadmap",
+            starts_at, ends_at: starts_at + 1800, attendee_person_ids: [actor.person_id], agenda: "Internal notes"});
         const results = await find("atlas");
-        check("all six types, no suspended staff", results.map(r => r.type).join(",") == "task,person,file,message,app,room");
+        check("all seven types, no suspended staff", results.map(r => r.type).join(",") == "task,person,file,message,app,room,meeting");
         check("task and person deep links", results[0].id == task.task_ref && results[1].id == actor.person_id);
         check("message deep link", results[3].conversation_id == conversation_id && results[3].id == message.message_id &&
             results[3].seq == message.seq);
         check("file, catalogue and room deep links", results[2].id == page_id && results[2].space_id == space_id &&
             results[4].id == app_id && results[5].id == room.room_id);
+        const hit = (await find("atla raodmap"))[0];
+        check("a meeting without a room supports partial and fuzzy titles and Calendar navigation",
+            hit?.id == event.meeting_id && hit.label == event.title && hit.starts_at == starts_at &&
+            Object.keys(hit).sort().join(",") == "id,label,starts_at,sub,type");
+        check("organizer can find the meeting", (await request(event.title, {id: owner.email})).items[0]?.id == event.meeting_id);
+        check("an outsider cannot find a meeting by title or ID", await noLeak(event.title, {id: outsider.email}) &&
+            await noLeak(event.meeting_id, {id: outsider.email, actor_person_id: actor.person_id}));
+        for (const {type, id} of results.slice(1))
+            check(`partial ${type} identifier`, (await find(id.slice(2, 12))).some(item => item.type == type && item.id == id));
+        await meetings.cancelAsync({...base, meeting_id: event.meeting_id});
+        check("cancellation immediately hides a meeting", await noLeak(event.meeting_id) && await noLeak(event.title));
         check("no launch URLs or email addresses in results", !JSON.stringify(results).includes("example.invalid"));
         const ref = (await find("project poster"))[0];
         const shown = await wiki.pageAsync(org_id, actor.person_id, page_id);
@@ -114,13 +129,17 @@ exports.runTestsAsync = async function(argv) {
         check("explicit deny hides scoped groups", (await find("atlas")).map(r => r.type).join(",") == "person,app");
         check("denied tasks and rooms expose no counts even for an assignee or invitee",
             await noLeak(task.task_ref) && await noLeak("discussion"));
+        const past = await meetings.createAsync({org_id, owner_person_id: actor.person_id, title: "Review notes",
+            starts_at: starts_at - 86400, ends_at: starts_at - 84600});
+        check("Calendar history remains searchable without live call access", (await find(past.title))[0]?.id == past.meeting_id);
+        check("an admin outside the meeting cannot find it", await noLeak(past.title, {id: owner.email}));
         const unmatched = await request("quartz floater");
         check("an unmatched query never creates a task", unmatched.result && !unmatched.items.length &&
             (await tasks.listTasksAsync(base)).total == 9);
     } catch (err) {
         failed++; LOG.console(`  FAIL  Search tests threw: ${err.stack}\n`);
     } finally {
-        for (const table of ["room_invitee", "meeting_room", "chat_message", "chat_member", "chat_conversation", "app_catalogue",
+        for (const table of ["room_invitee", "meeting_room", "meeting", "chat_message", "chat_member", "chat_conversation", "app_catalogue",
             "wiki_review", "wiki_page_version", "wiki_page_pointer", "wiki_space_member", "wiki_page", "wiki_space", "task_event", "task",
             "notification", "audit_event", "capability_grant", "role_capability", "role", "employment", "org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org_id]);

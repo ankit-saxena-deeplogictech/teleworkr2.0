@@ -7,9 +7,10 @@ import {apiman} from "../../js/apiclient.mjs";
 import {clientEventId} from "../../js/clientevent.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../../js/states.mjs";
-import {actions, localDate, parseCommand, suggest, matchesTarget} from "./commands.mjs";
+import {actions, localDate, parseCommand, suggest, matchesTarget, findSections} from "./commands.mjs";
 
 const TYPES = {
+    section: [trUI("Sections")], meeting: [trUI("Meetings"), "calendar"],
     task: [trUI("Tasks"), "tasks"], person: [trUI("People"), "team"], file: [trUI("Files"), "wiki"],
     message: [trUI("Messages"), "chat"], app: [trUI("Apps"), "apps"], room: [trUI("Rooms"), "telemeet"]
 };
@@ -120,7 +121,8 @@ function _open(options) {
             if (!matches.length) continue;
             heading(name);
             for (const item of matches) add({key: type + item.id + (item.file_index ?? ""), item,
-                label: item.label, sub: item.sub, hint: "↗"});
+                label: item.label, sub: type == "meeting" ? new Date(item.starts_at*1000).toLocaleString(uiLanguage,
+                    {dateStyle: "medium", timeStyle: "short"}) : item.sub, hint: "↗"});
         }
         list.innerHTML = html;
         const chosen = rows.findIndex(row => row.key == lastKey);
@@ -146,7 +148,8 @@ function _open(options) {
         message("");
         const suggestions = suggest(query, parsed, allowed, recent);
         const commands = parsed.fragment || parsed.free ? [] : suggestions.map(action => ({...parsed, action}));
-        render(query, commands, [], false);
+        const sections = parsed.fragment || parsed.free ? [] : findSections(query, options.surfaces);
+        render(query, commands, sections, false);
         if (!query) return;
         message(parsed.free ? trUI("Checking working hours…") : trUI("Searching…"));
         timer = setTimeout(async () => {
@@ -164,7 +167,7 @@ function _open(options) {
                         commands.push({...parsed, task});
                 }
                 message("");
-                render(query, commands, items, true);
+                render(query, commands, [...sections, ...items], true);
             } catch (err) {
                 if (rev == revision) message(err.message || trUI("Search failed."), update);
             }
@@ -180,7 +183,8 @@ function _open(options) {
         message("");
         try {
             const {command, item} = row;
-            if (item) await options.setSurface(item.type == "draft" ? "tasks" : TYPES[item.type][1], item);
+            if (item?.type == "section") await options.setSurface(item.id);
+            else if (item) await options.setSurface(item.type == "draft" ? "tasks" : TYPES[item.type][1], item);
             else if (openInstead && command.task) await options.setSurface("tasks", command.task);
             else if (openInstead) await options.setSurface(actions[command.action].surface);
             else {

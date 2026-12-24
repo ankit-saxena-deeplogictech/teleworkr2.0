@@ -31,10 +31,13 @@ export async function render(root, item) {
     const {shell} = await import("../shell.mjs");
     const focus = item?.type == "command" && item.action == "focus" ? item : null;
     const today = _localDate(new Date());
-    state = {root, view: focus ? "day" : "week", selected: focus ? focus.date || _dateFor(today, 1) : today,
+    const meeting = item?.type == "meeting" ? item : null;
+    state = {root, view: focus || meeting ? "day" : "week", meetingId: meeting?.id,
+        selected: meeting ? _localDate(new Date(meeting.starts_at*1000)) : focus ? focus.date || _dateFor(today, 1) : today,
         canRead: shell.projection.capabilities.includes("task.read"),
         canJoin: shell.projection.capabilities.includes("telemeet.join")};
     await _view(focus);
+    if (meeting) root.querySelector('.cal-meet-row[aria-current="true"]')?.focus();
 }
 
 function _period() {
@@ -157,7 +160,7 @@ function _meetingRows(date) {
             ${m.attendees.length} ${m.attendees.length == 1 ? trUI("Person") : trUI("People")}` :
             trUI`Started by ${states.esc(m.room.owner_name)} · ${locale.formatTime(m.starts_at)}`;
         const canJoin = state.canJoin && (m.room || (m.attendees.length >= 2 && m.attendees.length <= 6));
-        return `<div class="cal-meet-row">
+        return `<div class="cal-meet-row"${m.meeting_id && m.meeting_id == state.meetingId ? ' aria-current="true" tabindex="-1"' : ""}>
             <div class="sm grow"><b>${states.esc(m.title)}</b> · ${time}
                 ${m.agenda ? `<div class="sm t2 meet-agenda">${trUI`Agenda · ${states.esc(m.agenda)}`}</div>` : ""}
                 ${m.room ? `<span class="cal-chip cal-live">${trUI`Open · ${m.room.live_count} in the call now`}</span>` : ""}</div>

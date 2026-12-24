@@ -32,6 +32,7 @@
     border-radius: var(--r-md); padding: 12px 14px; }
 .cal-meet-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere;
     padding: 6px 0; border-bottom: 1px dashed var(--stroke-2); }
+.cal-meet-row[aria-current="true"] { outline: 2px solid currentColor; outline-offset: 2px; }
 .cal-meet-row:last-of-type { border-bottom: none; }
 .meet-warning { color: var(--ember); }
 .meet-agenda { white-space: pre-wrap; overflow-wrap: anywhere; }
