@@ -41,70 +41,52 @@ let state = null;
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
     const caps = (await import("../shell.mjs")).shell.projection?.capabilities || [];
-    state = {root, canApproveTimesheets: caps.includes("timesheet.approve"),
-        canApproveLeave: caps.includes("leave.approve"), selected: new Set(),
-        openRow: null, openDetail: null, openLeave: null};
-    await _view();
+    const timesheets = caps.includes("timesheet.approve"), leave = caps.includes("leave.approve");
+    state = {selected: new Set(), openRow: null, openDetail: null};
+    root.innerHTML = `<div class="page tr">
+        ${leave ? '<section class="tr-card" data-c7-leave></section>' : ""}
+        ${timesheets ? '<section data-c7-timesheets></section>' : ""}
+        ${!timesheets && !leave ? states.empty({title: trUI("Nothing to approve here"),
+            body: trUI("You don't currently hold an approval capability.")}) : ""}
+    </div>`;
+    // Leave should be usable even while individual timesheet totals are loading.
+    if (leave) _mountLeave(root.querySelector("[data-c7-leave]"));
+    if (timesheets) await _view(root.querySelector("[data-c7-timesheets]"));
 }
 
-async function _view() {
-    const root = state.root;
+async function _view(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 5})}</div>`;
     try {
-        state.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
-
-        if (state.canApproveTimesheets) {
-            const [pending, missing] = await Promise.all([
-                _rest("pending", {}), _rest("missing", {})]);
-            state.queue = pending?.queue || [];
-            state.missing = missing?.missing || [];
-            await Promise.all(state.queue.map(async row => {
-                const target = await _call(API_CALENDAR, "week_target",
-                    {person_id: row.person_id, week_start: row.week_start});
-                row.target_seconds = target?.target_seconds ?? null;
-            }));
-        } else {state.queue = []; state.missing = [];}
-
-        state.leaveQueue = state.canApproveLeave ?
-            (await _call(API_LEAVE, "pending", {}))?.queue || [] : [];
-
-        _render(root);
+        const roster = await _call(API_CALENDAR, "roster", {date: _today()});
+        if (!root.isConnected) return;
+        state.roster = roster?.roster || [];
+        await _reloadTimesheets(root, true);
     } catch (err) {
         root.innerHTML = states.error({title: trUI("Couldn't load the approvals queue"), what: err.message,
             safe: trUI("Nothing was changed."), reference: `C7-${Date.now().toString(36).toUpperCase().slice(-4)}`});
-        states.bind(root, {retry: _ => _view()});
+        states.bind(root, {retry: _ => _view(root)});
     }
 }
 
-/** Reloads only the timesheet-derived state (queue/missing/target enrichment) after a write. */
-async function _reloadTimesheets(root) {
+/** Loads only the timesheet-derived state, independently of the leave panel. */
+async function _reloadTimesheets(root, initial=false) {
     const [pending, missing] = await Promise.all([
         _rest("pending", {}), _rest("missing", {})]);
-    if (!pending || !missing) return;
-    state.queue = pending.queue || []; state.missing = missing.missing || [];
+    if (!root.isConnected || (!initial && (!pending || !missing))) return;
+    state.queue = pending?.queue || []; state.missing = missing?.missing || [];
     await Promise.all(state.queue.map(async row => {
         const target = await _call(API_CALENDAR, "week_target", {person_id: row.person_id, week_start: row.week_start});
         row.target_seconds = target?.target_seconds ?? null;
     }));
+    if (!root.isConnected) return;
     state.openRow = null; state.openDetail = null;
-    _render(root);
-}
-
-async function _reloadLeave(root) {
-    state.leaveQueue = (await _call(API_LEAVE, "pending", {}))?.queue || [];
-    state.openLeave = null;
     _render(root);
 }
 
 const _nameOf = person_id => state.roster.find(p => p.person_id == person_id)?.display_name || person_id;
 
 function _render(root) {
-    root.innerHTML = `<div class="page tr">
-        ${state.canApproveTimesheets ? _timesheetSectionHtml() + _missingSectionHtml() : ""}
-        ${state.canApproveLeave ? _leaveSectionHtml() : ""}
-        ${(!state.canApproveTimesheets && !state.canApproveLeave) ? states.empty({title: trUI("Nothing to approve here"),
-            body: trUI("You don't currently hold an approval capability.")}) : ""}
-    </div>`;
+    root.innerHTML = _timesheetSectionHtml() + _missingSectionHtml();
     _wire(root);
 }
 
@@ -217,27 +199,95 @@ function _missingRowHtml(missing) {
 // Leave requests awaiting approval
 // ---------------------------------------------------------------------------
 
-function _leaveSectionHtml() {
-    return `<div class="tr-card" style="margin-top:10px">
-        <div class="up t3">${trUI("Leave requests awaiting approval")}</div>
-        ${state.leaveQueue.length ? state.leaveQueue.map(r => _leaveRowHtml(r)).join("") :
-            `<div class="tr-empty">${trUI("Nothing waiting.")}</div>`}
-    </div>`;
+function _mountLeave(panel) {
+    panel.innerHTML = `<div class="row">
+        <h2 class="grow">${trUI("Leave requests awaiting approval")}</h2>
+        <button class="btn sm" data-c7="leave-refresh">${trUI("Refresh")}</button>
+    </div><div data-requests aria-live="polite">${states.loading({rows: 2})}</div>`;
+    const list = panel.querySelector("[data-requests]"), refresh = panel.querySelector("[data-c7=leave-refresh]");
+    let queue = null, editing = null, deciding = false, revision = 0;
+
+    function draw() {
+        refresh.disabled = !!editing;
+        list.innerHTML = queue.length ? queue.map(row => _leaveRowHtml(row, editing)).join("") :
+            `<div class="tr-empty">${trUI("Nothing waiting.")}</div>`;
+    }
+
+    async function reload() {
+        if (!panel.isConnected || deciding || editing) return;
+        const current = ++revision;
+        refresh.disabled = true;
+        const response = await _call(API_LEAVE, "pending");
+        if (!panel.isConnected || current != revision) return;
+        refresh.disabled = false;
+        if (!Array.isArray(response?.queue)) {
+            queue = null;
+            list.innerHTML = states.error({title: trUI("Could not load leave requests"),
+                what: trUI("Refresh to try again.")});
+            states.bind(list, {retry: reload});
+        } else if (JSON.stringify(response.queue) != JSON.stringify(queue)) {
+            queue = response.queue;
+            draw();
+        }
+    }
+
+    refresh.onclick = reload;
+    list.onclick = async event => {
+        const button = event.target.closest("button[data-c7]");
+        if (!button || deciding) return;
+        const row = queue?.find(r => r.leave_request_id == button.dataset.id);
+        if (!row) return;
+        // Discard a poll started before an edit or decision. Keep the original
+        // step and text on screen until a decision is confirmed or cancelled.
+        ++revision;
+        if (button.dataset.c7 == "leave-open") {
+            editing = editing ? null : row.leave_request_id;
+            draw();
+            if (editing) list.querySelector("#c7-decline-reason").focus();
+            else await reload();
+            return;
+        }
+        const decline = button.dataset.c7 == "do-decline";
+        const reason = decline ? list.querySelector("#c7-decline-reason").value.trim() : null;
+        if (decline && !reason) {states.toast({message: trUI("A reason is required.")}); return;}
+        deciding = panel.inert = true;
+        const response = await _call(API_LEAVE, decline ? "decline" : "approve", {
+            leave_request_id: row.leave_request_id, expected_step: row.step_index,
+            ...(decline ? {reason} : {approve_as_exception: !!row.short_notice})});
+        if (!panel.isConnected) return;
+        deciding = panel.inert = false;
+        refresh.disabled = !!editing;
+        if (!response) return;
+        states.toast({message: decline ? trUI("Declined.") : response.final ? trUI("Approved.") :
+            trUI("Step approved. Waiting for the next approver.")});
+        queue = editing = null;
+        list.innerHTML = states.loading({rows: 1});
+        await reload();
+    };
+    const timer = setInterval(() => {
+        if (!panel.isConnected) return clearInterval(timer);
+        if (!document.hidden && !refresh.disabled) reload();
+    }, 10000);
+    return reload();
 }
 
-function _leaveRowHtml(request) {
-    const key = request.leave_request_id, open = state.openLeave == key;
+function _leaveRowHtml(request, editing) {
+    const key = request.leave_request_id, open = editing == key;
     const waitingDays = request.submitted_at ? Math.floor((Date.now()/1000 - request.submitted_at) / 86400) : null;
-    return `<div class="tr-track-row">
-        <span class="grow"><b>${states.esc(_nameOf(request.person_id))}</b> · ${states.esc(request.leave_type)} ·
-            ${states.esc(request.from_date)} – ${states.esc(request.to_date)} (${request.days_deducted}d${request.duration == "am" ? trUI(" · first half") : request.duration == "pm" ? trUI(" · second half") : ""})
-            <br><span class="sm t3">${trUI`step ${states.esc(request.step)}${
+    const type = request.leave_type_label && request.leave_type_label != request.leave_type ?
+        `${request.leave_type_label} (${request.leave_type})` : request.leave_type;
+    const step = {manager: trUI("Manager"), hr: trUI("HR"), manager_or_hr: trUI("Manager or HR"),
+        management_review: trUI("Management")}[request.step] || request.step;
+    return `<div class="tr-track-row wrap">
+        <span class="grow" style="overflow-wrap:anywhere"><b>${states.esc(request.display_name || request.person_id)}</b> · ${states.esc(type)} ·
+            ${states.esc(request.from_date)} – ${states.esc(request.to_date)} (${states.esc(request.days_deducted)}d${request.duration == "am" ? trUI(" · first half") : request.duration == "pm" ? trUI(" · second half") : ""})
+            <br><span class="sm t2" style="white-space:pre-wrap">${request.reason ? trUI`Reason · ${states.esc(request.reason)}` : trUI("No reason provided")}</span>
+            <br><span class="sm t3">${trUI`step ${states.esc(request.manager_unavailable ? trUI("HR review · manager unavailable") : step)}${
                 request.short_notice ? ` · <span class="chip warn">${trUI("short notice")}</span>` : ""}${
                 request.proof_provided ? ` · <span class="chip">${trUI("proof provided")}</span>` : ""}${
                 waitingDays != null ? trUI` · waiting ${waitingDays}d` : ""}`}</span></span>
-        <button class="btn sm pri" data-c7="leave-approve" data-id="${states.esc(key)}"${
-            request.short_notice ? ` data-exception="1"` : ""}>${request.short_notice ? trUI("Approve as exception") : trUI("Approve")}</button>
-        <button class="btn sm" data-c7="leave-open" data-id="${states.esc(key)}">${open ? trUI("Close") : trUI("Decline")}</button>
+        <button class="btn sm pri" data-c7="leave-approve" data-id="${states.esc(key)}" ${editing ? "disabled" : ""}>${request.short_notice ? trUI("Approve as exception") : trUI("Approve")}</button>
+        <button class="btn sm" data-c7="leave-open" data-id="${states.esc(key)}" ${editing && !open ? "disabled" : ""}>${open ? trUI("Close") : trUI("Decline")}</button>
     </div>
     ${open ? _leaveDeclineFormHtml(key) : ""}`;
 }
@@ -325,23 +375,6 @@ function _wire(root) {
             payload: {week_start: button.getAttribute("data-week")}, object_ref: button.getAttribute("data-week")});
         if (result) states.toast({message: trUI("Recorded.")});
     });
-
-    for (const button of root.querySelectorAll("[data-c7=\"leave-approve\"]")) button.addEventListener("click", async _ => {
-        const result = await _call(API_LEAVE, "approve", {leave_request_id: button.getAttribute("data-id"),
-            approve_as_exception: button.getAttribute("data-exception") == "1"});
-        if (result) {states.toast({message: result.final ? trUI("Approved.") : trUI("Step approved. Waiting for the next approver.")}); await _reloadLeave(root);}
-    });
-    for (const button of root.querySelectorAll("[data-c7=\"leave-open\"]")) button.addEventListener("click", _ => {
-        state.openLeave = state.openLeave == button.getAttribute("data-id") ? null : button.getAttribute("data-id");
-        _render(root);
-    });
-    root.querySelector("[data-c7=\"do-decline\"]")?.addEventListener("click", async _ => {
-        const button = root.querySelector("[data-c7=\"do-decline\"]");
-        const reason = root.querySelector("#c7-decline-reason").value.trim();
-        if (!reason) {states.toast({message: trUI("A reason is required.")}); return;}
-        const result = await _call(API_LEAVE, "decline", {leave_request_id: button.getAttribute("data-id"), reason});
-        if (result) {states.toast({message: trUI("Declined.")}); await _reloadLeave(root);}
-    });
 }
 
 const _rest = (op, extra = {}) => _call(API_TIME, op, extra);
@@ -353,7 +386,7 @@ async function _call(api, op, extra = {}) {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${decision ? "leavepost" : api}`, decision ? "POST" : "GET", {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
+        if (api != API_LEAVE || op != "pending") states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
         return null;
     }
     return response;

@@ -15,6 +15,7 @@ const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const setup = require(`${TELEWORKR_CONSTANTS.LIBDIR}/setup.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 const leaveapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/leave.js`);
+const leavepost = require(`${TELEWORKR_CONSTANTS.APIDIR}/leavepost.js`);
 
 let passed = 0, failed = 0;
 
@@ -74,6 +75,7 @@ exports.runTestsAsync = async function(argv) {
             rows: [{email: w.aliceEmail, leave_type: "EL", days: 20},
                 {email: w.aliceEmail, leave_type: "SNL", days: 3},
                 {email: w.bobEmail, leave_type: "EL", days: 10},
+                {email: w.carolEmail, leave_type: "EL", days: 10},
                 {email: w.carolEmail, leave_type: "SNL", days: 3}],
             source: "spreadsheet", cutover_date: "2026-04-01", commit: true});
 
@@ -86,6 +88,7 @@ exports.runTestsAsync = async function(argv) {
         await _testEscalations(w);
         await _testAPI(w);
         await _testHalfDayApprovals(w);
+        await _testUnavailableManagers(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  leave approvals tests threw: ${err}\n`); LOG.error(`Leave approvals tests threw: ${err.stack}`);
     } finally {
@@ -107,6 +110,10 @@ async function _testManagerStep(w) {
     const inQueue = bobQueue.find(item => item.leave_request_id == requested.request.leave_request_id);
     _check("the request appears in the manager's queue with the deciding context",
         Boolean(inQueue) && inQueue.balance_after > 0 && inQueue.step == "manager");
+    _check("the manager receives the employee name, type, dates and original reason",
+        inQueue.display_name == "alice" && inQueue.leave_type_label == "Earned leave" &&
+        inQueue.from_date == "2026-09-25" && inQueue.to_date == "2026-09-25" &&
+        inQueue.reason == "Family function" && !inQueue.manager_unavailable);
     _check("the queue says proof was not provided, without carrying the document",
         inQueue.proof_provided === false && !("fields" in inQueue));
 
@@ -167,6 +174,9 @@ async function _testSoDAndNonApprovers(w) {
     LOG.console("\n self-approval is blocked; strangers are refused\n");
     const own = await leave.requestLeaveAsync({org_id: w.org_id, person_id: w.carol,
         leave_type: "SNL", from_date: "2026-09-21", to_date: "2026-09-22", notice_days: 2});
+    _check("HR never receives their own request in the approval queue",
+        !(await leave.pendingApprovalsForAsync({org_id: w.org_id, actor_person_id: w.carol}))
+            .some(r => r.leave_request_id == own.request.leave_request_id));
     const sod = await _checkThrows("approving your own leave is blocked, naming the rule", _ =>
         leave.approveLeaveRequestAsync({org_id: w.org_id, actor_person_id: w.carol,
             leave_request_id: own.request.leave_request_id}));
@@ -189,6 +199,9 @@ async function _testManagerOrHr(w) {
     const carolQueue = await leave.pendingApprovalsForAsync({org_id: w.org_id, actor_person_id: w.carol});
     const inQueue = carolQueue.find(item => item.leave_request_id == requested.request.leave_request_id);
     _check("the SNL route appears in HR's queue", Boolean(inQueue) && inQueue.step == "manager_or_hr");
+    _check("the same request is also actionable for the direct manager",
+        (await leave.pendingApprovalsForAsync({org_id: w.org_id, actor_person_id: w.bob}))
+            .some(r => r.leave_request_id == requested.request.leave_request_id));
     _check("approvers see that proof was provided — not the document",
         inQueue.proof_provided === true && !JSON.stringify(inQueue).includes("medical-certificate.pdf"));
 
@@ -222,6 +235,12 @@ async function _testTwoStepRoute(w) {
     const hrQueue = await leave.pendingApprovalsForAsync({org_id: w.org_id, actor_person_id: w.carol});
     _check("HR sees it at the second step",
         hrQueue.some(item => item.leave_request_id == requested.request.leave_request_id && item.step == "hr"));
+
+    const stale = {id: w.carolEmail, org: w.org_id, leave_request_id: requested.request.leave_request_id, expected_step: 0};
+    for (const op of ["approve", "decline"]) {
+        const result = await leavepost.doService({...stale, op, reason: "Stale decision"});
+        _check(`a stale ${op} cannot decide the next step`, !result.result);
+    }
 
     const final = await leave.approveLeaveRequestAsync({org_id: w.org_id, actor_person_id: w.carol,
         leave_request_id: requested.request.leave_request_id});
@@ -353,6 +372,41 @@ async function _testHalfDayApprovals(w) {
         entries.some(e => e.kind == "deduction" && e.days === -0.5) && entries.some(e => e.kind == "reversal" && e.days === 0.5));
     _check("the released day can be requested without a stale deduction or cap",
         (await leave.balanceAsync(choice)).requestable == before.requestable && (await leave.evaluateAsync(choice)).allowed);
+}
+
+async function _testUnavailableManagers(w) {
+    const queue = actor_person_id => leave.pendingApprovalsForAsync({org_id: w.org_id, actor_person_id});
+    const request = async person_id => (await leave.requestLeaveAsync({org_id: w.org_id, person_id,
+        leave_type: "EL", from_date: "2027-11-02", to_date: "2027-11-02", reason: "Family event"})).request;
+    const noManager = await request(w.carol);
+    _check("a missing manager routes to an independent organisation approver",
+        (await queue(w.dave)).some(r => r.leave_request_id == noManager.leave_request_id && r.manager_unavailable));
+    await leave.approveLeaveRequestAsync({org_id: w.org_id, actor_person_id: w.dave,
+        leave_request_id: noManager.leave_request_id, expected_step: 0});
+    const history = await leaveapi.doService({op: "requests", id: w.carolEmail, org: w.org_id});
+    _check("the employee sees the fallback approval",
+        history.requests.some(r => r.leave_request_id == noManager.leave_request_id && r.status == "approved"));
+
+    const {leave_request_id} = await request(w.alice);
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.bob, capability: "leave.approve",
+        scope_type: "direct_reports", effect: "deny", granted_by: w.dave});
+    _check("a permission change removes the item from the manager's queue",
+        !(await queue(w.bob)).some(r => r.leave_request_id == leave_request_id));
+    for (const op of ["approve", "decline"]) {
+        const result = await leavepost.doService({op, org: w.org_id, id: w.bobEmail,
+            leave_request_id, expected_step: 0, reason: "No longer authorised"});
+        _check(`a denied manager cannot ${op} by request ID`, !result.result);
+    }
+    _check("HR receives requests stranded by an ineligible manager",
+        (await queue(w.carol)).some(r => r.leave_request_id == leave_request_id && r.manager_unavailable));
+    const declined = await leavepost.doService({op: "decline", org: w.org_id, id: w.carolEmail,
+        leave_request_id, expected_step: 0, reason: "Please reschedule"});
+    const updated = await leaveapi.doService({op: "requests", id: w.aliceEmail, org: w.org_id});
+    _check("the employee sees the HR decision and reason",
+        declined.result && updated.requests.some(r => r.leave_request_id == leave_request_id &&
+            r.status == "declined" && r.decision_reason == "Please reschedule" && r.decided_by_name == "carol"));
+    _check("a decided request leaves the queue",
+        !(await queue(w.carol)).some(r => r.leave_request_id == leave_request_id));
 }
 
 // ---------------------------------------------------------------------------

@@ -936,7 +936,7 @@ function _approvalSteps(route) {
 /** Does this step token accept this actor? manager is the person's manager as of the request. */
 function _stepAccepts(token, actor, managerPersonId, isOrgApprover) {
     switch (token) {
-        case "manager": return Boolean(managerPersonId) && managerPersonId == actor;
+        case "manager": return managerPersonId ? managerPersonId == actor : isOrgApprover;
         case "hr":
         case "management_review": return isOrgApprover;
         case "manager_or_hr":
@@ -945,14 +945,24 @@ function _stepAccepts(token, actor, managerPersonId, isOrgApprover) {
     }
 }
 
-async function _isOrgApproverAsync(org_id, actor_person_id, subject_person_id) {
-    const decision = await permissions.checkAsync({org_id, actor_person_id,
-        capability: "leave.approve", subject_person_id});
-    if (decision.allowed) return decision.matched_grant?.scope_type == "org";
-    // Engine-blocked (for example sod.self_approval) still means org-scoped: the
-    // block must surface as the decision error from the permission check inside
-    // the approval, not be laundered into a routing refusal.
-    return decision.outcome == "blocked_by_rule";
+// A manager step must have someone who can actually sign it. A missing,
+// inactive or unprivileged manager leaves the step with an org approver.
+async function _approverAsync(request, actor_person_id) {
+    if (!actor_person_id) return null;
+    const {org_id, person_id: subject_person_id} = request;
+    const employment = await spine.employmentAsOfAsync(org_id, actor_person_id);
+    if (!["active", "probation", "notice"].includes(employment?.status)) return null;
+    return permissions.checkAsync({org_id, actor_person_id, capability: "leave.approve", subject_person_id});
+}
+
+exports.eligibleManagerAsync = async function(request) {
+    const id = await spine.managerAsOfAsync(request.org_id, request.person_id, request.from_date);
+    return (await _approverAsync(request, id))?.allowed ? id : null;
+};
+
+function _checkStep(pending, expected) {
+    if (expected !== undefined && pending.approval_step !== expected)
+        throw new Error("This request has moved to another step. Refresh the approvals queue.");
 }
 
 async function _getRequestAsync(org_id, leave_request_id, query=dblayer.getQueryOrThrow) {
@@ -963,17 +973,31 @@ async function _getRequestAsync(org_id, leave_request_id, query=dblayer.getQuery
 
 /** The routing context for a pending request: steps, current token, manager and org-approver flag. */
 async function _approvalContextAsync(request, actor_person_id) {
-    const versionRows = await dblayer.getQueryOrThrow(
-        "SELECT * FROM leave_policy_version WHERE policy_version_id=?", [request.policy_version_id]);
-    const policy = JSON.parse(versionRows[0].policy);
-    const type = policy.leave_types.find(entry => entry.code == request.leave_type);
-    const steps = _approvalSteps(type.approval_route);
+    const [version] = await dblayer.getQueryOrThrow(
+        "SELECT policy FROM leave_policy_version WHERE org_id=? AND policy_version_id=?", [request.org_id, request.policy_version_id]);
+    const policy = JSON.parse(version?.policy || "{}");
+    const type = policy.leave_types?.find(entry => entry.code == request.leave_type);
+    const evaluation = JSON.parse(request.evaluation || "{}");
+    const steps = _approvalSteps(type?.approval_route || evaluation.approval_route || []);
     const token = steps[request.approval_step];
-    const manager = await spine.managerAsOfAsync(request.org_id, request.person_id, request.from_date);
-    const isOrgApprover = actor_person_id ?
-        await _isOrgApproverAsync(request.org_id, actor_person_id, request.person_id) : false;
-    const evaluation = JSON.parse(request.evaluation);
-    return {policy, type, steps, token, manager, isOrgApprover, evaluation};
+    const manager = ["manager", "manager_or_hr"].includes(token) ? await exports.eligibleManagerAsync(request) : null;
+    const decision = await _approverAsync(request, actor_person_id);
+    // An approver may hold both a direct-report grant and an org grant. The
+    // first matched grant alone does not describe the person's full scope.
+    const isOrgApprover = decision?.allowed && (decision.matched_grant?.scope_type == "org" ||
+        (await permissions.activeGrantsAsync(request.org_id, actor_person_id, {capability: "leave.approve"}))
+            .some(g => g.scope_type == "org" && g.effect == "allow"));
+    const accepts = decision?.allowed && _stepAccepts(token, actor_person_id, manager, isOrgApprover);
+    return {policy, type, steps, token, manager, accepts, decision, evaluation};
+}
+
+async function _decisionContextAsync(pending, request) {
+    _checkStep(pending, request.expected_step);
+    const context = await _approvalContextAsync(pending, request.actor_person_id);
+    if (context.decision?.outcome == "blocked_by_rule")
+        throw Object.assign(new Error(context.decision.reason), {decision: context.decision});
+    if (!context.accepts) throw new Error(`You are not the approver for this step (${context.token}).`);
+    return context;
 }
 
 /**
@@ -993,12 +1017,8 @@ exports.approveLeaveRequestAsync = async function(request) {
     const pending = await _getRequestAsync(request.org_id, request.leave_request_id);
     if (!pending || pending.status != REQUEST_STATUS.PENDING) throw new Error(
         `Leave request ${request.leave_request_id} is not awaiting approval.`);
-    const {steps, token, manager, isOrgApprover, evaluation} = await _approvalContextAsync(pending, request.actor_person_id);
-
-    if (!_stepAccepts(token, request.actor_person_id, manager, isOrgApprover)) throw new Error(
-        `You are not the approver for this step (${token}). ${token == "manager" ?
-            "The approver is the person's manager of record." : "This step needs an org-scoped leave approver (HR or org admin)."}`);
-    const shortNotice = evaluation.warnings.some(warning => warning.rule == "notice");
+    const {steps, token, manager, evaluation} = await _decisionContextAsync(pending, request);
+    const shortNotice = evaluation.warnings?.some(warning => warning.rule == "notice");
     if (token == "manager" && shortNotice && request.approve_as_exception !== true) throw new Error(
         "This request is short notice. The policy allows a manager-approved exception — approve it explicitly with approve_as_exception.");
 
@@ -1009,7 +1029,7 @@ exports.approveLeaveRequestAsync = async function(request) {
         audit: {action: "leave.approved", object_type: "leave_request", object_ref: pending.leave_request_id,
             subject_person_id: pending.person_id,
             detail: {leave_type: pending.leave_type, from_date: pending.from_date, to_date: pending.to_date,
-                days_deducted: pending.days_deducted, step: token, step_index: pending.approval_step,
+                days_deducted: pending.days_deducted, step: token, step_index: pending.approval_step, manager_unavailable: token == "manager" && !manager,
                 final: isFinal, short_notice_exception: request.approve_as_exception === true}},
         action: async exec => {
             const rows = await exec.getQuery(
@@ -1071,17 +1091,19 @@ exports.declineLeaveRequestAsync = async function(request) {
     const pending = await _getRequestAsync(request.org_id, request.leave_request_id);
     if (!pending || pending.status != REQUEST_STATUS.PENDING) throw new Error(
         `Leave request ${request.leave_request_id} is not awaiting approval.`);
-    const {steps, token, manager, isOrgApprover} = await _approvalContextAsync(pending, request.actor_person_id);
-    if (!_stepAccepts(token, request.actor_person_id, manager, isOrgApprover)) throw new Error(
-        `You are not the approver for this step (${token}).`);
+    const {token, manager} = await _decisionContextAsync(pending, request);
 
     const declined = await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "leave.approve", subject_person_id: pending.person_id,
         audit: {action: "leave.declined", object_type: "leave_request", object_ref: pending.leave_request_id,
             subject_person_id: pending.person_id, reason: request.reason,
-            detail: {leave_type: pending.leave_type, from_date: pending.from_date, step: token}},
+            detail: {leave_type: pending.leave_type, from_date: pending.from_date, step: token,
+                manager_unavailable: token == "manager" && !manager}},
         action: async exec => {
+            const current = await _getRequestAsync(request.org_id, pending.leave_request_id, exec.getQuery);
+            if (current?.status != REQUEST_STATUS.PENDING) throw new Error("The request is no longer pending.");
+            _checkStep(current, pending.approval_step);
             await exec.runCmd(`UPDATE leave_request SET status='declined', decided_by=?, decided_at=?,
                 decision_reason=? WHERE leave_request_id=?`,
                 [request.actor_person_id, _now(), request.reason, pending.leave_request_id]);
@@ -1149,21 +1171,25 @@ exports.cancelLeaveRequestAsync = async function(request) {
  */
 exports.pendingApprovalsForAsync = async function(request) {
     const pending = await dblayer.getQueryOrThrow(
-        "SELECT * FROM leave_request WHERE org_id=? AND status='pending' ORDER BY submitted_at ASC",
-        [request.org_id]);
+        `SELECT r.*, p.display_name FROM leave_request r JOIN person p ON p.person_id=r.person_id
+            WHERE r.org_id=? AND r.status='pending' AND r.person_id<>? ORDER BY r.submitted_at ASC`,
+        [request.org_id, request.actor_person_id]);
     const queue = [];
     for (const leaveRequest of pending) {
-        const {steps, token, manager, isOrgApprover, evaluation} = await _approvalContextAsync(leaveRequest, request.actor_person_id);
-        if (!_stepAccepts(token, request.actor_person_id, manager, isOrgApprover)) continue;
+        const {policy, type, steps, token, manager, accepts, evaluation} =
+            await _approvalContextAsync(leaveRequest, request.actor_person_id);
+        if (!accepts) continue;
         const balanceAfter = await exports.balanceAsync({org_id: request.org_id,
             person_id: leaveRequest.person_id, leave_type: leaveRequest.leave_type, asOf: _today()});
         const fields = leaveRequest.fields ? JSON.parse(leaveRequest.fields) : {};
         queue.push({leave_request_id: leaveRequest.leave_request_id, person_id: leaveRequest.person_id,
+            display_name: leaveRequest.display_name, leave_type_label: type?.label || leaveRequest.leave_type,
+            manager_unavailable: token == "manager" && !manager,
             leave_type: leaveRequest.leave_type, from_date: leaveRequest.from_date,
             to_date: leaveRequest.to_date, days_deducted: leaveRequest.days_deducted, duration: evaluation.duration || "full",
             step: token, step_index: leaveRequest.approval_step, steps: steps.length,
             balance_after: balanceAfter.available,
-            short_notice: evaluation.warnings.some(warning => warning.rule == "notice"),
+            short_notice: Boolean(evaluation.warnings?.some(warning => warning.rule == "notice")),
             proof_provided: Boolean(fields.proof || fields.medical_certificate),
             reason: leaveRequest.reason, submitted_at: leaveRequest.submitted_at});
 
@@ -1172,9 +1198,7 @@ exports.pendingApprovalsForAsync = async function(request) {
         // reusing the same escalation-window concept escalationsDueAsync already
         // has, not a new threshold. Deduped to once a day per request.
         const waitingDays = Math.floor((_now() - leaveRequest.submitted_at)/86400);
-        const versionRows = await dblayer.getQueryOrThrow(
-            "SELECT * FROM leave_policy_version WHERE policy_version_id=?", [leaveRequest.policy_version_id]);
-        const windowDays = (versionRows[0] ? JSON.parse(versionRows[0].policy).escalation_after_days : null) || DEFAULT_ESCALATION_DAYS;
+        const windowDays = policy.escalation_after_days || DEFAULT_ESCALATION_DAYS;
         if (waitingDays >= windowDays && !(await notifications.alreadyRaisedRecentlyAsync(
                 request.org_id, request.actor_person_id, "approval_sla", leaveRequest.leave_request_id, 86400)))
             try {

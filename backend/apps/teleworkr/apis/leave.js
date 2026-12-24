@@ -85,6 +85,7 @@ exports.doService = async jsonReq => {
             case "approve": {
                 const approved = await leave.approveLeaveRequestAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, leave_request_id: jsonReq.leave_request_id,
+                    expected_step: jsonReq.expected_step,
                     approve_as_exception: jsonReq.approve_as_exception === true});
                 return {...CONSTANTS.TRUE_RESULT, result: approved.result, step: approved.step,
                     final: approved.final, balance_after: approved.balance_after};
@@ -92,6 +93,7 @@ exports.doService = async jsonReq => {
             case "decline": {
                 const declined = await leave.declineLeaveRequestAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, leave_request_id: jsonReq.leave_request_id,
+                    expected_step: jsonReq.expected_step,
                     reason: jsonReq.reason});
                 return {...CONSTANTS.TRUE_RESULT, result: declined};
             }

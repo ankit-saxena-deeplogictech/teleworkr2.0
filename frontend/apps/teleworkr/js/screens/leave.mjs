@@ -115,8 +115,31 @@ function _balanceHTML(b) {
 }
 
 async function _requests(view, show) {
-    const {requests} = await _rest("requests");
+    let {requests} = await _rest("requests");
     if (!view.isConnected) return;
+    _renderRequests(view, show, requests);
+
+    // Watch only an open history with pending requests. Keep the last good
+    // response on a transient error and never replace an active cancellation.
+    async function refresh() {
+        if (!view.isConnected) return;
+        if (!document.hidden && !view.querySelector("[data-lv=cancel]:disabled")) {
+            try {
+                const updated = await _rest("requests");
+                if (!view.isConnected) return;
+                if (Array.isArray(updated.requests) && JSON.stringify(updated.requests) != JSON.stringify(requests)
+                        && !view.querySelector("[data-lv=cancel]:disabled")) {
+                    requests = updated.requests;
+                    _renderRequests(view, show, requests);
+                }
+            } catch (err) {LOG.error(`Leave history refresh failed: ${err}`);}
+        }
+        if (requests.some(row => row.status == "pending")) setTimeout(refresh, 10000);
+    }
+    if (requests.some(row => row.status == "pending")) setTimeout(refresh, 10000);
+}
+
+function _renderRequests(view, show, requests) {
     view.innerHTML = requests.length ? requests.map(row => {
         const dates = row.from_date == row.to_date ? _date(row.from_date) : `${_date(row.from_date)} – ${_date(row.to_date)}`;
         const status = STATUS[row.status] || row.status;
@@ -130,7 +153,7 @@ async function _requests(view, show) {
                 <span class="lv-status s-${esc(row.status)}">${esc(statusLabel(status))}</span>
             </div>
             ${row.reason ? `<div class="sm t2">${trUI`Reason · ${esc(row.reason)}`}</div>` : ""}
-            ${row.status == "pending" ? `<div class="sm">${trUI`Awaiting ${esc(row.next_approver || "approval")}`}</div>` : ""}
+            ${row.status == "pending" ? `<div class="sm">${trUI`Awaiting ${esc(trUI(row.next_approver || "approval"))}`}</div>` : ""}
             ${by || when ? `<div class="sm">${esc(status + by)}${when ? ` · ${esc(when)}` : ""}</div>` : ""}
             ${row.decision_reason ? `<div class="sm">${trUI`Decision · ${esc(row.decision_reason)}`}</div>` : ""}
             ${["pending","approved"].includes(row.status) ?

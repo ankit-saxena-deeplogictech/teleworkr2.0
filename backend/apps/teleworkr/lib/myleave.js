@@ -2,6 +2,7 @@
  * J3 employee reads. The team calendar shares absence dates only.
  * (C) 2026 TekMonks. All rights reserved.
  */
+const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
 const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
@@ -21,12 +22,14 @@ exports.historyAsync = async (org_id, person_id) => {
         `SELECT r.*, p.display_name AS decided_by_name FROM leave_request r
          LEFT JOIN person p ON p.person_id=r.decided_by
          WHERE r.org_id=? AND r.person_id=? ORDER BY r.created_at DESC, r.rowid DESC`, [org_id, person_id]);
-    return rows.map(row => {
+    return Promise.all(rows.map(async row => {
         const evaluation = JSON.parse(row.evaluation || "{}");
         const steps = (evaluation.approval_route || []).filter(token => token != "hr_informed");
+        let next = steps[row.approval_step];
+        if (row.status == "pending" && next == "manager" && !await leave.eligibleManagerAsync(row)) next = "hr";
         return {...row, duration: evaluation.duration || "full",
-            next_approver: row.status == "pending" ? STEPS[steps[row.approval_step]] || "Approver" : null};
-    });
+            next_approver: row.status == "pending" ? STEPS[next] || "Approver" : null};
+    }));
 };
 
 function _day(value) {

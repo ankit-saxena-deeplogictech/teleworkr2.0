@@ -1,5 +1,8 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Could not load leave requests": ["छुट्टी के अनुरोध लोड नहीं हो सके","休暇申請を読み込めませんでした"],
+    "No reason provided": ["कोई कारण नहीं दिया गया","理由の記載なし"],
+    "HR review · manager unavailable": ["मानव संसाधन समीक्षा · प्रबंधक उपलब्ध नहीं है","人事による確認 · マネージャーが不在です"],
     "Enter a reason of up to 500 characters.": ["500 अक्षरों तक का कारण लिखें।","理由を500文字以内で入力してください。"],
     "Choose a valid due date today or later.": ["आज या इसके बाद की मान्य नियत तारीख चुनें।","本日以降の有効な期限を選択してください。"],
     "Select one employee or one group.": ["एक कर्मचारी या एक समूह चुनें।","従業員1名またはグループを1つ選択してください。"],

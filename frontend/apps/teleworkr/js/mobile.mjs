@@ -84,7 +84,8 @@ async function _bootstrap() {
         state.capabilities = proj?.capabilities || [];
     } catch (err) {/* degrades to no capabilities — Who-needs-me just stays empty-gated */}
     if (state.queue.queued.length || state.queue.running) await _flushQueue();
-    await _loadClock();
+    if (state.tab == "who") await _loadWho();
+    else if (state.tab == "clock") await _loadClock();
 }
 
 // ---------------------------------------------------------------------------
@@ -127,6 +128,7 @@ async function _loadClock() {
         if (response?.result) board = response;
     } catch (err) {/* unreachable — fall through to local state, same as A8 degrades */}
     state.board = board;
+    if (state.tab != "clock") return;  // A late clock response must not replace an open approval.
 
     if (!board && !state.queue.running) {
         const card = state.root.querySelector("#mob-card");
@@ -370,6 +372,8 @@ function _renderNext() {
 async function _loadWho() {
     const card = state.root.querySelector("#mob-card");
     card.innerHTML = `<div class="tr-card">${states.loading({rows: 3})}</div>`;
+    const loading = card.firstElementChild;
+    state.decliningLeaveId = null;
 
     const canApproveTimesheets = state.capabilities.includes("timesheet.approve");
     const canApproveLeave = state.capabilities.includes("leave.approve");
@@ -384,10 +388,13 @@ async function _loadWho() {
             canApproveTimesheets ? _call(API_TIME, "pending", {}) : null,
             canApproveLeave ? _call(API_LEAVE, "pending", {}) : null
         ]);
+        if (!loading.isConnected || state.tab != "who") return;
+        if (canApproveLeave && !Array.isArray(leaveQueue?.queue)) throw new Error(trUI("Could not load leave requests"));
         state.roster = roster?.roster || [];
         state.timesheetQueue = timesheetQueue?.queue || [];
         state.leaveQueue = leaveQueue?.queue || [];
     } catch (err) {
+        if (!loading.isConnected || state.tab != "who") return;
         card.innerHTML = states.error({title: trUI("Couldn't load who needs you"), what: err.message,
             safe: trUI("Nothing was changed."), reference: `A11-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(card, {retry: _ => _loadWho()});
@@ -424,10 +431,15 @@ function _timesheetRowHtml(row) {
 
 function _leaveRowHtml(row) {
     const declining = state.decliningLeaveId == row.leave_request_id;
+    const type = row.leave_type_label && row.leave_type_label != row.leave_type ?
+        `${row.leave_type_label} (${row.leave_type})` : row.leave_type;
     return `<div class="tr-track-row" style="flex-direction:column;align-items:stretch;gap:6px">
-        <div class="sm">${states.esc(_nameOf(row.person_id))} · ${states.esc(row.leave_type)}</div>
-        <div class="sm t3">${trUI`${states.esc(row.from_date)} – ${states.esc(row.to_date)} · ${row.days_deducted} day(s)${
+        <div class="sm">${states.esc(row.display_name || _nameOf(row.person_id))} · ${states.esc(type)}</div>
+        <div class="sm t3">${trUI`${states.esc(row.from_date)} – ${states.esc(row.to_date)} · ${states.esc(row.days_deducted)} day(s)${
             row.short_notice ? trUI(" · short notice") : ""}`}</div>
+        <div class="sm t2" style="overflow-wrap:anywhere;white-space:pre-wrap">${row.reason ?
+            trUI`Reason · ${states.esc(row.reason)}` : trUI("No reason provided")}</div>
+        ${row.manager_unavailable ? `<span class="sm warn">${trUI("HR review · manager unavailable")}</span>` : ""}
         ${declining ? `
             <label class="tw-field">${trUI("Decline reason")}<input aria-required="true" class="inp" id="decline-reason-${states.esc(row.leave_request_id)}" placeholder="${trUI("Reason")}" style="min-height:44px"></label>
             <div class="row" style="gap:8px">
@@ -439,7 +451,7 @@ function _leaveRowHtml(row) {
                 <button class="btn" data-who="decline-leave" data-id="${states.esc(row.leave_request_id)}"
                     style="flex:1;min-height:44px">${trUI("Decline")}</button>
                 <button class="btn pri" data-who="approve-leave" data-id="${states.esc(row.leave_request_id)}"
-                    data-exception="${row.short_notice?1:0}" style="flex:1;min-height:44px">${trUI("Approve")}</button>
+                    style="flex:1;min-height:44px">${row.short_notice ? trUI("Approve as exception") : trUI("Approve")}</button>
             </div>`}
     </div>`;
 }
@@ -450,13 +462,13 @@ function _wireWho(card) {
     card.querySelectorAll('[data-who="open-ts"]').forEach(btn => btn.addEventListener("click",
         _ => _notOnMobile(trUI("Timesheet close"))));
     card.querySelectorAll('[data-who="approve-leave"]').forEach(btn => btn.addEventListener("click",
-        _ => _approveLeave(btn.dataset.id, btn.dataset.exception == "1")));
+        _ => _decideLeave(btn, false)));
     card.querySelectorAll('[data-who="decline-leave"]').forEach(btn => btn.addEventListener("click",
         _ => {state.decliningLeaveId = btn.dataset.id; _renderWho();}));
     card.querySelectorAll('[data-who="cancel-decline"]').forEach(btn => btn.addEventListener("click",
         _ => {state.decliningLeaveId = null; _renderWho();}));
     card.querySelectorAll('[data-who="confirm-decline"]').forEach(btn => btn.addEventListener("click",
-        _ => _declineLeave(btn.dataset.id)));
+        _ => _decideLeave(btn, true)));
 }
 
 async function _approveTimesheet(personId, weekStart) {
@@ -466,22 +478,21 @@ async function _approveTimesheet(personId, weekStart) {
     await _loadWho();
 }
 
-async function _approveLeave(id, asException) {
-    const response = await _call(API_LEAVE, "approve",
-        {leave_request_id: id, ...(asException ? {approve_as_exception: true} : {})});
+async function _decideLeave(button, decline) {
+    const panel = button.closest(".tr-card");
+    const row = state.leaveQueue.find(r => r.leave_request_id == button.dataset.id);
+    if (!row || panel.inert) return;
+    const reason = decline ? document.getElementById(`decline-reason-${row.leave_request_id}`)?.value.trim() : null;
+    if (decline && !reason) {states.toast({message: trUI("A reason is needed.")}); return;}
+    panel.inert = true;
+    const response = await _call(API_LEAVE, decline ? "decline" : "approve", {
+        leave_request_id: row.leave_request_id, expected_step: row.step_index,
+        ...(decline ? {reason} : {approve_as_exception: !!row.short_notice})});
+    if (!panel.isConnected || state.tab != "who") return;
+    panel.inert = false;
     if (!response) return;
-    states.toast({message: trUI("Approved.")});
-    await _loadWho();
-}
-
-async function _declineLeave(id) {
-    const input = state.root.querySelector(`#decline-reason-${id}`);
-    const reason = input?.value?.trim();
-    if (!reason) {states.toast({message: trUI("A reason is needed.")}); return;}
-    const response = await _call(API_LEAVE, "decline", {leave_request_id: id, reason});
-    if (!response) return;
-    state.decliningLeaveId = null;
-    states.toast({message: trUI("Declined.")});
+    states.toast({message: decline ? trUI("Declined.") : response.final ? trUI("Approved.") :
+        trUI("Step approved. Waiting for the next approver.")});
     await _loadWho();
 }
 
@@ -499,7 +510,9 @@ function _notOnMobile(featureName) {
 
 async function _call(api, op, extra = {}) {
     let response; try {
-        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${api}`, "GET", {op, ..._me(), ...extra}, true);
+        const decision = api == API_LEAVE && ["approve", "decline"].includes(op);
+        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${decision ? "leavepost" : api}`, decision ? "POST" : "GET",
+            {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
         states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
