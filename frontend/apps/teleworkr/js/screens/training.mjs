@@ -126,7 +126,10 @@ async function _catalogue(root) {
         };
         results.innerHTML = band("required", trUI("Required of you"), trUI("No required courses are assigned to you.")) +
             band("recommended", trUI("Recommended for you"), trUI("No recommendations are available right now."));
-        courseCard.wire(results, code => {state.course = code; state.player = null; _view();});
+        courseCard.wire(results, (code, launch) => {
+            if (launch) return _begin(code, root);
+            state.course = code; state.player = null; _view();
+        });
     }
     for (const button of filters) button.onclick = () => {state.filter = button.dataset.filter; update();};
     search.oninput = event => {state.search = event.target.value; update();};
@@ -144,6 +147,7 @@ async function _courseDetail(root, code) {
     const response = await _rest("course", {course_code: code});
     if (!response) throw new Error(trUI("The selected course could not be loaded."));
     const course = response.course, policy = response.policy;
+    const finished = response.modules.every(m => m.state == "passed");
     const startedSomething = response.modules.some(module => module.state != "not_started");
 
     root.innerHTML = `
@@ -154,7 +158,7 @@ async function _courseDetail(root, code) {
                     <p class="t2 sm">${trUI`v${course.version} · ${response.modules.length} modules · ~${course.minutes}m${
                         course.validity_years ? trUI` · certificate valid ${course.validity_years}y` : ""}`}</p></div>
                 ${course.state == "passed" ? `<span class="cc-pass">${trUI("Passed")}</span>` :
-                    `<button class="btn pri" data-tr="begin">${startedSomething ? trUI("Resume") : trUI("Start")}</button>`}
+                    `<button class="btn pri" data-tr="begin">${finished ? trUI("Finish course") : startedSomething ? trUI("Resume") : trUI("Start")}</button>`}
             </div>
             <div class="tr-panels">
                 <div class="tr-panel">
@@ -163,6 +167,8 @@ async function _courseDetail(root, code) {
                         <span class="tr-module-dot"></span>
                         <span class="grow">${states.esc(module.title)}</span>
                         <span class="sm t3">${module.questions?.length ? trUI`${module.questions.length} questions · ` : ""}~${module.minutes}m</span>
+                        ${module.state == "passed" ? `<span class="cc-pass">${trUI("Passed")}</span>` :
+                            `<button class="btn sm" data-tr-module="${states.esc(module.id)}">${module.state == "not_started" ? trUI("Start") : trUI("Resume")}</button>`}
                     </div>`).join("")}
                 </div>
                 <div class="tr-panel">
@@ -180,35 +186,55 @@ async function _courseDetail(root, code) {
             </div>
         </div>`;
     root.querySelector("[data-tr=\"back\"]").addEventListener("click", _ => {state.course = null; state.player = null; _view();});
-    root.querySelector("[data-tr=\"begin\"]")?.addEventListener("click", _ => _begin(code));
+    root.querySelector("[data-tr=\"begin\"]")?.addEventListener("click", _ => _begin(code, root));
+    for (const button of root.querySelectorAll("[data-tr-module]"))
+        button.onclick = () => _begin(code, root, button.dataset.trModule);
 }
 
 // ---------------------------------------------------------------------------
 // P4 — the player: the portal does not disappear
 // ---------------------------------------------------------------------------
 
-async function _begin(code) {
-    const detail = await _rest("course", {course_code: code});
-    if (!detail) return;
-    const next = detail.modules.find(module => !["passed", "completed"].includes(module.state))
-        || detail.modules[0];
-    const started = await _rest("start_module", {course_code: code, module_id: next.id});
-    if (!started) return;
+async function _begin(code, root, selected) {
+    if (root.inert) return;
+    root.inert = true;
+    try {
+        const detail = await _rest("course", {course_code: code});
+        if (!detail || !root.isConnected) return;
+        const remaining = detail.modules.filter(m => m.state != "passed");
+        if (!remaining.length) return await _finishCourse(code, root);
+        const next = selected ? remaining.find(m => m.id == selected) :
+            remaining.find(m => m.state != "not_started") || remaining[0];
+        if (!next) return await _view();
+        const started = await _rest("start_module", {course_code: code, module_id: next.id});
+        if (!started || !root.isConnected) return;
+        state.course = code;
+        state.player = {module_id: next.id};
+        await _view();
+    } finally {root.inert = false;}
+}
+
+async function _finishCourse(code, root) {
+    const certificate = await _rest("pass_course", {course_code: code});
+    if (!root.isConnected) return;
     state.course = code;
-    state.player = {module_id: next.id, started_at: performance.now()};
-    await _view();
+    state.player = null;
+    if (certificate) states.toast({message: trUI`Passed — certificate ${certificate.verification_code} issued.`});
+    return _view();
 }
 
 async function _player(root) {
     const code = state.course, moduleId = state.player.module_id;
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 3})}</div>`;
     const detail = await _rest("course", {course_code: code});
-    if (!detail) return;
+    if (!root.isConnected) return;
+    if (!detail) throw new Error(trUI("The selected course could not be loaded."));
     const course = detail.course;
     const modules = detail.modules;
     const currentIndex = modules.findIndex(module => module.id == moduleId);
     const current = modules[currentIndex];
-    const questions = current.questions || [];
+    if (!current || current.state == "passed") {state.player = null; return _view();}
+    const questions = current.quiz_passed ? [] : current.questions || [];
 
     root.innerHTML = `
         <div class="tr-player">
@@ -223,20 +249,42 @@ async function _player(root) {
                 ${questions.length ? questions.map((question, i) =>
                     `<div style="margin-bottom:14px">${questionCard.render({id: question.id, text: question.text,
                         type: question.type, options: question.options, required: false, free_text: false},
-                        {index: i+1, skipAllowed: false})}</div>`).join("")
-                    : `<div class="tr-empty">${trUI("This module has no questions — reading it completes it.")}</div>`}
+                        {index: i+1, answer: current.saved_answers?.[question.id], skipAllowed: false})}</div>`).join("")
+                    : `<div class="tr-empty">${current.quiz_passed ? trUI("Quiz passed. Complete this module to log your time.") : trUI("This module has no questions — reading it completes it.")}</div>`}
                 ${questions.length ? `<button class="btn pri" data-tr="check">${trUI("Check answers")}</button>` :
                     `<button class="btn pri" data-tr="complete-module">${trUI("Complete module & log time")}</button>`}
                 <div class="tr-feedback" id="tr-feedback"></div>
             </div>
         </div>`;
 
-    root.querySelector("[data-tr=\"exit\"]").addEventListener("click", _ => {state.player = null; _view();});
+    function collectAnswers() {
+        const answers = Object.create(null);
+        for (const card of root.querySelectorAll("[data-question]")) {
+            const value = questionCard.collect(card)?.value;
+            if (value !== undefined) answers[card.dataset.question] = value;
+        }
+        return answers;
+    }
+    root.querySelector('[data-tr="exit"]').onclick = async () => {
+        if (root.inert) return;
+        root.inert = true;
+        try {
+            player.saveId ||= clientEventId();
+            const saved = await _rest("save_progress", {course_code: code, module_id: moduleId,
+                elapsed_seconds: Math.floor((performance.now() - player.started_at)/1000),
+                answers: collectAnswers(), client_event_id: player.saveId});
+            if (!saved || !root.isConnected) return;
+            states.toast({message: trUI("Saved.")});
+            state.player = null;
+            await _view();
+        } finally {root.inert = false;}
+    };
     const elapsed = root.querySelector("[data-tr=\"elapsed\"]");
     const player = state.player;
+    player.started_at = performance.now();
     const timer = setInterval(() => {
         if (!elapsed.isConnected || state.player !== player) return clearInterval(timer);
-        elapsed.textContent = _ms(Math.floor((performance.now() - player.started_at)/1000));
+        elapsed.textContent = _ms((current.logged_seconds || 0) + Math.floor((performance.now() - player.started_at)/1000));
     }, 1000);
     state.ticker = timer;
 
@@ -244,53 +292,52 @@ async function _player(root) {
         for (const card of root.querySelectorAll("[data-question]"))
             questionCard.wire(card, _ => {});
         root.querySelector("[data-tr=\"check\"]").addEventListener("click", async _ => {
-            const answers = {};
-            for (const card of root.querySelectorAll("[data-question]")) {
-                const collected = questionCard.collect(card);
-                if (collected?.value !== undefined) answers[card.getAttribute("data-question")] = collected.value;
+            if (root.inert) return;
+            const answers = collectAnswers();
+            if (Object.keys(answers).length != questions.length) {
+                states.toast({message: trUI("Answer every question before checking.")});
+                return;
             }
+            root.inert = true;
             const feedback = root.querySelector("#tr-feedback");
             const elapsedSeconds = Math.max(1, Math.floor((performance.now() - state.player.started_at)/1000));
+            const signature = JSON.stringify(answers);
+            if (player.attempt?.signature != signature) player.attempt = {signature, id: clientEventId()};
             const attempt = await _rest("save_attempt", {course_code: code, module_id: moduleId,
-                answers, elapsed_seconds: elapsedSeconds, client_event_id: clientEventId()});
-            if (!attempt) return;
+                answers, elapsed_seconds: elapsedSeconds, client_event_id: player.attempt.id});
+            root.inert = false;
+            if (!root.isConnected || !attempt) return;
+            player.attempt = null;
             if (attempt.passed) {
+                root.querySelector('[data-tr="check"]').hidden = true;
+                for (const card of root.querySelectorAll("[data-question]")) card.inert = true;
                 feedback.innerHTML = `<div class="tr-pass">${trUI`Passed — ${attempt.score}%.
                     Complete the module to log the time on your timesheet.`}</div>
                     <button class="btn pri" data-tr="complete-module">${trUI("Complete module & log time")}</button>`;
                 feedback.querySelector("[data-tr=\"complete-module\"]").addEventListener("click",
-                    _ => _completeModule(code, moduleId));
+                    _ => _completeModule(code, moduleId, root));
             } else feedback.innerHTML = `<div class="tr-fail">${trUI("Not passed.")}
                 <b>${trUI`Revisit the topic — ${states.esc(current.title)}.`}</b> ${trUI("Retry as often as you like;\n                only your passing attempt is recorded.")}</div>`;
         });
     } else root.querySelector("[data-tr=\"complete-module\"]").addEventListener("click",
-        _ => _completeModule(code, moduleId));
+        _ => _completeModule(code, moduleId, root));
 }
 
-async function _completeModule(code, moduleId) {
-    const elapsedSeconds = Math.max(1, Math.floor((performance.now() - state.player.started_at)/1000));
-    const done = await _rest("complete_module", {course_code: code, module_id: moduleId,
-        elapsed_seconds: elapsedSeconds, client_event_id: clientEventId()});
-    if (!done) return;
-    states.toast({message: trUI`Module complete — ${_ms(elapsedSeconds)} logged under training.`});
-
-    const detail = await _rest("course", {course_code: code});
-    if (detail) {
-        const next = detail.modules.find(module => !["passed", "completed"].includes(module.state));
-        if (next) {
-            const started = await _rest("start_module", {course_code: code, module_id: next.id});
-            if (!started) return;
-            state.player = {module_id: next.id, started_at: performance.now()};
-            return await _view();
-        }
-        // every module done — the pass is one call away
-        const certificate = await _rest("pass_course", {course_code: code});
-        if (!certificate) return;
+async function _completeModule(code, moduleId, root) {
+    if (root.inert) return;
+    root.inert = true;
+    try {
+        const player = state.player;
+        player.completion ||= {elapsed_seconds: Math.max(1, Math.floor((performance.now() - player.started_at)/1000)),
+            client_event_id: clientEventId()};
+        const done = await _rest("complete_module", {course_code: code, module_id: moduleId, ...player.completion});
+        if (!done || !root.isConnected) return;
+        states.toast({message: trUI`Module complete — ${_ms(player.completion.elapsed_seconds)} logged under training.`});
+        root.inert = false;
         state.player = null;
-        states.toast({message: trUI`Passed — certificate ${certificate.verification_code} issued.`});
-        return await _view();
-    }
-    state.player = null; await _view();
+        await _begin(code, root);
+        if (root.isConnected) await _view();
+    } finally {root.inert = false;}
 }
 
 // ---------------------------------------------------------------------------
@@ -749,8 +796,9 @@ async function _rest(op, extra={}) {
     let response;
     try {
         const url = `${APP_CONSTANTS.API_PATH}/${API_TRAINING}`, req = {op, ..._me(), ...extra};
-        if (op === "publish") response = await apiman.rest({url: url + "post", type: "POST", req,
-            sendToken: true, sendErrResp: true, timeout: 30000});
+        if (["publish", "start_module", "save_attempt", "save_progress", "complete_module", "pass_course"].includes(op))
+            response = await apiman.rest({url: url + "post", type: "POST", req,
+                sendToken: true, sendErrResp: true, timeout: 30000});
         else if (["catalogue", "edit_course", "manage_list"].includes(op))
             response = await apiman.rest({url, type: "GET", req, sendToken: true, sendErrResp: true, timeout: 20000});
         else response = await apiman.rest(url, "GET", req, true);

@@ -188,6 +188,9 @@ function _daySection(label, date, events, editable) {
 
 function _entryRow(event, canEdit) {
     const running = !event.ended_at && event.started_at;
+    const seconds = _liveSeconds(event);
+    const duration = event.category == "training" && seconds > 0 && seconds < 60 ?
+        seconds + " " + (seconds == 1 ? trUI("second") : trUI("seconds")) : locale.formatDuration(seconds);
     return `<div class="ts-entry" data-entry="${states.esc(event.entry_event_id)}">
         <span class="ts-entry-time mono">${_span(event)}</span>
         <span class="grow sm">${states.esc(event.note || event.task_ref || event.source)}${
@@ -195,7 +198,7 @@ function _entryRow(event, canEdit) {
         ${event.category ? `<span class="ts-chip">${states.esc(event.category)}</span>` : ""}
         ${event.reconstructed ? `<span class="ts-chip recon">${trUI("reconstructed")}</span>` : ""}
         ${running ? `<span class="ts-chip live">${trUI("running")}</span>` : ""}
-        <span class="mono sm">${locale.formatDuration(_liveSeconds(event))}</span>
+        <span class="mono sm">${duration}</span>
         ${canEdit && !running ? `<button class="btn sm" data-ts="edit" data-entry="${states.esc(event.entry_event_id)}">${trUI("Edit")}</button>` : ""}
     </div>`;
 }

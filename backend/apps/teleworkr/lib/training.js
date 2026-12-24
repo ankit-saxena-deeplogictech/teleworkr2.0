@@ -135,6 +135,9 @@ exports.publishCourseAsync = async function(request) {
             // people is a bad Monday (P1 item 7).
             let reassigned = 0;
             if (invalidates == "major") {
+                await exec.runCmd(`DELETE FROM course_draft WHERE org_id=? AND course_version_id IN
+                    (SELECT course_version_id FROM course_version WHERE org_id=? AND course_code=?)`,
+                    [request.org_id, request.org_id, request.course_code]);
                 const live = await exec.getQuery(
                     "SELECT * FROM course_assignment WHERE org_id=? AND course_code=? AND status='assigned'",
                     [request.org_id, request.course_code]);
@@ -315,8 +318,13 @@ exports.courseDetailAsync = async function(org_id, person_id, course_code) {
     const events = await _eventsForAsync(org_id, person_id, version);
     const progress = _project(version, events);
 
+    const drafts = new Map((await dblayer.getQueryOrThrow(
+        "SELECT module_id, answers FROM course_draft WHERE org_id=? AND person_id=? AND course_version_id=?",
+        [org_id, person_id, version.course_version_id])).map(row => [row.module_id, JSON.parse(row.answers)]));
     const modules = JSON.parse(version.modules).map(module => ({
         id: module.id, title: module.title, minutes: module.minutes || 0,
+        saved_answers: drafts.get(module.id) || {}, quiz_passed: progress.quizPassed.has(module.id),
+        logged_seconds: progress.seconds.get(module.id) || 0,
         // questions are sent WITHOUT their answer keys — grading happens here,
         // and a client that held the answers would make "only your passing
         // attempt is recorded" a story rather than a guarantee
@@ -356,6 +364,12 @@ exports.startModuleAsync = async function(org_id, person_id, course_code, module
 
     return await dblayer.runInTransactionAsync(async exec => {
         let assignment = await _liveAssignmentViaAsync(exec, org_id, person_id, course_code);
+        if (assignment?.course_version_id && assignment.course_version_id != version.course_version_id)
+            throw new Error("This course has changed. Reopen it before starting.");
+        const prior = await exec.getQuery(`SELECT * FROM course_progress_event
+            WHERE org_id=? AND person_id=? AND course_version_id=? AND (module_id=? OR kind='course_passed')`,
+            [org_id, person_id, version.course_version_id, module_id]);
+        if (_project(version, prior).modules[module_id] == "passed") throw new Error("This module is already complete.");
         if (!assignment) {
             if (version.kind == "statutory") throw new Error(
                 `${course_code} is statutory and is assigned by policy. It cannot be self-enrolled.`);
@@ -409,75 +423,88 @@ exports.saveAttemptAsync = async function(org_id, person_id, request) {
 
     const score = _grade(module, answers);
     const passed = score >= version.pass_mark;
-    const event = await _insertProgressEventAsync(org_id, person_id, {
-        course_code, course_version_id: version.course_version_id, module_id,
-        kind: "attempt_scored", payload: {score, passed, elapsed_seconds: elapsed_seconds || null},
-        client_event_id});
-    const stored = _json(event.payload) || {};
-    return {progress_event: event, score: stored.score, passed: Boolean(stored.passed)};
+    return dblayer.runInTransactionAsync(async exec => {
+        const assignment = await _liveAssignmentViaAsync(exec, org_id, person_id, course_code);
+        if (assignment?.course_version_id !== version.course_version_id) throw new Error("Start the course before answering.");
+        const event = await _insertProgressEventViaAsync(exec, org_id, person_id, {
+            course_code, course_version_id: version.course_version_id, module_id,
+            kind: "attempt_scored", payload: {score, passed, elapsed_seconds: elapsed_seconds || null},
+            client_event_id});
+        if (event.kind != "attempt_scored" || event.course_version_id != version.course_version_id || event.module_id != module_id)
+            throw new Error("The training event ID is already in use.");
+        const stored = _json(event.payload) || {};
+        if (stored.passed) await exec.runCmd(
+            "DELETE FROM course_draft WHERE org_id=? AND person_id=? AND course_version_id=? AND module_id=?",
+            [org_id, person_id, version.course_version_id, module_id]);
+        return {progress_event: event, score: stored.score, passed: Boolean(stored.passed)};
+    });
 }
 
-/**
- * Completes a module. In ONE transaction the progress event and the time entry
- * land together — training time is time (P1 item 5), and neither record may
- * exist without the other. Idempotent on client_event_id.
- *
- * @returns {object} {progress_event, time_entry}
- */
-exports.completeModuleAsync = async function(org_id, person_id, request) {
-    const {course_code, module_id, elapsed_seconds, client_event_id} = request;
-    const version = await _learnerVersionAsync(org_id, person_id, course_code);
-    _moduleOf(version, module_id);
-    if (!Number.isInteger(elapsed_seconds) || elapsed_seconds < 0) throw new Error(
-        "elapsed_seconds must be a non-negative integer — it becomes the training time entry.");
+/** Checkpoint and completion each record only this session's time. A repeated
+ * client event returns its original entry, and a second tab cannot log a
+ * completed module twice. All three writes share a single transaction. */
+exports.saveProgressAsync = (org_id, person_id, request) => _recordSessionAsync(org_id, person_id, request, "module_saved");
+exports.completeModuleAsync = (org_id, person_id, request) => _recordSessionAsync(org_id, person_id, request, "module_completed");
 
+async function _recordSessionAsync(org_id, person_id, request, kind) {
+    const {course_code, module_id, elapsed_seconds, client_event_id, answers = {}} = request;
+    const version = await _learnerVersionAsync(org_id, person_id, course_code);
+    const module = _moduleOf(version, module_id);
+    const saving = kind == "module_saved";
+    if (!Number.isSafeInteger(elapsed_seconds) || elapsed_seconds < 0 || elapsed_seconds > 86400)
+        throw new Error("Enter the elapsed seconds for this training session.");
+    if (saving) {
+        if (typeof client_event_id != "string" || !client_event_id.trim()) throw new Error("A checkpoint ID is required.");
+        if (!answers || typeof answers != "object" || Array.isArray(answers)) throw new Error("Check your answers.");
+        for (const [id, value] of Object.entries(answers)) {
+            const question = module.questions?.find(q => q.id === id);
+            if (!question || typeof value != "string" || value.length > 4000 ||
+                (question.type != "text" && !question.options?.some(o => o.code === value)))
+                throw new Error("Check your answers against the current module.");
+        }
+    }
+    const {course_version_id} = version;
+    const key = [org_id, person_id, course_version_id, module_id];
     return await dblayer.runInTransactionAsync(async exec => {
+        const replay = async event => ({progress_event: event, time_entry: await _entryForEventViaAsync(exec, event)});
         if (client_event_id) {
-            const existing = await exec.getQuery(
+            const [event] = await exec.getQuery(
                 "SELECT * FROM course_progress_event WHERE org_id=? AND person_id=? AND client_event_id=?",
                 [org_id, person_id, client_event_id]);
-            if (existing.length) return {progress_event: existing[0],
-                time_entry: await _entryForEventViaAsync(exec, existing[0])};
-        }
-        let entry;
-        try {
-            entry = await time.insertEventViaAsync(exec, {org_id, person_id,
-                client_event_id: client_event_id ? `training-${client_event_id}` : null,
-                entry_date: _today(), source: "manual", category: TRAINING_CATEGORY,
-                note: `Training: ${course_code} · ${module_id}`, duration_seconds: elapsed_seconds,
-                billable: 1});
-        } catch (err) {
-            // the time entry's unique client index already saw this replay —
-            // the first attempt's event answers instead
-            if (client_event_id) {
-                const raced = await exec.getQuery(
-                    "SELECT * FROM course_progress_event WHERE org_id=? AND person_id=? AND client_event_id=?",
-                    [org_id, person_id, client_event_id]);
-                if (raced.length) return {progress_event: raced[0],
-                    time_entry: await _entryForEventViaAsync(exec, raced[0])};
+            if (event) {
+                if (event.kind != kind || event.course_version_id != course_version_id || event.module_id != module_id)
+                    throw new Error("The training event ID is already in use.");
+                return replay(event);
             }
-            throw err;
         }
-        try {
-            const event = await _insertProgressEventViaAsync(exec, org_id, person_id, {
-                course_code, course_version_id: version.course_version_id, module_id,
-                kind: "module_completed",
-                payload: {elapsed_seconds, entry_event_id: entry.entry_event_id},
-                client_event_id});
-            return {progress_event: event, time_entry: entry};
-        } catch (err) {
-            // the progress event's unique client index won a race — the winner
-            // answers; our time entry is still inside this transaction and is
-            // rolled back with the throw
-            if (client_event_id) {
-                const raced = await exec.getQuery(
-                    "SELECT * FROM course_progress_event WHERE org_id=? AND person_id=? AND client_event_id=?",
-                    [org_id, person_id, client_event_id]);
-                if (raced.length) return {progress_event: raced[0],
-                    time_entry: await _entryForEventViaAsync(exec, raced[0])};
-            }
-            throw err;
+        const history = await exec.getQuery(`SELECT * FROM course_progress_event
+            WHERE org_id=? AND person_id=? AND course_version_id=? AND module_id=?`, key);
+        const completed = history.find(event => event.kind == "module_completed");
+        const graded = history.some(event => event.kind == "attempt_scored" && _json(event.payload)?.passed);
+        if (!saving && module.questions?.length && !graded)
+            throw new Error("Pass the module questions before completing it.");
+        if (completed && (!module.questions?.length || graded)) {
+            if (saving) throw new Error("This module is already complete.");
+            return replay(completed);
         }
+        const assignment = await _liveAssignmentViaAsync(exec, org_id, person_id, course_code);
+        if (assignment?.course_version_id !== course_version_id) throw new Error("Start the course before logging time.");
+        if (!history.some(event => event.kind == "module_started" || event.kind == "attempt_scored"))
+            throw new Error("Start the module before logging time.");
+
+        const entry = elapsed_seconds ? await time.insertEventViaAsync(exec, {org_id, person_id,
+            client_event_id: client_event_id ? `training-${client_event_id}` : null,
+            entry_date: _today(), source: "manual", category: TRAINING_CATEGORY,
+            note: `Training: ${course_code} · ${module_id}`, duration_seconds: elapsed_seconds, billable: 1}) : null;
+        const event = await _insertProgressEventViaAsync(exec, org_id, person_id, {
+            course_code, course_version_id, module_id, kind, client_event_id,
+            payload: {elapsed_seconds, entry_event_id: entry?.entry_event_id}});
+        if (saving && !graded && Object.keys(answers).length)
+            await exec.runCmd(`INSERT INTO course_draft (org_id, person_id, course_version_id, module_id, answers, updated_at)
+                VALUES (?,?,?,?,?,?) ON CONFLICT (org_id, person_id, course_version_id, module_id)
+                DO UPDATE SET answers=excluded.answers, updated_at=excluded.updated_at`, [...key, JSON.stringify(answers), _now()]);
+        else await exec.runCmd(`DELETE FROM course_draft WHERE org_id=? AND person_id=? AND course_version_id=? AND module_id=?`, key);
+        return {progress_event: event, time_entry: entry};
     });
 }
 
@@ -654,11 +681,9 @@ exports.trackingAsync = async function(request) {
     const today = _today();
     const rows = [];
     for (const assignment of assignments) {
-        const events = await _eventsForViaAsync(assignment.org_id, assignment.person_id, assignment.course_code);
-        const pointer = await dblayer.getQueryOrThrow(
-            "SELECT course_version_id FROM course_pointer WHERE org_id=? AND course_code=?",
-            [assignment.org_id, assignment.course_code]);
-        const version = await _versionByIdAsync(assignment.org_id, pointer[0].course_version_id);
+        const id = assignment.course_version_id || (await _pointerAsync(null, assignment.org_id, assignment.course_code)).course_version_id;
+        const version = await _versionByIdAsync(assignment.org_id, id);
+        const events = await _eventsForAsync(assignment.org_id, assignment.person_id, version);
         const projected = _project(version, events);
         const due = await _effectiveDue(assignment);
         rows.push({person_id: assignment.person_id, name: names[assignment.person_id],
@@ -847,17 +872,6 @@ async function _eventsForAsync(org_id, person_id, version) {
         [org_id, person_id, version.course_code, version.course_version_id]);
 }
 
-async function _eventsForViaAsync(org_id, person_id, course_code) {
-    return await dblayer.getQueryOrThrow(
-        "SELECT * FROM course_progress_event WHERE org_id=? AND person_id=? AND course_code=? ORDER BY recorded_at ASC",
-        [org_id, person_id, course_code]);
-}
-
-async function _insertProgressEventAsync(org_id, person_id, eventSpec) {
-    return await dblayer.runInTransactionAsync(async exec =>
-        await _insertProgressEventViaAsync(exec, org_id, person_id, eventSpec));
-}
-
 async function _insertProgressEventViaAsync(exec, org_id, person_id, eventSpec) {
     if (eventSpec.client_event_id) {
         const existing = await exec.getQuery(
@@ -920,47 +934,40 @@ async function _uniqueVerificationCodeAsync(exec) {
     throw new Error("Could not allocate a unique verification code.");
 }
 
-/**
- * The projection over the ledger (A6 decision 2): percentage complete is never
- * stored, it is recomputed. Module states: not_started | started | passed |
- * completed (question-free module finished) | failed (attempted, not passed).
- */
+/** A passing quiz unlocks completion. Keep the module resumable until its
+ * completion event and training time have committed together. */
 function _project(version, events) {
-    const modules = {};
-    for (const module of (JSON.parse(version.modules))) modules[module.id] = "not_started";
+    const definitions = JSON.parse(version.modules);
+    const modules = Object.fromEntries(definitions.map(module => [module.id, "not_started"]));
+    const quizPassed = new Set(), completed = new Set(), seconds = new Map();
     let bestScore = null, passedAt = null;
     for (const event of events) {
-        const payload = _json(event.payload) || {};
+        const payload = _json(event.payload) || {}, id = event.module_id;
         switch (event.kind) {
+            case "module_saved":
+            case "module_completed":
+                seconds.set(id, (seconds.get(id) || 0) + (payload.elapsed_seconds || 0));
+                if (event.kind == "module_completed") completed.add(id);
+                if (modules[id] == "not_started") modules[id] = "started";
+                break;
             case "module_started":
-                if (modules[event.module_id] == "not_started") modules[event.module_id] = "started";
+                if (modules[id] == "not_started") modules[id] = "started";
                 break;
             case "attempt_scored":
-                if (payload.passed) modules[event.module_id] = "passed";
-                else if (modules[event.module_id] != "passed") modules[event.module_id] = "failed";
-                break;
-            case "module_completed":
-                if (!modules[event.module_id] || ["not_started", "started", "failed"].includes(modules[event.module_id]))
-                    modules[event.module_id] = "completed";
+                if (payload.passed) quizPassed.add(id);
+                modules[id] = quizPassed.has(id) ? "started" : "failed";
                 break;
             case "course_passed":
                 bestScore = payload.score ?? bestScore; passedAt = event.recorded_at;
                 break;
         }
     }
-    const questionFreePassed = Object.entries(modules)
-        .filter(([id, state]) => state == "completed" && !_hasQuestions(version, id))
-        .map(([id]) => id);
-    for (const id of questionFreePassed) modules[id] = "passed";
-    const loggedSeconds = events.filter(e => e.kind == "module_completed")
-        .reduce((sum, e) => sum + (_json(e.payload)?.elapsed_seconds || 0), 0);
+    // A legacy course pass is final. Before certification, neither a grade
+    // alone nor a historical ungraded completion of a quiz is sufficient.
+    for (const {id, questions} of definitions)
+        if (passedAt || (completed.has(id) && (!questions?.length || quizPassed.has(id)))) modules[id] = "passed";
     return {modules, best_score: bestScore, course_passed: Boolean(passedAt), passed_at: passedAt,
-        logged_seconds: loggedSeconds};
-}
-
-function _hasQuestions(version, module_id) {
-    const module = (JSON.parse(version.modules)).find(m => m.id == module_id);
-    return Boolean(module && (module.questions || []).length);
+        seconds, quizPassed, logged_seconds: [...seconds.values()].reduce((total, value) => total + value, 0)};
 }
 
 /** P6: deadlines pause during approved leave — projected, never stored. */
@@ -986,7 +993,7 @@ async function _effectiveDue(assignment) {
 function _catalogueCard(version, events, projected = _project(version, events)) {
     const modules = JSON.parse(version.modules);
     const remaining = modules.filter(module => !["passed", "completed"].includes(projected.modules[module.id]));
-    const next = remaining[0];
+    const next = remaining.find(module => ["started", "failed"].includes(projected.modules[module.id])) || remaining[0];
     return {..._versionCard(version),
         modules_total: modules.length, modules_done: modules.length - remaining.length,
         next_module: next?.id || null, next_module_title: next?.title || null,

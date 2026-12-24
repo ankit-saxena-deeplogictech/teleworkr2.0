@@ -215,6 +215,8 @@ const REGISTER = Object.freeze({
         note: "person × course × due × reason. The obligation's tone travels with the assignment."},
     course_progress_event: {shape: SHAPES.APPEND_ONLY, erasure: ERASURE.ERASE, keep: "13m", anchor: ANCHORS.OCCURRED,
         note: "Which module you replayed four times has no retention basis. The pass survives via the certificate; the struggle doesn't."},
+    course_draft: {shape: SHAPES.EDGE, erasure: ERASURE.ERASE, keep: "13m", anchor: ANCHORS.OCCURRED,
+        note: "Private learner answers are replaced on save and deleted on completion or major reissue."},
     certificate: {shape: SHAPES.APPEND_ONLY, erasure: ERASURE.PSEUDONYMISE, keep: "7y", anchor: ANCHORS.EMPLOYMENT_ENDED,
         note: "Statutory compliance evidence outlives employment. A record, not a file — the PDF is rendered from it."},
 

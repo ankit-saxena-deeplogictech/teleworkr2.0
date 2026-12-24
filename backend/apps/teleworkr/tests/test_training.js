@@ -62,6 +62,7 @@ exports.runTestsAsync = async function(argv) {
         await _testReissue(w);
         await _testManageList(w);
         await _testCatalogueProgress(w);
+        await _testCheckpoint(w);
         await _testCourseEditor(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  training tests threw: ${err}\n`); LOG.error(`Training tests threw: ${err.stack}`);
@@ -239,6 +240,60 @@ async function _testCatalogueProgress(w) {
     const erin = await catalogue(w.erin);
     _check("manual assignment takes precedence without duplicate recommendations",
         erin.required.filter(item => item.course_code == "open" && item.version == 2).length == 1 && !open(erin));
+}
+
+async function _testCheckpoint(w) {
+    const post = require(`${TELEWORKR_CONSTANTS.APIDIR}/trainingpost.js`);
+    const course_code = "checkpoints", module_id = "m2";
+    const version = await training.publishCourseAsync({org_id: w.org_id, actor_person_id: w.carol, course_code,
+        title: "Save and resume", kind: "optional", pass_mark: 100, modules: _modules()});
+    const save = args => post.doService({org: w.org_id, id: `alice.${w.stamp}@example.invalid`, op: "save_progress",
+        course_code, module_id, elapsed_seconds: 40, answers: {m2q2: "a"}, client_event_id: "checkpoint", ...args});
+    const read = person => training.courseDetailAsync(w.org_id, person, course_code);
+    const finish = id => training.completeModuleAsync(w.org_id, w.alice, {course_code, module_id,
+        elapsed_seconds: 25, client_event_id: id});
+    _check("cannot save a course before enrolment", !(await save()).result);
+    await training.startModuleAsync(w.org_id, w.alice, course_code, module_id);
+    _check("checkpoint rejects other modules' answers and invalid options",
+        !(await save({answers: {m1q1: "a"}})).result && !(await save({answers: {m2q2: "c"}})).result);
+    _check("saved checkpoint can be safely retried", (await save()).result && (await save()).result);
+    const draft = await read(w.alice);
+    _check("launching the second module first resumes it with saved answers and time",
+        draft.course.next_module == module_id && draft.modules[1].state == "started" &&
+        draft.modules[1].saved_answers.m2q2 == "a" && draft.modules[1].logged_seconds == 40);
+    _check("another learner cannot see the checkpoint",
+        !Object.keys((await read(w.erin)).modules[1].saved_answers).length);
+    _check("an unsubmitted answer never enters the immutable ledger",
+        !(await dblayer.getQueryOrThrow(`SELECT * FROM course_progress_event
+            WHERE org_id=? AND course_code=? AND payload LIKE '%m2q2%'`, [w.org_id, course_code])).length);
+    await _checkThrows("a quiz must pass before logging completion", _ => finish("skip-quiz"));
+    await training.saveAttemptAsync(w.org_id, w.alice, {course_code, module_id,
+        answers: {m2q1: "a", m2q2: "a"}, elapsed_seconds: 10, client_event_id: "grade"});
+    const quiz = (await read(w.alice)).modules[1];
+    _check("leaving after grading still offers the completion action", quiz.quiz_passed && quiz.state == "started");
+    await _checkThrows("a checkpoint ID cannot be reused for completion", _ => finish("checkpoint"));
+    await Promise.all([finish("done-1"), finish("done-2")]);
+    const completed = await read(w.alice);
+    _check("completion clears private answers and books only incremental time",
+        completed.modules[1].state == "passed" && completed.course.logged_seconds == 65 &&
+        !Object.keys(completed.modules[1].saved_answers).length &&
+        (await dblayer.getQueryOrThrow(`SELECT SUM(duration_seconds) AS total FROM time_entry_event
+            WHERE org_id=? AND person_id=? AND category='training' AND note LIKE '%checkpoints%'`,
+            [w.org_id, w.alice]))[0].total == 65);
+    _check("a late checkpoint cannot reopen completed work", !(await save({client_event_id: "late"})).result);
+
+    const legacy = async (kind, id) => dblayer.runCmdOrThrow(`INSERT INTO course_progress_event
+        (progress_event_id, org_id, person_id, course_code, course_version_id, module_id, kind, recorded_at)
+        VALUES (?,?,?,?,?,?,?,?)`, [kind + w.stamp, w.org_id, w.alice, course_code,
+            version.course_version_id,
+            id, kind, Math.floor(Date.now()/1000)]);
+    await legacy("module_completed", "m1");
+    _check("legacy completions without a grade can be reopened", (await read(w.alice)).modules[0].state == "started" &&
+        (await training.startModuleAsync(w.org_id, w.alice, course_code, "m1")).assignment);
+    await _checkThrows("legacy ungraded completion cannot issue a certificate",
+        _ => training.passCourseAsync(w.org_id, w.alice, course_code));
+    await legacy("course_passed", null);
+    _check("a previously certified course stays complete", (await read(w.alice)).modules.every(m => m.state == "passed"));
 }
 
 /** P4: the player — attempts, completion writing training time, the pass. */
@@ -512,7 +567,7 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["course_progress_event", "certificate", "course_assignment", "course_pointer",
+    for (const table of ["course_draft", "course_progress_event", "certificate", "course_assignment", "course_pointer",
         "course_version", "survey_response_event", "survey_invitation", "survey_pointer", "survey_version"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM time_entry_event WHERE org_id=?", [w.org_id]);

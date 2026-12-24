@@ -27,6 +27,8 @@ const _esc = states.esc;
  */
 function card(row) {
     const due = row.effective_due || row.due_date;
+    const logged = row.logged_seconds && row.logged_seconds < 60 ? row.logged_seconds + " " + (row.logged_seconds == 1 ? trUI("second") : trUI("seconds")) :
+        locale.formatDuration(row.logged_seconds || 0);
     const overdue = row.state != "passed" && due && due < new Date().toISOString().substring(0, 10);
     return `<div class="cc-card ${overdue ? "overdue" : ""}" data-cc="row">
         <div class="cc-top">
@@ -38,13 +40,14 @@ function card(row) {
         </div>
         <div class="cc-body">
             <div class="grow">
-                <h3>${_esc(row.title)}</h3>
+                <h3><button class="cc-title" data-cc="details" data-course="${_esc(row.course_code)}">${_esc(row.title)}</button></h3>
                 <p class="t2 sm">${trUI`${row.modules_total} module${englishSuffix(row.modules_total)} · ${
                     row.minutes != null ? trUI`~${row.minutes} min · ` : ""}${row.validity_years ?
                     trUI`Certificate valid for ${row.validity_years}y · ` : ""}${
-                    row.logged_seconds ? trUI`${locale.formatDuration(row.logged_seconds)} logged · ` : ""}${
+                    row.logged_seconds ? trUI`${logged} logged · ` : ""}${
                     _progressLabel(row)}`}</p>
             </div>
+            ${row.state == "passed" ? "" : `<button class="btn sm" data-cc="details" data-course="${_esc(row.course_code)}">${trUI("Details")}</button>`}
             ${_cta(row)}
         </div>
         ${row.modules_total ? `<div class="cc-bar"><span style="width:${Math.round(
@@ -69,17 +72,17 @@ const _progressLabel = row => {
 
 const _cta = row => {
     const label = row.state == "passed" ? trUI("View") : row.state == "in_progress" ? trUI("Resume") : trUI("Start");
-    return `<button class="btn pri" data-cc="open" data-course="${_esc(row.course_code)}">${label}</button>`;
+    return `<button class="btn pri" data-cc="${row.state == "passed" ? "details" : "open"}" data-course="${_esc(row.course_code)}">${label}</button>`;
 };
 
 /**
  * Wires the buttons a rendered band produced.
  * @param {HTMLElement} root The band container
- * @param {function} open Called with the course_code when Start/Resume/View is clicked
+ * @param {function} open Called with the course code and whether to launch
  */
 function wire(root, open) {
-    for (const button of root.querySelectorAll("[data-cc=\"open\"]"))
-        button.addEventListener("click", _ => open(button.getAttribute("data-course")));
+    for (const button of root.querySelectorAll("button[data-course]"))
+        button.addEventListener("click", _ => open(button.dataset.course, button.dataset.cc == "open"));
 }
 
 export const courseCard = {required, recommended, wire};

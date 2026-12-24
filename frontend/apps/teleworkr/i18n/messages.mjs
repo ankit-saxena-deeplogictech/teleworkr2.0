@@ -1,5 +1,9 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "second": ["सेकंड","秒"],
+    "Finish course": ["पाठ्यक्रम पूरा करें","コースを完了"],
+    "Quiz passed. Complete this module to log your time.": ["क्विज़ पास हुआ। समय दर्ज करने के लिए मॉड्यूल पूरा करें।","クイズに合格しました。モジュールを完了して時間を記録してください。"],
+    "Answer every question before checking.": ["जाँच से पहले हर सवाल का जवाब दें।","すべての質問に回答してから確認してください。"],
     "Manage courses": ["पाठ्यक्रम प्रबंधित करें","コース管理"],
     "← Courses": ["← पाठ्यक्रम","← コース"],
     "All-hands": ["सभी सदस्य","全員参加"],

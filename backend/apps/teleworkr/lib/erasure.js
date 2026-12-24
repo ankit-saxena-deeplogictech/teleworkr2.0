@@ -59,6 +59,7 @@ const CURATED_ERASE = Object.freeze([
     {entity: "wiki_creation", columns: ["actor_person_id"]},
     {entity: "wiki_share_link", columns: ["created_by"]},
     {entity: "course_progress_event", columns: ["person_id"]},
+    {entity: "course_draft", columns: ["person_id"]},
     {entity: "survey_invitation", columns: ["person_id"]},
     {entity: "notification", columns: ["recipient_person_id"]},
     {entity: "notification_setting", columns: ["person_id"]},
