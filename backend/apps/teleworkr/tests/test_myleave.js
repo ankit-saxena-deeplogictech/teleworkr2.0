@@ -32,10 +32,21 @@ exports.runTestsAsync = async function(argv) {
         const read = (op, args) => call(get, employee, op, args);
         const before = await read("policy");
         check("unconfigured is a valid state", before.result && before.policy === null);
+        const monday = new Date(stamp + (15 - new Date(stamp).getUTCDay()) * 86400000);
+        const offset = n => new Date(+monday + n*86400000).toISOString().slice(0, 10);
+        await require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`).setWindowAsync({org_id, person_id: employee.person_id,
+            timezone: "Europe/London", start_minute: 540, end_minute: 1020, days: [1,2,3,4,5], valid_from: "2024-01-01"});
         await leave.publishPolicyAsync({org_id, actor_person_id: hr.person_id, effective_from: "2024-01-01",
             step_up_verified: true, policy: {scope: {jurisdiction: "GB", status: ["active"]},
-                leave_types: [{code: "PL", label: "Personal leave", allow_half_days: true, approval_route: ["manager"]}]},
+                holidays: [offset(-1), offset(0)],
+                leave_types: [{code: "PL", clubbing: {mode: "always"}, label: "Personal leave", allow_half_days: true, approval_route: ["manager"]}]},
             resolutions: {half_day_rule: "confirm_not_deduct", leave_during_probation: "per_type_eligibility"}});
+        const sample = {leave_type: "PL", from_date: offset(-3), to_date: offset(1)};
+        const breakdown = await call(post, employee, "evaluate", sample);
+        check("weekend holiday counted only once", breakdown.working_days == 2 && breakdown.clubbed_days == 3 &&
+            breakdown.days_deducted == 5 && breakdown.holidays.join() == offset(0));
+        check("a holiday alone needs no leave", (await call(post, employee, "evaluate",
+            {...sample, from_date: offset(0), to_date: offset(0)})).rule_fired == "no_working_days");
         const policy = await read("policy");
         check("the employee sees their scope", policy.policy_version_id && policy.employment_status == "active");
         const date = new Date(stamp + (10 - new Date(stamp).getUTCDay()) * 86400000).toISOString().slice(0,10);
@@ -71,7 +82,7 @@ exports.runTestsAsync = async function(argv) {
         LOG.console(`My leave tests: ${passed} passed, 0 failed.\n`);
         return true;
     } finally {
-        for (const table of ["leave_ledger_entry", "leave_request", "leave_policy_pointer", "leave_policy_version",
+        for (const table of ["working_window", "leave_ledger_entry", "leave_request", "leave_policy_pointer", "leave_policy_version",
             "notification", "product_event", "audit_event", "capability_grant", "role_capability", "role", "employment", "org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org_id]);
         for (const id of people) await db.runCmdBestEffortAsync("DELETE FROM person WHERE person_id=?", [id]);

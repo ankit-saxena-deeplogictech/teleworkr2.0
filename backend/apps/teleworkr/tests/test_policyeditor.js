@@ -42,12 +42,15 @@ exports.runTestsAsync = async function(argv) {
         const {version} = await leave.publishPolicyAsync({org_id, actor_person_id: hr.person_id, effective_from: "2024-01-01",
             step_up_verified: true, policy: {scope, leave_types: [type]}, resolutions});
         const proposed = {...type, quantum: {annual_days: 12}, accrual: {per_month: 1}, max_per_request: 1};
-        const draft = {policy: {scope, leave_types: [proposed]}, effective_from, base_version_id: version.policy_version_id};
+        const draft = {policy: {scope, holidays: [effective_from], leave_types: [proposed]}, effective_from,
+            base_version_id: version.policy_version_id};
         const pick = ({draft_id, revision}) => ({draft_id, revision});
         check("employee cannot read the editor", !(await call(employee, "list")).result);
         check("organization membership is required", !(await asAuthor("list", {org: org_id+"x"})).result);
         check("admin cannot write", !(await call(admin, "save", draft)).result);
         check("read-only administrator", (await call(admin, "list")).can_edit === false);
+        check("holiday draft entries must be strings", !(await asAuthor("save", {...draft,
+            policy: {...draft.policy, holidays: [123]}})).result);
         check("invalid draft lists cannot break the editor", !(await asAuthor("save", {...draft,
             policy: {scope, leave_types: [{...proposed, approval_route: "manager"}]}})).result);
         const invalid = {...draft, policy: {scope, leave_types: [{...proposed, carry_forward: {cap_days: 13}}]}};
@@ -107,6 +110,9 @@ exports.runTestsAsync = async function(argv) {
         const [entry] = await db.getQueryOrThrow("SELECT detail FROM audit_event WHERE org_id=? AND actor_person_id=? AND action=?",
             [org_id, reviewer.person_id, "leave_policy.published"]);
         const detail = JSON.parse(entry.detail);
+        check("holiday dates survive review and publication with an audited change",
+            history.versions[0].policy.holidays?.[0] == effective_from && !history.versions[1].policy.holidays &&
+            detail.diff.some(row => row.key == "calendar.holidays" && !row.before.length && row.after[0] == effective_from));
         check("independent reviewer audited with changes", detail.author == hr.person_id && detail.approval_by == reviewer.person_id &&
             detail.diff.some(row => row.key == "AL" && row.after.max_per_request == 1) && detail.pending == 1);
         check("the audit links this release to the validated draft, prior version and effective date",

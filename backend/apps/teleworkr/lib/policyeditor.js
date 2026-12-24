@@ -101,10 +101,10 @@ async function _saveAsync(actor, request) {
         typeof effective_from != "string") throw new Error("Enter a jurisdiction and supply a policy draft.");
     // Partial drafts can omit required fields. Keep lists safe to render
     // even before the full structural checks at validation and publication.
-    const lists = [scope.status, ...policy.leave_types.flatMap(type => [type.eligibility?.states, type.approval_route,
+    const lists = [scope.status, policy.holidays, ...policy.leave_types.flatMap(type => [type.eligibility?.states, type.approval_route,
         type.accrual?.freezes_on, type.combinable_with, type.requires_exhausted, type.backdating?.for_types])];
     if (lists.some(list => list != null && (!Array.isArray(list) || list.some(item => typeof item != "string"))))
-        throw new Error("Check the lists of employment statuses, leave types and approval steps.");
+        throw new Error("Check the lists of employment statuses, public holidays, leave types and approval steps.");
     await _requireHR(actor, scope);
     const {org_id, actor_person_id} = actor;
     const resolutions = JSON.stringify(_choices(request.resolutions));
@@ -174,6 +174,7 @@ async function _diffAsync({org_id, base_version_id, policy, resolutions}) {
         [org_id, base_version_id]) : [];
     const original = JSON.parse(base?.policy || "{}");
     const fields = (value, choices) => ({...Object.fromEntries((value.leave_types || []).map(t => [t.code, t])),
+        "calendar.holidays": [...(value.holidays || [])].sort(),
         "approval.escalation": value.escalation_after_days, "conflict.choices": choices});
     const before = fields(original, Object.fromEntries(Object.entries(JSON.parse(base?.resolutions || "{}"))
         .map(([id, entry]) => [id, entry.choice])));

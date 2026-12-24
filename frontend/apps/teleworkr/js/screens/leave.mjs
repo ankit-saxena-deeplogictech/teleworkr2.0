@@ -238,15 +238,19 @@ function _requestForm(view, state, types, show) {
 function _previewHTML(p) {
     const route = {manager: trUI("Manager"), manager_or_hr: trUI("Manager or HR"), hr: "HR", hr_informed: trUI("HR informed"),
         management_review: trUI("Management review")};
+    const clubbing = {always: trUI("Always count"), never: trUI("Never count"), exempt_first: trUI("Exempt first, then count")};
     const arithmetic = p.working_days || p.clubbed_days ? `<p class="sm">
         ${trUI`${esc(p.working_days)} working day${englishSuffix(p.working_days)}${p.clubbed_days ? trUI` + ${_days(p.clubbed_days)} under the clubbing rule` : ""}
         ·`} <b>${trUI`${_days(p.days_deducted)} to deduct`}</b></p>` : "";
     return `<div class="lv-preview ${p.allowed ? "ok" : "no"}">
         <b>${p.allowed ? trUI("Leave calculation") : trUI("This request is outside your policy")}</b>
         ${arithmetic}
+        ${p.non_working_days ? `<p class="sm">${trUI("Weekends and holidays")} · ${esc(clubbing[p.clubbing_mode])}
+            · ${_days(p.non_working_days)} · ${trUI("Counted")} ${_days(p.clubbed_days)}</p>` : ""}
+        ${p.holidays?.length ? `<p class="sm">${trUI("Public holiday")} · ${p.holidays.map(_date).join(", ")}</p>` : ""}
         ${p.allowed && p.balance_available != null ? `<p class="sm">${trUI`${_days(p.balance_available)} available ·
             ${_days(p.balance_available - p.days_deducted)} remaining after approval`}</p>` : ""}
-        ${!p.allowed ? `<p class="sm">${esc(p.reason || trUI("This request is not allowed."))} ${esc(p.route)}</p>` : ""}
+        ${!p.allowed ? `<p class="sm">${esc(p.reason || trUI("This request is not allowed."))} ${esc(p.route || trUI("Review the dates or leave type, or contact HR for help."))}</p>` : ""}
         ${(p.warnings || []).map(w => `<p class="lv-expiring">${esc(w.reason || w)}</p>`).join("")}
         ${p.proof_required ? `<p class="sm">${esc(p.proof_required)}</p>` : ""}
         ${p.approval_route?.length ? `<p class="sm">${trUI`Approval · ${p.approval_route.map(step =>

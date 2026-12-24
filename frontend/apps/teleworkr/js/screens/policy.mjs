@@ -97,6 +97,8 @@ function _edit(view, data, location, selectedId, reload, base, validation) {
                     <label>${trUI("Escalate after (days)")}<input class="inp" type="number" name="escalation" min="1" step="1"
                         value="${esc(policy.escalation_after_days)}"></label>
                 </div>
+                <label>${trUI("Public holidays (optional, comma-separated YYYY-MM-DD dates)")}
+                    <input class="inp" name="holidays" value="${esc((policy.holidays || []).join(", "))}"></label>
                 <fieldset class="lv-editor row wrap lp-checks" ${locked ? "disabled" : ""}>
                     <span class="sm">${trUI("Employment status · blank includes all")}</span>${statusFields("status", scope.status)}
                 </fieldset>
@@ -185,6 +187,8 @@ function _edit(view, data, location, selectedId, reload, base, validation) {
             updated.scope.status = filters.length ? filters : undefined;
         }
         updated.escalation_after_days = $("[name=escalation]").value ? $("[name=escalation]").valueAsNumber : undefined;
+        const holidays = $("[name=holidays]").value.trim();
+        updated.holidays = holidays ? holidays.split(",").map(day => day.trim()).sort() : undefined;
         return {...ref(draft), policy: updated, effective_from: $("[name=effective]").value,
             base_version_id: basedOn, resolutions: choices};
     }

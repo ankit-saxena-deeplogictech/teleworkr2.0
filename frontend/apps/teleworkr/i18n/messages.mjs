@@ -1,5 +1,8 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Counted": ["गिने गए","算入日数"],
+    "Review the dates or leave type, or contact HR for help.": ["तारीखें या छुट्टी का प्रकार जाँचें या मदद के लिए HR से संपर्क करें।","日付や休暇の種類を確認するか、人事にご相談ください。"],
+    "Public holidays (optional, comma-separated YYYY-MM-DD dates)": ["सार्वजनिक छुट्टियाँ (वैकल्पिक, YYYY-MM-DD तारीखें अल्पविराम से अलग करें)","祝日（任意、YYYY-MM-DD形式でカンマ区切り）"],
     "Desk capacity · {0}": ["डेस्क क्षमता · {0}","座席数 · {0}"],
     "{0} / {1} free": ["{0} / {1} खाली","空席 {0} / {1}"],
     "Office saved.": ["ऑफ़िस की जानकारी सहेजी गई।","オフィス情報を保存しました。"],

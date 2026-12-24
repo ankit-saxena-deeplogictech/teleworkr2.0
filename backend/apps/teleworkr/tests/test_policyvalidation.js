@@ -41,6 +41,10 @@ exports.runTestsAsync = async function(argv) {
     try {
         await check("valid policy and leap day", () => validator.validate(policy(), DATE, {}, true));
         await check("invalid day", () => validator.validate(policy(), "2027-02-29"), /effective date/);
+        await test("optional public holidays include leap dates", p => p.holidays = [DATE, "2028-12-25"]);
+        await test("invalid holiday", p => p.holidays = ["2027-02-29"], /public holiday/);
+        await test("duplicate holiday", p => p.holidays = [DATE, DATE], /duplicates/);
+        await test("holiday list only", p => p.holidays = DATE, /Public holidays/);
         await test("unknown top-level rule", p => p.ignored = true, /Unsupported/);
         await test("invalid jurisdiction", p => p.scope.jurisdiction = "GB|contractor", /jurisdiction/);
         await test("unsupported scope", p => p.scope.project = "project", /scope/);

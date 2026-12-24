@@ -190,6 +190,7 @@ exports.policyConflictsAsync = async function(org_id, policy_version_id) {
 function _validatePolicy(policy) {
     if (!policy || !Array.isArray(policy.leave_types) || !policy.leave_types.length)
         throw new Error("A policy needs its leave types.");
+    require(`${TELEWORKR_CONSTANTS.LIBDIR}/policyvalidation.js`).validateHolidays(policy.holidays);
     const codes = new Set();
     for (const type of policy.leave_types) {
         if (!type.code || codes.has(type.code)) throw new Error(
@@ -386,14 +387,25 @@ async function _evaluateAsync(context, exec, review) {
         return evaluation;
     }
     const start = Date.parse(from_date), end = Date.parse(to_date) + DAY_MS;
-    const workdays = _workingDaysInRange(shifts, start, end);
+    // Only subtract published holidays that would otherwise be working days.
+    // A holiday on an existing day off must not be counted twice.
+    const holidays = (policy.holidays || []).filter(date => {
+        const day = Date.parse(date);
+        return day >= start-DAY_MS && day < end+2*DAY_MS && _workingDaysInRange(shifts, day, day+DAY_MS);
+    });
+    const within = holidays.filter(date => date >= from_date && date <= to_date);
+    const workdays = _workingDaysInRange(shifts, start, end) - within.length;
+    const adjacent = duration == "full" && type.clubbing && type.clubbing.mode != "never";
+    evaluation.holidays = adjacent ? holidays : within;
+    evaluation.clubbing_mode = adjacent ? type.clubbing.mode : "never";
+    evaluation.non_working_days = adjacent ? (end-start)/DAY_MS + 3 -
+        _workingDaysInRange(shifts, start-DAY_MS, end+2*DAY_MS) + holidays.length : (end-start)/DAY_MS - workdays;
     if (!workdays) return {...evaluation, rule_fired: "no_working_days",
         reason: "The range contains no working days."};
     const workingDays = duration == "full" ? workdays : 0.5;
     // Full days use the existing clubbing window, one day before through two
     // days after the range. A half-day reserves only its requested shift.
-    const candidates = duration == "full" && type.clubbing ? (end-start)/DAY_MS + 3 -
-        _workingDaysInRange(shifts, start-DAY_MS, end+2*DAY_MS) : 0;
+    const candidates = adjacent ? evaluation.non_working_days : 0;
     const clubbedDays = await _clubbedDaysAsync(org_id, person_id, leave_type, type, from_date, candidates, evaluation, exec);
     const deduction = workingDays + clubbedDays;
     evaluation.working_days = workingDays;

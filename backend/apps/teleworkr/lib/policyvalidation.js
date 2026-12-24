@@ -36,14 +36,21 @@ function _list(list, label, allowed) {
     return list;
 }
 
+const _calendarDate = date => typeof date == "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) == date;
+
+exports.validateHolidays = function(holidays) {
+    if (!_list(holidays, "Public holidays").every(_calendarDate))
+        throw new Error("Enter each public holiday as a valid YYYY-MM-DD date.");
+}
+
 function _scopeAndDate(scope, date) {
     _keys(scope, ["jurisdiction", "contract_type", "status"], "policy scope");
     if (!_text(scope.jurisdiction) || scope.jurisdiction.includes("|")) throw new Error("Enter a valid jurisdiction.");
     if (scope.contract_type != null && (!_text(scope.contract_type) || scope.contract_type.includes("|")))
         throw new Error("Enter a valid contract type or leave it blank for all contracts.");
     _list(scope.status, "Employment status", STATES);
-    if (typeof date != "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) != date)
+    if (!_calendarDate(date))
         throw new Error("Enter an effective date in YYYY-MM-DD format.");
 }
 
@@ -141,8 +148,9 @@ function _checkOrder(types) {
 }
 
 exports.validate = function(policy, effective_from, resolutions={}, final=false) {
-    _keys(policy, ["scope", "leave_types", "escalation_after_days"], "leave policy");
+    _keys(policy, ["scope", "leave_types", "escalation_after_days", "holidays"], "leave policy");
     _scopeAndDate(policy.scope, effective_from);
+    exports.validateHolidays(policy.holidays);
     if (policy.escalation_after_days !== undefined)
         _number(policy.escalation_after_days, "Days until escalation", 1, true);
     if (!Array.isArray(policy.leave_types) || !policy.leave_types.length) throw new Error("Add at least one leave type.");
