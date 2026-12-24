@@ -64,6 +64,7 @@ const interviews = require(`${TELEWORKR_CONSTANTS.LIBDIR}/interviews.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 
 const TRANSITION_KINDS = Object.freeze(["advanced", "rejected", "held", "skipped", "rescheduled", "cancelled"]);
+const REJECTION_REASONS = Object.freeze(["skills_gap", "experience_level", "role_fit", "compensation", "withdrew", "position_closed"]);
 const RECOMMENDATIONS = Object.freeze(["strong_no", "no", "lean_yes", "yes", "strong_yes"]);
 const REQ_TYPES = Object.freeze(["new", "backfill"]);
 const CANDIDATE_SOURCES = Object.freeze(["referral", "job_board", "careers_page", "internal", "other"]);
@@ -344,6 +345,7 @@ exports.legalActionsAsync = async function(org_id, actor_person_id, application_
     const scorecards = await dblayer.getQueryOrThrow(
         "SELECT * FROM scorecard WHERE org_id=? AND application_id=?", [org_id, application_id]);
 
+    const canRecord = (await permissions.checkAsync({org_id, actor_person_id, capability: "stage_transition.record"})).allowed;
     const current_rounds = projected.current_rounds.map(({round, state, transition}) => {
         const hasScorecard = scorecards.some(s => s.round_id == round.id);
         const needsScorecard = (round.scorecard_criteria || []).length > 0;
@@ -357,7 +359,13 @@ exports.legalActionsAsync = async function(org_id, actor_person_id, application_
             {action: "reschedule", legal: true, why_not: null},
             {action: "cancel", legal: true, why_not: null}
         ];
+        if (!canRecord) for (const action of actions) {
+            action.legal = false;
+            action.why_not = "You do not have permission to change a candidate's stage.";
+        }
         return {round_id: round.id, title: round.title, state, review_date: transition?.review_date || null,
+            has_scorecard: hasScorecard,
+            submitted_by_me: scorecards.some(s => s.round_id == round.id && s.interviewer_person_id == actor_person_id),
             scorecard_criteria: round.scorecard_criteria || [], actions};
     });
     return {terminal: null, current_rounds};
@@ -365,6 +373,15 @@ exports.legalActionsAsync = async function(org_id, actor_person_id, application_
 
 const ACTION_TO_KIND = Object.freeze({advance: "advanced", reject: "rejected", hold: "held",
     skip: "skipped", reschedule: "rescheduled", cancel: "cancelled"});
+
+function _transitionReplay(existing, request) {
+    if (existing.actor_person_id != request.actor_person_id || existing.application_id != request.application_id ||
+        existing.round_id != request.round_id || existing.kind != request.kind || existing.reason != (request.reason || null) ||
+        existing.review_date != (request.review_date || null) ||
+        (JSON.parse(existing.detail || "{}").reason_detail || "") != (request.reason_detail?.trim() || ""))
+        throw new Error("This action ID was already used for a different decision.");
+    return existing;
+}
 
 /**
  * Records one of the six transitions, having first checked it against
@@ -376,9 +393,16 @@ const ACTION_TO_KIND = Object.freeze({advance: "advanced", reject: "rejected", h
  * @returns The stage_transition row
  */
 exports.recordTransitionAsync = async function(request) {
+    await _requireReadAsync(request.org_id, request.actor_person_id, "change a candidate's stage");
     if (!TRANSITION_KINDS.includes(request.kind)) throw new Error(
         `kind must be one of ${TRANSITION_KINDS.join(", ")}.`);
-    if (["rejected", "held", "cancelled"].includes(request.kind) && !request.reason) throw new Error(
+    if (request.reason != null && (typeof request.reason != "string" || request.reason.length > 2000))
+        throw new Error("Enter a reason up to 2,000 characters.");
+    if (request.kind == "rejected" && !REJECTION_REASONS.includes(request.reason))
+        throw new Error("Choose a rejection reason from the list.");
+    if (request.reason_detail != null && (request.kind != "rejected" || typeof request.reason_detail != "string" ||
+        request.reason_detail.length > 2000)) throw new Error("Enter rejection details up to 2,000 characters.");
+    if (["held", "cancelled"].includes(request.kind) && !request.reason?.trim()) throw new Error(
         `${request.kind} needs a reason.`);
     if (request.kind == "held" && !request.review_date) throw new Error(
         "A hold needs a review date — a hold without one is how pipelines rot.");
@@ -397,7 +421,11 @@ exports.recordTransitionAsync = async function(request) {
         const existing = await dblayer.getQueryOrThrow(
             "SELECT * FROM stage_transition WHERE org_id=? AND client_event_id=?",
             [request.org_id, request.client_event_id]);
-        if (existing.length) return existing[0];
+        if (existing.length) {
+            await permissions.requireAsync({org_id: request.org_id, actor_person_id: request.actor_person_id,
+                capability: "stage_transition.record"});
+            return _transitionReplay(existing[0], request);
+        }
     }
 
     const legal = await exports.legalActionsAsync(request.org_id, request.actor_person_id, request.application_id);
@@ -408,13 +436,17 @@ exports.recordTransitionAsync = async function(request) {
     const action = roundEntry.actions.find(a => a.action == actionName);
     if (!action?.legal) throw new Error(action?.why_not || `${actionName} is not a legal action here.`);
 
+    const version = await _versionByIdAsync(request.org_id, application.workflow_version_id);
+    const detail = {workflow_version_id: application.workflow_version_id, workflow_version: version.version};
+    if (request.reason_detail?.trim()) detail.reason_detail = request.reason_detail.trim();
     let released = [];
     const recorded = await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "stage_transition.record", reason: request.reason,   // typed text goes in the reason column, never detail
         audit: {action: `recruitment.candidate_${request.kind}`, object_type: "application",
             object_ref: request.application_id,
-            detail: {round_id: request.round_id, candidate_id: application.candidate_id}},
+            detail: {round_id: request.round_id, candidate_id: application.candidate_id,
+                workflow_version_id: application.workflow_version_id, workflow_version: version.version}},
 
         action: async exec => {
             // re-check inside the transaction too, closing the race between
@@ -423,9 +455,11 @@ exports.recordTransitionAsync = async function(request) {
                 const existing = await exec.getQuery(
                     "SELECT * FROM stage_transition WHERE org_id=? AND client_event_id=?",
                     [request.org_id, request.client_event_id]);
-                if (existing.length) return existing[0];
+                if (existing.length) return _transitionReplay(existing[0], request);
             }
-            const row = await _insertTransitionViaAsync(exec, request);
+            // Reject stale decisions after another reviewer has closed this round or ended the application.
+            await exports.openRoundViaAsync(exec, request);
+            const row = await _insertTransitionViaAsync(exec, {...request, detail});
             if (["advanced","skipped","cancelled","rejected"].includes(request.kind))
                 released = await interviews.releaseViaAsync(exec, request, request.kind == "rejected" ? null : request.round_id);
             return row;
@@ -463,6 +497,7 @@ async function _insertTransitionViaAsync(exec, spec) {
  *      round_id, criteria_ratings, evidence, recommendation, client_event_id}
  */
 exports.submitScorecardAsync = async function(request) {
+    await _requireReadAsync(request.org_id, request.actor_person_id, "submit a scorecard");
     const application = await _applicationAsync(request.org_id, request.application_id);
     if (!application) throw new Error(`No application ${request.application_id}.`);
     const version = await _versionByIdAsync(request.org_id, application.workflow_version_id);
@@ -470,6 +505,10 @@ exports.submitScorecardAsync = async function(request) {
     if (!round) throw new Error(`No round ${request.round_id} in this workflow.`);
     if (!Array.isArray(request.criteria_ratings) || !request.criteria_ratings.length) throw new Error(
         "A scorecard needs at least one rating.");
+    const expected = new Set((round.scorecard_criteria || []).map(c => c.id));
+    if (request.criteria_ratings.length != expected.size || !request.criteria_ratings.every(r => expected.delete(r?.criterion_id)))
+        throw new Error("Rate each criterion in this round exactly once.");
+    if (request.evidence != null && typeof request.evidence != "string") throw new Error("Enter evidence as text.");
     if (!RECOMMENDATIONS.includes(request.recommendation)) throw new Error(
         `recommendation must be one of ${RECOMMENDATIONS.join(", ")}.`);
     for (const rating of request.criteria_ratings) {
@@ -487,12 +526,16 @@ exports.submitScorecardAsync = async function(request) {
             object_ref: request.application_id, detail: {round_id: request.round_id}},
 
         action: async exec => {
-            if (request.client_event_id) {
-                const existing = await exec.getQuery(
-                    "SELECT * FROM scorecard WHERE org_id=? AND application_id=? AND round_id=? AND interviewer_person_id=?",
-                    [request.org_id, request.application_id, request.round_id, request.actor_person_id]);
-                if (existing.length) return existing[0];
+            const [existing] = await exec.getQuery(
+                "SELECT * FROM scorecard WHERE org_id=? AND application_id=? AND round_id=? AND interviewer_person_id=?",
+                [request.org_id, request.application_id, request.round_id, request.actor_person_id]);
+            if (existing) {
+                if (request.client_event_id && existing.recommendation == request.recommendation &&
+                    existing.criteria_ratings == JSON.stringify(request.criteria_ratings) && existing.evidence == (request.evidence || null))
+                    return existing;
+                throw new Error("You have already submitted your scorecard for this round.");
             }
+            await exports.openRoundViaAsync(exec, request);
             const row = {scorecard_id: _uuid(), org_id: request.org_id, application_id: request.application_id,
                 round_id: request.round_id, interviewer_person_id: request.actor_person_id,
                 criteria_ratings: JSON.stringify(request.criteria_ratings), evidence: request.evidence || null,
@@ -608,9 +651,15 @@ exports.candidateRecordAsync = async function(org_id, actor_person_id, applicati
     });
 
     const activity = await dblayer.getQueryOrThrow(
-        "SELECT * FROM stage_transition WHERE org_id=? AND application_id=? ORDER BY occurred_at DESC",
+        "SELECT * FROM stage_transition WHERE org_id=? AND application_id=? ORDER BY occurred_at DESC, rowid DESC",
         [org_id, application_id]);
     const names = await _namesAsync(org_id);
+    for (const row of activity) {
+        const detail = JSON.parse(row.detail || "{}");
+        row.workflow_version = detail.workflow_version ?? version.version;
+        row.reason_detail = detail.reason_detail || null;
+        row.actor_name = names[row.actor_person_id] || row.actor_person_id;
+    }
     const panels = (await dblayer.getQueryOrThrow(
         "SELECT * FROM panel_assignment WHERE org_id=? AND application_id=? ORDER BY scheduled_start ASC",
         [org_id, application_id])).map(row => _panelRow(row, names));
@@ -629,7 +678,7 @@ exports.candidateRecordAsync = async function(org_id, actor_person_id, applicati
             workflow_version: version.version},
         workflow: projected.rounds, terminal: projected.terminal, evaluations, activity, panels, offers,
         slot_offers: canManage ? await interviews.openOffersAsync(org_id, application_id, projected) : [],
-        recommendations: RECOMMENDATIONS, decline_reasons: DECLINE_REASONS};
+        recommendations: RECOMMENDATIONS, rejection_reasons: REJECTION_REASONS, decline_reasons: DECLINE_REASONS};
 }
 
 // ---------------------------------------------------------------------------
@@ -1909,9 +1958,8 @@ function _assertISODate(date, label = "date") {
 }
 
 async function _requireReadAsync(org_id, actor_person_id, what) {
-    const grants = await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "candidate.read"});
-    if (!grants.length) throw Object.assign(new Error(`candidate.read is required to ${what}.`),
-        {decision: {reason: `candidate.read is required to ${what}.`}});
+    const decision = await permissions.checkAsync({org_id, actor_person_id, capability: "candidate.read"});
+    if (!decision.allowed) throw Object.assign(new Error(`candidate.read is required to ${what}.`), {decision});
 }
 
 async function _requisitionAsync(org_id, requisition_id) {

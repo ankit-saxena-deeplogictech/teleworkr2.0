@@ -108,7 +108,7 @@ exports.doService = async jsonReq => {
             case "transition": {
                 const result = await recruitment.recordTransitionAsync({org_id: jsonReq.org,
                     actor_person_id: actor.person_id, application_id: jsonReq.application_id,
-                    round_id: jsonReq.round_id, kind: jsonReq.kind, reason: jsonReq.reason,
+                    round_id: jsonReq.round_id, kind: jsonReq.kind, reason: jsonReq.reason, reason_detail: jsonReq.reason_detail,
                     review_date: jsonReq.review_date, client_event_id: jsonReq.client_event_id});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }

@@ -68,6 +68,7 @@ exports.runTestsAsync = async function(argv) {
         await _testFullWalkConditionTriggers(w, requisition);
         await _testFullWalkConditionSkipped(w, requisition);
         await _testRejectionAndHold(w, requisition);
+        await _testPipelineDecisions(w, requisition);
         await _testScorecardVisibility(w, requisition);
         await _testCapabilityRefusals(w, requisition);
         await _testIdempotency(w, requisition);
@@ -300,6 +301,54 @@ async function _testRejectionAndHold(w, requisitionArg) {
     _check("the board lists the rejection with its reason, not as a stuck card",
         board.rejected.some(r => r.application_id == applicationId && r.reason == "role_fit"),
         JSON.stringify(board.rejected));
+}
+
+async function _testPipelineDecisions(w, requisition) {
+    const post = require(`${TELEWORKR_CONSTANTS.APIDIR}/recruitmentpost.js`);
+    const {org_id} = w;
+    const {application_id} = await recruitment.applyAsync({org_id, actor_person_id: w.carol,
+        requisition_id: requisition.requisition_id, full_name: "Decision test", email: `decision.${w.stamp}@example.invalid`});
+    const call = (fields, actor="carol") => post.doService({org: org_id, id: `${actor}.${w.stamp}@example.invalid`,
+        actor_person_id: w.dave, application_id, op: "transition", ...fields});
+    const score = {op: "scorecard", round_id: "r2a", recommendation: "yes", client_event_id: "decision-score",
+        criteria_ratings: [{criterion_id: "c1", rating: 4}]};
+    const advance = {round_id: "r1", kind: "advanced", client_event_id: "decision-first"};
+    _check("a future round cannot be scored early", !(await call(score)).result);
+    _check("a signed employee cannot advance using another actor ID", !(await call(advance, "alice")).result);
+    _check("the decision uses the authenticated actor", (await call(advance)).actor_person_id == w.carol);
+    _check("a retry cannot return another reviewer's decision", !(await call(advance, "dave")).result);
+    const next = {...advance, round_id: "r2a", client_event_id: "decision-second"};
+    _check("a blocked advance explains the missing scorecard", /scorecard/.test((await call(next)).reason));
+    _check("ratings must match the published criteria", !(await call({...score,
+        criteria_ratings: [{criterion_id: "unknown", rating: 3}]})).result);
+    const submitted = await call(score);
+    _check("scorecard retry returns the locked record", submitted.result &&
+        (await call(score)).scorecard_id == submitted.scorecard_id && !(await call({...score, recommendation: "no"})).result);
+    const legal = await recruitment.legalActionsAsync(org_id, w.carol, application_id);
+    _check("scorecard enables explicit advance on that round only", legal.current_rounds.some(r =>
+        r.round_id == "r2a" && r.submitted_by_me && r.has_scorecard && r.actions.find(a => a.action == "advance").legal) &&
+        !legal.current_rounds.find(r => r.round_id == "r2b").has_scorecard);
+    _check("advance resolves the scored round", (await call(next)).result && !(await call(score, "dave")).result);
+    const reject = {round_id: "r2b", kind: "rejected", reason: "skills_gap", reason_detail: "  Missing certification  ",
+        client_event_id: "decision-reject"};
+    _check("rejection needs a fixed category and bounded detail", !(await call({...reject, reason: "other"})).result &&
+        !(await call({...reject, reason_detail: "x".repeat(2001)})).result);
+    const denial = await permissions.grantAsync({org_id, person_id: w.dave, capability: "stage_transition.record",
+        scope_type: "org", effect: "deny", granted_by: w.carol, valid_from: "2026-01-01"});
+    const blocked = await recruitment.legalActionsAsync(org_id, w.dave, application_id);
+    _check("a denied reviewer sees the reason and cannot reject",
+        blocked.current_rounds[0].actions.every(a => !a.legal && a.why_not) && !(await call(reject, "dave")).result);
+    await permissions.revokeAsync(denial.grant_id);
+    _check("a valid rejection may be retried safely", (await call(reject)).result && (await call(reject)).result);
+    const record = await recruitment.candidateRecordAsync(org_id, w.carol, application_id);
+    const last = record.activity[0];
+    _check("history captures actor, time, reason, detail and pinned workflow", record.activity.length == 3 &&
+        record.terminal.kind == "rejected" && last.reason == "skills_gap" && last.reason_detail == "Missing certification" &&
+        last.actor_name == "carol" && record.activity.every(a => a.actor_person_id == w.carol && a.occurred_at &&
+            a.workflow_version == record.application.workflow_version && JSON.parse(a.detail).workflow_version_id));
+    const board = await recruitment.pipelineBoardAsync(org_id, w.carol, requisition.requisition_id);
+    _check("rejection closes all active rounds", board.rejected.some(r => r.application_id == application_id) &&
+        board.columns.every(c => !c.cards.some(card => card.application_id == application_id)));
 }
 
 /** K7 item 3: invisible until submitted. A fresh application, so r2a is a still-open round. */
@@ -980,7 +1029,7 @@ async function _testAnalytics(w) {
     // C: job board, rejected at round one — never reaches round two.
     const appC = await _apply("Rejected Candidate", "job_board");
     await recruitment.recordTransitionAsync({org_id: w.org_id, actor_person_id: w.carol,
-        application_id: appC, round_id: "r1", kind: "rejected", reason: "Not a fit for this role."});
+        application_id: appC, round_id: "r1", kind: "rejected", reason: "role_fit", reason_detail: "Not a fit for this role."});
 
     // D: careers page, still open — held at round two, the non-completion bucket.
     const appD = await _apply("Held Candidate", "careers_page");

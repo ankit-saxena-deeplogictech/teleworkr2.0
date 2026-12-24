@@ -201,7 +201,7 @@ exports.runTestsAsync = async function(argv) {
         check("upcoming interview reminder shows the localized calendar title", (await reminder())?.body == "面接 · Screen");
         await languages.setOwnAsync(org_id, people.lead, "hi");
         check("existing reminders reflect a language change", (await reminder())?.body == "साक्षात्कार · Screen");
-        await hire("transition", {application_id: other.application_id, round_id, kind: "rejected", reason: "Closing this round"});
+        await hire("transition", {application_id: other.application_id, round_id, kind: "rejected", reason: "position_closed"});
         check("closing the round releases calendar time", !(await events("lead")).length);
         await refused("a closed offer cannot book on a stale page", candidate("choose_slot", {token: waiting.portal_token,
             offer_id: waiting.offer.offer_id, scheduled_start: slots[0].scheduled_start}));

@@ -1,9 +1,11 @@
-/** Authenticated K6 booking operations. Never put meeting URLs in query strings. */
+/** Authenticated K4/K6/K7 writes. Keep reasons, evidence and meeting URLs in the body. */
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const interviews = require(`${TELEWORKR_CONSTANTS.LIBDIR}/interviews.js`);
+const recruitment = require("./recruitment.js");
 
 const OPS = ["panel_slots", "offer_slots", "cancel_slots", "schedule_panel", "reschedule_panel", "panel_outcome"];
 exports.doService = async request => {
+    if (["transition", "scorecard"].includes(request?.op)) return recruitment.doService(request);
     if (!OPS.includes(request?.op) || !request.org || typeof request.id != "string") return CONSTANTS.FALSE_RESULT;
     try {
         const actor = await spine.getPersonByEmailAsync(request.id.toLowerCase());

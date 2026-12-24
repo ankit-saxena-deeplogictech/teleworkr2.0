@@ -21,6 +21,7 @@ import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {clientEventId} from "../clientevent.mjs";
 import {panelsHtml, wirePanels} from "./panels.mjs";
 
 const API = "recruitment", API_CALENDAR = "calendar";
@@ -517,7 +518,10 @@ function _renderPipeline(root, board, approved, load) {
                 <span class="sm t3">${trUI`requested ${new Date(card.requested_at*1000).toLocaleDateString(uiLanguage)}`}</span></div>`).join("")}
         </div>
         <div class="row wrap mt2" style="gap:16px">
-            <div class="sm t3">${trUI`Rejected: ${board.rejected.length}`}</div>
+            <details data-rejected><summary class="sm">${trUI`Rejected: ${board.rejected.length}`}</summary>
+                ${board.rejected.map(card => `<button class="btn sm" data-card="${states.esc(card.application_id)}">
+                    ${states.esc(card.candidate_name)} · ${states.esc(_reasonLabel(card.reason))}</button>`).join("")}
+            </details>
             <div class="sm t3">${trUI`Completed: ${board.completed.length}`}</div>
         </div>
         ${load ? _loadHtml(load) : ""}
@@ -634,7 +638,7 @@ async function _renderDrawer(root, focus=false) {
         ${record.terminal ? `<div class="tr-note">${record.terminal.kind == "completed" ?
             trUI("Completed the whole pipeline.") : record.terminal.kind == "withdrawn" ?
             trUI`Withdrew${record.terminal.reason ? ` — ${states.esc(record.terminal.reason)}` : ""}` :
-            trUI`Rejected at ${states.esc(record.workflow.find(r => r.id == record.terminal.round_id)?.title || record.terminal.round_id)} — ${states.esc(record.terminal.reason)}`}</div>` : ""}
+            trUI`Rejected at ${states.esc(record.workflow.find(r => r.id == record.terminal.round_id)?.title || record.terminal.round_id)} — ${states.esc(_reasonLabel(record.terminal.reason))}`}</div>` : ""}
         ${_offerSectionHtml(record)}
         ${notice ? `<p class="tr-note" role="status">${states.esc(notice.message)}</p>` : ""}
         ${state.canManagePortal ? _portalLinkHtml(portalLinks?.links || [], notice?.token) : ""}
@@ -651,12 +655,16 @@ async function _renderDrawer(root, focus=false) {
 
         <div class="up t3">${trUI("Activity")}</div>
         <div class="tr-panel">
-            ${record.activity.map(item => `<div class="sm">${states.esc(statusLabel(item.kind))} · ${states.esc(item.round_id)}${
-                item.reason ? ` — ${states.esc(item.reason)}` : ""}</div>`).join("") || `<div class="sm t3">${trUI("Nothing yet.")}</div>`}
+            ${record.activity.map(item => `<div class="sm" data-rc-event="${states.esc(item.kind)}">
+                <b>${states.esc(statusLabel(item.kind))}</b> · ${states.esc(record.workflow.find(r => r.id == item.round_id)?.title || item.round_id)}
+                · ${states.esc(item.actor_name || item.actor_person_id)} · ${new Date(item.occurred_at*1000).toLocaleString(uiLanguage)}
+                · ${trUI("Workflow")} v${states.esc(item.workflow_version)}
+                ${item.reason ? " · " + states.esc(_reasonLabel(item.reason)) : ""}
+                ${item.reason_detail ? " · " + states.esc(item.reason_detail) : ""}</div>`).join("") || `<div class="sm t3">${trUI("Nothing yet.")}</div>`}
         </div>
     </div>`;
 
-    if (focus) (holder.querySelector(state.reschedulingPanelId ? '[data-rc="panel-move-cancel"]' : ".rc-interviews") ||
+    if (focus || notice) (state.reschedulingPanelId && holder.querySelector('[data-rc="panel-move-cancel"]') ||
         holder).scrollIntoView({block: "start"});
     holder.querySelector("[data-rc=\"close-drawer\"]").addEventListener("click", _ => {
         state.selectedApplicationId = null; state.reschedulingPanelId = null;
@@ -682,13 +690,21 @@ async function _renderDrawer(root, focus=false) {
     });
 }
 
+function _reasonLabel(reason) {
+    const labels = {skills_gap: trUI("Skills gap"), experience_level: trUI("Experience level"),
+        role_fit: trUI("Role fit"), compensation: trUI("Compensation"), withdrew: trUI("Candidate withdrew"),
+        position_closed: trUI("Position closed")};
+    return Object.hasOwn(labels, reason) ? labels[reason] : reason;
+}
+
 function _currentRoundHtml(round, record) {
     const advance = round.actions.find(a => a.action == "advance");
     const skip = round.actions.find(a => a.action == "skip");
     return `<div class="tr-panel" data-round-actions="${states.esc(round.round_id)}">
         <div class="sm"><b>${states.esc(round.title)}</b>${round.state == "held" ?
             trUI` · held, review ${states.esc(round.review_date)}` : ""}</div>
-        ${state.canScore && round.scorecard_criteria.length ? `
+        ${round.submitted_by_me ? `<p class="sm">${trUI("Scorecard submitted.")}</p>` : ""}
+        ${state.canScore && !round.submitted_by_me && round.scorecard_criteria.length ? `
             <div class="up t3">${trUI("Submit scorecard")}</div>
             ${round.scorecard_criteria.map(criterion => `<div class="row" data-crit="${states.esc(criterion.id)}">
                 <span class="sm" style="flex:1">${states.esc(criterion.label)}</span>
@@ -696,61 +712,107 @@ function _currentRoundHtml(round, record) {
                     <option value="1">1</option><option value="2">2</option><option value="3" selected>3</option>
                     <option value="4">4</option><option value="5">5</option>
                 </select></div>`).join("")}
-            <textarea class="inp" data-sc-evidence placeholder="${trUI("Evidence (80+ chars for a rating below 3 or above 4)")}" style="width:100%;min-height:50px"></textarea>
+            <label>${trUI("Evidence")}<textarea class="inp" data-sc-evidence placeholder="${trUI("Evidence (80+ chars for a rating below 3 or above 4)")}" style="width:100%;min-height:50px"></textarea></label>
             <div class="row wrap">
-                <select class="inp" data-sc-recommendation style="width:140px">
+                <label>${trUI("Recommendation")} <select class="inp" data-sc-recommendation style="width:140px">
                     <option value="strong_no">${trUI("Strong no")}</option><option value="no">${trUI("No")}</option>
                     <option value="lean_yes">${trUI("Lean yes")}</option><option value="yes" selected>${trUI("Yes")}</option>
                     <option value="strong_yes">${trUI("Strong yes")}</option>
-                </select>
-                <button class="btn pri" data-rc="submit-score">${trUI("Submit scorecard")}</button>
+                </select></label>
+                <button class="btn" data-rc="submit-score">${trUI("Submit scorecard")}</button>
+                ${state.canRecord ? `<button class="btn pri" data-rc="score-advance">${trUI("Submit & advance")}</button>` : ""}
             </div>` : ""}
+        ${state.canRecord ? `
         <div class="row wrap">
-            <button class="btn pri" data-rc="advance"${advance.legal ? "" : " disabled"} title="${states.esc(advance.why_not || "")}">${trUI`Advance${
-                advance.legal ? "" : ` — ${states.esc(advance.why_not)}`}`}</button>
-            <input class="inp" data-tr-reason placeholder="${trUI("reason")}" style="width:140px">
+            <button class="btn pri" data-rc="advance" data-ready="${advance.legal}">${trUI("Advance")}</button>
+            ${advance.legal ? "" : `<span class="sm t2">${states.esc(trUI(advance.why_not))}</span>`}
             <button class="btn danger" data-rc="reject">${trUI("Reject")}</button>
-            <input class="inp" type="date" data-tr-review style="width:150px">
+        </div>
+        <form data-rejection hidden>
+            <div class="lv-fields"><label>${trUI("Rejection reason (required)")}
+                <select class="inp" required name="reason"><option value="">${trUI("Select a reason")}</option>
+                    ${record.rejection_reasons.map(key => `<option value="${states.esc(key)}">${states.esc(_reasonLabel(key))}</option>`).join("")}
+                </select></label>
+            <label>${trUI("Supporting details (optional)")}<textarea class="inp" name="detail" maxlength="2000"></textarea></label></div>
+            <div class="row"><button class="btn danger" type="submit">${trUI("Confirm rejection")}</button>
+                <button class="btn" type="button">${trUI("Cancel")}</button></div>
+        </form>
+        <div class="row wrap">
+            <label>${trUI("Hold or cancellation reason")} <input class="inp" data-tr-reason style="width:140px"></label>
+            <label>${trUI("Review date")} <input class="inp" type="date" data-tr-review style="width:150px"></label>
             <button class="btn" data-rc="hold">${trUI("Hold")}</button>
             <button class="btn" data-rc="skip"${skip.legal ? "" : " disabled"} title="${states.esc(skip.why_not || "")}">${trUI`Skip${
                 skip.legal ? "" : ` — ${states.esc(skip.why_not)}`}`}</button>
             <button class="btn" data-rc="reschedule" title="${trUI("Keep this round open and restart its deadline without moving an interview")}">${trUI("Restart round SLA")}</button>
             <button class="btn" data-rc="cancel" title="${trUI("Removes this round from the candidate's process")}">${trUI("Cancel round")}</button>
-        </div>
+        </div>` : `<p class="sm t2">${trUI("You do not have permission to change this stage.")}</p>`}
+        <div class="sm" data-round-status role="status"></div>
         ${panelsHtml(round, record, state)}
     </div>`;
 }
 
 function _wireCurrentRound(block, root, record) {
     const roundId = block.getAttribute("data-round-actions");
-    block.querySelector("[data-rc=\"submit-score\"]")?.addEventListener("click", async _ => {
-        const criteria_ratings = [...block.querySelectorAll("[data-crit]")].map(row => ({
-            criterion_id: row.getAttribute("data-crit"), rating: Number(row.querySelector("[data-sc-rating]").value)}));
-        const result = await _rest("scorecard", {application_id: record.application.application_id, round_id: roundId,
-            criteria_ratings, evidence: block.querySelector("[data-sc-evidence]").value,
-            recommendation: block.querySelector("[data-sc-recommendation]").value});
-        if (!result) return;
-        states.toast({message: trUI("Scorecard submitted.")}); await _pipeline(root);
-    });
-
-    const doTransition = async kind => {
-        const reason = block.querySelector("[data-tr-reason]")?.value.trim();
-        const review_date = block.querySelector("[data-tr-review]")?.value;
-        if (["rejected", "held", "cancelled"].includes(kind) && !reason) {
-            states.toast({message: trUI`${statusLabel(kind)} needs a reason.`}); return;}
-        if (kind == "held" && !review_date) {states.toast({message: trUI("A hold needs a review date.")}); return;}
-        const result = await _rest("transition", {application_id: record.application.application_id, round_id: roundId,
-            kind, reason: reason || undefined, review_date: review_date || undefined,
-            client_event_id: crypto.randomUUID()});
-        if (!result) return;
-        states.toast({message: trUI`Recorded — ${statusLabel(kind)}.`}); await _pipeline(root);
+    const target = {application_id: record.application.application_id, round_id: roundId};
+    const feedback = block.querySelector("[data-round-status]");
+    const ids = new Map();
+    const post = async (op, fields) => {
+        const key = JSON.stringify(fields);
+        if (!ids.has(key)) ids.set(key, clientEventId());
+        return _call("recruitmentpost", op, {...target, ...fields, client_event_id: ids.get(key)},
+            message => {feedback.textContent = message;});
     };
-    block.querySelector("[data-rc=\"advance\"]")?.addEventListener("click", _ => doTransition("advanced"));
-    block.querySelector("[data-rc=\"reject\"]")?.addEventListener("click", _ => doTransition("rejected"));
-    block.querySelector("[data-rc=\"hold\"]")?.addEventListener("click", _ => doTransition("held"));
-    block.querySelector("[data-rc=\"skip\"]")?.addEventListener("click", _ => doTransition("skipped"));
-    block.querySelector("[data-rc=\"reschedule\"]")?.addEventListener("click", _ => doTransition("rescheduled"));
-    block.querySelector("[data-rc=\"cancel\"]")?.addEventListener("click", _ => doTransition("cancelled"));
+    const perform = async task => {
+        if (block.inert) return;
+        block.inert = true;
+        feedback.textContent = "";
+        try {
+            const message = await task();
+            if (!message || !block.isConnected) return;
+            state.panelNotice = {application_id: target.application_id, message};
+            states.toast({message});
+            await _pipeline(root);
+        } catch (error) {feedback.textContent = error.message;}
+        finally {
+            block.inert = false;
+            if (feedback.isConnected && feedback.textContent) feedback.scrollIntoView({block: "nearest"});
+        }
+    };
+    const score = advance => perform(async () => {
+        const criteria_ratings = [...block.querySelectorAll("[data-crit]")].map(row => ({
+            criterion_id: row.dataset.crit, rating: Number(row.querySelector("[data-sc-rating]").value)}));
+        if (!await post("scorecard", {criteria_ratings, evidence: block.querySelector("[data-sc-evidence]").value,
+            recommendation: block.querySelector("[data-sc-recommendation]").value})) return;
+        if (!advance || !block.isConnected) return trUI("Scorecard submitted.");
+        if (!await post("transition", {kind: "advanced"}))
+            return trUI("Scorecard submitted.") + " " + feedback.textContent;
+        return trUI("Scorecard submitted and stage advanced.");
+    });
+    const action = name => block.querySelector(`[data-rc="${name}"]`);
+    action("submit-score")?.addEventListener("click", () => score(false));
+    action("score-advance")?.addEventListener("click", () => score(true));
+    const rejection = block.querySelector("[data-rejection]");
+    if (rejection) {
+        action("reject").onclick = () => {rejection.hidden = false; rejection.elements.reason.focus();};
+        rejection.querySelector("[type=button]").onclick = () => {rejection.hidden = true;};
+        rejection.onsubmit = event => {
+            event.preventDefault();
+            perform(async () => {
+                if (await post("transition", {kind: "rejected", reason: rejection.elements.reason.value,
+                    reason_detail: rejection.elements.detail.value.trim() || undefined})) return trUI("Candidate rejected.");
+            });
+        };
+    }
+    for (const [name, kind] of Object.entries({advance: "advanced", hold: "held", skip: "skipped",
+        reschedule: "rescheduled", cancel: "cancelled"})) {
+        action(name)?.addEventListener("click", () => perform(async () => {
+            const reason = ["held", "cancelled"].includes(kind) ? block.querySelector("[data-tr-reason]").value.trim() : undefined;
+            const review_date = kind == "held" ? block.querySelector("[data-tr-review]").value : undefined;
+            if (reason === "") throw new Error(trUI`${statusLabel(kind)} needs a reason.`);
+            if (kind == "held" && !review_date) throw new Error(trUI("A hold needs a review date."));
+            if (await post("transition", {kind, reason, review_date})) return trUI`Recorded — ${statusLabel(kind)}.`;
+        }));
+    }
 
     wirePanels(block, record, state, {
         post: (op, request) => _call("recruitmentpost", op, request),
@@ -1302,7 +1364,7 @@ function _thisWeek() {
 
 const _rest = (op, extra = {}) => _call(API, op, extra);
 
-async function _call(api, op, extra = {}) {
+async function _call(api, op, extra = {}, onError) {
     let response;
     try {
         const url = `${APP_CONSTANTS.API_PATH}/${api}`, req = {op, ..._me(), ...extra};
@@ -1311,7 +1373,9 @@ async function _call(api, op, extra = {}) {
             await apiman.rest(url, "GET", req, true);
     } catch (err) {response = null; LOG.error(`${api} op ${op} failed: ${err}`);}
     if (!response?.result) {
-        states.toast({message: response?.reason || trUI`The ${api} service did not respond.`, ms: 8000});
+        const message = response?.reason || trUI`The ${api} service did not respond.`;
+        if (onError) onError(message);
+        else states.toast({message, ms: 8000});
         return null;
     }
     return response;
