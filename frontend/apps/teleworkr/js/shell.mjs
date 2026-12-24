@@ -493,7 +493,13 @@ function _renderTabs() {
 /** Everything in the IA that is reachable but is not a tab, plus theme and sign out. */
 function _renderMeMenu() {
     const menu = document.querySelector("#memenu");
-    menu.innerHTML = (projection.consoles||[]).map(group => `
+    const labels = new Map([["admin", trUI("Org admin")], ["hr", trUI("HR")], ["lead", trUI("Team lead")],
+        ["employee", trUI("Employee")], ["guest", trUI("Guest")]]);
+    const name = projection.person?.display_name?.trim() || projection.person?.email;
+    const roles = projection.roles?.map(role => labels.get(role) || role).join(" · ");
+    menu.innerHTML = `<div class="me-profile"><strong>${states.esc(name)}</strong>
+        <div class="sm t2">${states.esc(roles || (projection.roles ? trUI("No role assigned") : trUI("Role unavailable")))}</div>
+        </div>` + (projection.consoles||[]).map(group => `
         <div class="mh">${states.esc(trUI(group.console))}</div>
         ${group.surfaces.map(surface => `<a data-surface="${states.esc(surface.id)}">
             <span class="code">${states.esc(surface.screen)}</span>${states.esc(trUI(surface.label))}</a>`).join("")}`).join("")
@@ -861,6 +867,7 @@ function _wireChrome() {
         event.stopPropagation();
         const open = menu.classList.toggle("on");
         avatar.setAttribute("aria-expanded", String(open));
+        if (open) menu.scrollTop = 0;
     });
     document.addEventListener("click", _ => menu.classList.remove("on"));
     menu.addEventListener("click", event => event.stopPropagation());

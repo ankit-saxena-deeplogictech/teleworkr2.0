@@ -111,6 +111,8 @@ async function _testProjection(w) {
     const lead = await shell.projectAsync({org_id: w.org_id, person_id: w.bob, asOf});
     const hr = await shell.projectAsync({org_id: w.org_id, person_id: w.carol, asOf});
     const admin = await shell.projectAsync({org_id: w.org_id, person_id: w.dave, asOf});
+    _check("each role appears once despite multiple capability grants",
+        [employee, lead, hr, admin].map(p => p.roles.join(",")).join("|") == "employee|lead|hr|admin");
 
     _check("an employee sees the shared surfaces", _ids(employee).includes("day") && _ids(employee).includes("team"));
     _check("the day board is a header tab, not a console entry",
@@ -165,6 +167,7 @@ async function _testProjection(w) {
         reason: "covering while the lead is away", valid_from: "2026-06-01", valid_to: "2026-06-30"});
     const elevated = await shell.projectAsync({org_id: w.org_id, person_id: w.alice, asOf: "2026-06-15"});
     _check("an elevation makes approvals appear", _ids(elevated).includes("approvals"));
+    _check("a direct grant never invents another role", elevated.roles.join(",") == "employee");
 
     const after = await shell.projectAsync({org_id: w.org_id, person_id: w.alice, asOf: "2026-07-15"});
     _check("and it disappears again when the elevation expires, with no cleanup job",
@@ -178,6 +181,14 @@ async function _testProjection(w) {
     _check("an org-wide deny removes the surface, not just the action",
         !_ids(denied).includes("tasks"));
     await permissions.revokeAsync(deny.grant_id);
+
+    const extra = await permissions.assignRoleAsync(w.org_id, w.bob, "employee",
+        {granted_by: w.dave, valid_from: "2026-06-01", valid_to: "2026-07-01"});
+    const rolesAt = async date => (await shell.projectAsync({org_id: w.org_id, person_id: w.bob, asOf: date})).roles.join(",");
+    _check("only concurrent roles appear in the profile", await rolesAt("2026-05-31") == "lead" &&
+        await rolesAt(TODAY) == "employee,lead" && await rolesAt("2026-07-01") == "lead");
+    for (const grant of extra) await permissions.revokeAsync(grant.grant_id);
+    _check("revoking a role removes it from the profile", await rolesAt(TODAY) == "lead");
 }
 
 // ---------------------------------------------------------------------------
@@ -230,6 +241,7 @@ async function _testHidingIsNotAuthorization(w) {
 async function _testNoEmployment(w) {
     LOG.console("\n signed in with nothing in force\n");
     const projection = await shell.projectAsync({org_id: w.org_id, person_id: w.frank, asOf: TODAY});
+    _check("no role labels are supplied for a blocked account", projection.roles.length == 0);
     _check("no employment yields no tabs and no consoles",
         projection.tabs.length == 0 && projection.consoles.length == 0);
     _check("and a blocked banner rather than an empty screen with no explanation",
@@ -269,6 +281,7 @@ async function _testAPI(w) {
     const email = `carol.${w.stamp}@example.invalid`;
     const result = await shellapi.doService({op: "bootstrap", id: email, org: w.org_id, asOf: TODAY});
     _check("bootstrap returns the caller's projection", result.result && result.home == "leave", result.reason);
+    _check("bootstrap identifies the authenticated caller's role", result.roles.join(",") == "hr");
     _check("it carries the person and their employment",
         result.person?.person_id == w.carol && result.employment?.jurisdiction == "GB");
     _check("it carries the banner slot even when empty", Array.isArray(result.banners));

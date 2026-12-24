@@ -33,6 +33,9 @@
     border: 1px solid var(--stroke-2); border-radius: var(--r-md); box-shadow: var(--drop); padding: 6px;
     z-index: 95; display: none; }
 .memenu.on { display: block; animation: pop .16s var(--ease) both; }
+.memenu .me-profile { position: sticky; top: -6px; z-index: 1; background: var(--panel);
+    padding: 12px 9px; border-bottom: 1px solid var(--stroke); overflow-wrap: anywhere; }
+.memenu .me-profile strong { display: block; color: var(--t1); font-size: 15px; margin-bottom: 4px; }
 .memenu .mh { font-family: var(--f-display); font-size: 8.5px; letter-spacing: .16em; text-transform: uppercase;
     color: var(--t3); padding: 9px 9px 5px; font-weight: 600; }
 .memenu a, .memenu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 9px;

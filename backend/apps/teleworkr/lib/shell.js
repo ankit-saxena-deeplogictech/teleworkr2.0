@@ -234,7 +234,7 @@ exports.projectAsync = async function(request) {
     // here would throw "no person" for exactly the case this branch exists to
     // catch.
     if (!await spine.getOrgAsync(org_id)) return {
-        org_missing: true, org_id, person: null, language: null, employment: null, capabilities: [],
+        org_missing: true, org_id, person: null, language: null, employment: null, capabilities: [], roles: [],
         tabs: [], consoles: [], home: null,
         coverage: {visible: 0, total: Object.keys(SURFACES).length},
         banners: [{level: "blocked", source: "org_missing",
@@ -247,11 +247,12 @@ exports.projectAsync = async function(request) {
 
     const employment = await spine.employmentAsOfAsync(org_id, person_id, asOf);
     const active = ["active", "probation", "notice"].includes(employment?.status);
-    const held = active ? await exports.heldCapabilitiesAsync(org_id, person_id, asOf) : [];
+    const grants = active ? await permissions.activeGrantsAsync(org_id, person_id, {asOf}) : [];
+    const held = _heldCapabilities(grants);
     if (!held.length) return {          // Shared surfaces also require admission.
         access_required: (!employment || active) && (await joinRequests.membershipAsync(org_id, person_id)).eligible,
         person: _person(person), language: active ? await languages.preferenceAsync(org_id, person_id) : null,
-        employment: null, capabilities: [], tabs: [], consoles: [], home: null,
+        employment: null, capabilities: [], roles: [], tabs: [], consoles: [], home: null,
         coverage: {visible: 0, total: Object.keys(SURFACES).length},
         banners: [{level: "blocked", source: "employment",
             message: "No employment is in force for you in this organisation on this date.",
@@ -278,6 +279,9 @@ exports.projectAsync = async function(request) {
             manager_person_id: employment.manager_person_id, contract_type: employment.contract_type,
             valid_from: employment.valid_from},
         capabilities: held,
+        // Roles describe the signed-in person. Direct grants never imply a title.
+        roles: [...new Set(grants.filter(g => g.effect == "allow" && g.source_role && heldSet.has(g.capability))
+            .map(g => g.source_role))].sort(),
         tabs: visible.filter(surface => surface.tab),        // A2's header tab bar
         consoles: _group(visible.filter(surface => surface.console)),
         home: _home(heldSet, visible),
@@ -301,7 +305,10 @@ exports.projectAsync = async function(request) {
  * @returns {array} Sorted capability names
  */
 exports.heldCapabilitiesAsync = async function(org_id, person_id, asOf) {
-    const grants = await permissions.activeGrantsAsync(org_id, person_id, {asOf});
+    return _heldCapabilities(await permissions.activeGrantsAsync(org_id, person_id, {asOf}));
+}
+
+function _heldCapabilities(grants) {
     const denied = new Set(grants.filter(g => g.effect == "deny" && g.scope_type == "org")
         .map(g => g.capability));   // an org-wide deny removes the surface, not just the action
     const allowed = new Set(grants.filter(g => g.effect == "allow" && !denied.has(g.capability))
