@@ -17,7 +17,7 @@
  * The results side inherits M3's mechanisms rather than re-deciding them (Q4):
  * a cohort floor enforced at query level, filters that would breach it refused
  * with an explanation, distributions and counts rather than averages, free text
- * readable by the named owner only with every read logged, and no comparison
+ * from attributed surveys readable by the named owner only with every read logged, and no comparison
  * between teams — it does not exist as a feature.
  *
  * Deferred honestly: digest reminders (they ride the A9 catalogue and land
@@ -45,14 +45,18 @@ const MODE_CONTRACT = Object.freeze({
     attributed: {label: "Attributed", promise:
         "Your name is attached to your answers. HR can see what you answered, linked to you."},
     confidential: {label: "Confidential", promise:
-        "Confidential — Nobody sees your individual answers to scale or choice questions. Only the survey owner can read written comments, without your name."},
+        "Confidential — Participation is recorded separately. Results show only grouped answers and counts of written comments."},
     anonymous: {label: "Anonymous", promise:
-        "Anonymous — your participation is not tracked by name. Scale and choice answers are grouped. Only the survey owner can read written comments. You cannot withdraw a submitted response."}
+        "Anonymous — Participation is not tracked by name. Results show only grouped answers and counts of written comments. You cannot withdraw a submitted response."}
 });
+const GROUPED_WARNING = "Only the number of written comments appears in results. Avoid identifying details.";
 const FREE_TEXT_WARNING = "The survey owner can read your comment. Avoid details that identify you or other people.";
 
 const _now = _ => Math.floor(Date.now()/1000);
 const _today = _ => new Date().toISOString().substring(0, 10);
+// The respondent API treats closes_on as inclusive. Use the same boundary
+// for Q4 even when nobody has manually closed the run.
+const _status = v => v?.status == "published" && v.closes_on < _today() ? "closed" : v?.status;
 const _uuid = _ => serverutils.generateUUID(false);
 
 // ---------------------------------------------------------------------------
@@ -206,7 +210,7 @@ async function _publishAsync(request, reviewed) {
             const current = await _pointerVersionAsync(request.org_id, request.survey_code, exec.getQuery);
             if (reviewed) {
                 await _currentDraft(request, exec.getQuery);
-                if (current?.status == "published") throw new Error("Close the current run before publishing a new version.");
+                if (_status(current) == "published") throw new Error("Close the current run before publishing a new version.");
             }
             const versions = await exec.getQuery(
                 "SELECT MAX(version) AS max FROM survey_version WHERE org_id=? AND survey_code=?",
@@ -226,14 +230,14 @@ async function _publishAsync(request, reviewed) {
             await exec.runCmd(`INSERT INTO survey_version (survey_version_id, org_id, survey_code,
                     version, status, title, mode, sections, audience, opens_on, closes_on,
                     owner_person_id, results_visible_to, owner_response, published_at, published_by,
-                    results_published_at, withdrawn_at, withdrawn_reason, created_at, created_by)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                    results_published_at, withdrawn_at, withdrawn_reason, created_at, created_by, audience_count)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
                 [version.survey_version_id, version.org_id, version.survey_code, version.version,
                     version.status, version.title, version.mode, version.sections, version.audience,
                     version.opens_on, version.closes_on, version.owner_person_id,
                     version.results_visible_to, version.owner_response, version.published_at,
                     version.published_by, version.results_published_at, version.withdrawn_at,
-                    version.withdrawn_reason, version.created_at, version.created_by]);
+                    version.withdrawn_reason, version.created_at, version.created_by, people.length]);
             if (current) await exec.runCmd(
                 "UPDATE survey_version SET status='closed' WHERE survey_version_id=? AND status='published'",
                 [current.survey_version_id]);
@@ -285,6 +289,7 @@ exports.extendCloseAsync = async function(request) {
             detail: {closes_on: request.new_closes_on, from: version.closes_on}},
         action: async exec => {
             await _verifyTarget(exec, request, version);
+            if (_status(version) != "published") throw new Error("A closed survey cannot be reopened.");
             await exec.runCmd("UPDATE survey_version SET closes_on=? WHERE survey_version_id=?",
                 [request.new_closes_on, version.survey_version_id]);
             return {survey_code: request.survey_code, closes_on: request.new_closes_on};
@@ -353,15 +358,17 @@ exports.manageListAsync = async function(org_id, actor_person_id) {
     const surveys = [];
     for (const version of current) {
         const responded = await _respondedCountAsync(org_id, version);
-        const invited = version.mode == "anonymous" ? null :
+        const invited = version.mode == "anonymous" ? version.audience_count :
             (await dblayer.getQueryOrThrow(
                 "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_version_id=?",
                 [org_id, version.survey_version_id]))[0].c;
         const can_view_results = await _canViewResultsAsync(org_id, actor_person_id, version);
         surveys.push({survey_code: version.survey_code, version: version.version, title: version.title,
-            mode: version.mode, status: version.status, opens_on: version.opens_on,
+            mode: version.mode, status: _status(version), opens_on: version.opens_on,
             closes_on: version.closes_on, owner_person_id: version.owner_person_id,
-            owner_response: can_view_results ? version.owner_response : null, invited, responded,
+            is_owner: version.owner_person_id == actor_person_id, invited,
+            owner_response: can_view_results && responded >= COHORT_FLOOR ? version.owner_response : null,
+            responded: responded >= COHORT_FLOOR && (can_view_results || version.owner_person_id == actor_person_id) ? responded : null,
             results_visible_to: version.results_visible_to, can_view_results,
             published_at: version.published_at, withdrawn_reason: version.withdrawn_reason || null});
     }
@@ -408,7 +415,7 @@ exports.listForPersonAsync = async function(org_id, person_id, tokens={}) {
             progress, brief: _brief(version), ..._resultsPromise(version),
             results_visible_to: version.results_visible_to,
             can_view_results: await _canViewResultsAsync(org_id, person_id, version),
-            status: version.status, results_published_at: version.results_published_at};
+            status: _status(version), results_published_at: version.results_published_at};
 
         const isOpen = version.status == "published" && version.opens_on <= today && version.closes_on >= today;
         (isOpen ? open : closed).push(card);
@@ -447,7 +454,7 @@ exports.surveyForPersonAsync = async function(org_id, person_id, survey_code, to
             mode: version.mode, closes_on: version.closes_on, version: version.version},
         sections, progress, answers, required_remaining: requiredRemaining, ..._resultsPromise(version),
         footer: MODE_CONTRACT[version.mode].promise,
-        free_text_warning: FREE_TEXT_WARNING,
+        free_text_warning: version.mode == "attributed" ? FREE_TEXT_WARNING : GROUPED_WARNING,
         note: version.mode == "anonymous" ? "Nobody can be reminded, and the response rate is the only progress signal." : null};
 }
 
@@ -518,31 +525,41 @@ exports.submitSurveyAsync = async function(org_id, person_id, request) {
 // the results side (Q4) — aggregate by construction
 // ---------------------------------------------------------------------------
 
-/**
- * The results screen, which is M3 with different inputs (Q4). A cohort below
- * the floor does not render — below five, a distribution is a list of
- * individuals wearing a chart. Free text is readable by the named owner only,
- * and every such read is logged to H4.
- *
- * @param {object} request {org_id, actor_person_id, survey_code}
- * @returns {object} {survey, owner_response, distributions, free_text (owner
- *      only), response_rate, runs, floor_met}
- */
-exports.resultsAsync = async function(request) {
-    const version = await _pointerVersionAsync(request.org_id, request.survey_code);
-    if (!version || !["closed", "results_published"].includes(version.status)) throw new Error(
-        version?.status == "published" ?
-            "The survey is still open. Partial results stay hidden entirely until close — visible partial results change later answers (Q4)." :
-            `Survey ${request.survey_code} has no results to show.`);
+/** Historical runs have their own visibility policy. Never substitute the
+ * audience, title or permission of the current survey pointer. */
+exports.resultsListAsync = async function(org_id, person_id, code=null) {
+    const versions = await dblayer.getQueryOrThrow(
+        `SELECT survey_version_id, survey_code, version, title, mode, status, owner_person_id,
+            closes_on, results_visible_to, results_published_at, audience
+            FROM survey_version WHERE org_id=? AND published_at IS NOT NULL
+            AND (status IN ('closed','results_published') OR (status='published' AND closes_on<?))
+            AND (? IS NULL OR survey_code=?)
+            AND (owner_person_id=? OR (status='results_published' AND results_visible_to='invited'))
+            ORDER BY closes_on DESC, published_at DESC, version DESC`, [org_id, _today(), code, code, person_id]);
+    const visible = [];
+    const employment = await spine.employmentAsOfAsync(org_id, person_id);
+    for (const run of versions) {
+        if (!await _canViewResultsAsync(org_id, person_id, run, employment)) continue;
+        const {survey_code, version, title, mode, closes_on, results_published_at, results_visible_to} = run;
+        visible.push({survey_code, version, title, mode, closes_on, results_published_at, results_visible_to,
+            status: _status(run), is_owner: person_id == run.owner_person_id, can_view_results: true});
+    }
+    return visible;
+};
 
-    const isOwner = request.actor_person_id == version.owner_person_id;
-    if (!await _canViewResultsAsync(request.org_id, request.actor_person_id, version))
+/** Query only an authorized, closed run and its final submitted answers. */
+exports.resultsAsync = async function(request) {
+    const version = request.version === undefined ? await _pointerVersionAsync(request.org_id, request.survey_code) :
+        (await dblayer.getQueryOrThrow(
+            "SELECT * FROM survey_version WHERE org_id=? AND survey_code=? AND version=? AND published_at IS NOT NULL",
+            [request.org_id, request.survey_code, Number(request.version)]))[0];
+    if (!version || !await _canViewResultsAsync(request.org_id, request.actor_person_id, version))
         throw new Error("These results are not available to you.");
 
     const responded = await _respondedCountAsync(request.org_id, version);
-    if (responded < COHORT_FLOOR) throw Object.assign(new Error(
-        `Cohort ${responded} — below the floor of ${COHORT_FLOOR}. A distribution below five is a list of individuals wearing a chart, so this panel does not render.`),
-        {floor_met: false, responded, floor: COHORT_FLOOR});
+    if (responded < COHORT_FLOOR || (version.audience_count != null && version.audience_count < COHORT_FLOOR))
+        throw Object.assign(new Error(`Results are hidden below the floor of ${COHORT_FLOOR} respondents.`),
+            {floor_met: false, floor: COHORT_FLOOR});
 
     // Autosaves, cleared answers and superseded edits are not extra responses.
     // Keep the same final state used for resume, without returning identity fields.
@@ -557,31 +574,30 @@ exports.resultsAsync = async function(request) {
     const distributions = _distributions(_json(version.sections), events);
 
     let freeText = null;
-    if (isOwner) {
-        freeText = _freeTextAnswers(_json(version.sections), events);
+    if (version.mode == "attributed" && version.owner_person_id == request.actor_person_id) {
+        const permitted = new Set(distributions.filter(q => q.text_only && !q.suppressed).map(q => q.question_id));
+        freeText = events.filter(e => permitted.has(e.question_id))
+            .map(e => ({question_id: e.question_id, value: _json(e.value)}));
         await audit.writeAsync({org_id: request.org_id, action: "survey.free_text_read",
             object_type: "survey", object_ref: request.survey_code,
             actor_person_id: request.actor_person_id,
             detail: {count: freeText.length}});    // owner-only, logged every time (Q4 item 4)
     }
 
-    const invitations = version.mode == "anonymous" ? null :
+    const invitations = version.mode == "anonymous" ? version.audience_count :
         (await dblayer.getQueryOrThrow(
             "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_version_id=?",
             [request.org_id, version.survey_version_id]))[0].c;
-    const runs = (await dblayer.getQueryOrThrow(
-        `SELECT COUNT(DISTINCT version) AS c FROM survey_version
-            WHERE org_id=? AND survey_code=? AND status IN ('closed','results_published')`,
-        [request.org_id, request.survey_code]))[0].c;
+    const runs = (await exports.resultsListAsync(request.org_id, request.actor_person_id, request.survey_code)).length;
 
-    return {survey: {survey_code: version.survey_code, title: version.title,
-            mode: version.mode, closes_on: version.closes_on,
+    return {survey: {survey_code: version.survey_code, title: version.title, version: version.version,
+            mode: version.mode, closes_on: version.closes_on, status: _status(version),
             results_published_at: version.results_published_at},
         owner_response: version.owner_response || null,
         owner_response_missing: version.status == "results_published" && !version.owner_response,
         distributions, free_text: freeText, floor_met: true,
         response_rate: {invited: invitations, responded,
-            rate: invitations ? Math.round(responded / Math.max(invitations, 1) * 100) : null},
+            rate: invitations && responded <= invitations ? Math.round(responded / invitations * 100) : null},
         runs};
 };
 
@@ -595,7 +611,8 @@ exports.resultsAsync = async function(request) {
  */
 exports.publishResultsAsync = async function(request) {
     const version = await _pointerVersionAsync(request.org_id, request.survey_code);
-    if (version?.status != "closed") throw new Error("Close the current survey before publishing results.");
+    if (_status(version) != "closed") throw new Error("Close the current survey before publishing results.");
+    if (version.owner_person_id != request.actor_person_id) throw new Error("Only the survey owner may publish results.");
 
     return await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
@@ -703,7 +720,7 @@ async function _prePublishChecksAsync(org_id, survey) {
         message: `Only ${people.length} people match. Results stay hidden until at least ${COHORT_FLOOR} respond.`});
     if (questions.some(q => q.type == "text" || q.free_text)) checks.push({severity: "warn",
         code: people.length <= 8 ? "free_text_small_cohort" : "free_text",
-        message: "Written answers can identify people, especially in small groups. Only the survey owner can read them."});
+        message: survey.mode == "attributed" ? FREE_TEXT_WARNING : GROUPED_WARNING});
     return {checks, people};
 }
 
@@ -875,35 +892,36 @@ function _requiredQuestions(sections) {
     return sections.flatMap(section => section.questions).filter(q => q.required);
 }
 
-/** Q4: counts, never averages. A mean of 3.2 hides the split — the split is the finding. */
+// Apply the floor to each optional question too. Skips, drafts and cleared
+// answers cannot turn one person's answer into a five-person distribution.
 function _distributions(sections, events) {
-    const answered = events.map(e => [e.question_id, _json(e.value)]);
     const distributions = [];
     for (const section of sections) for (const question of section.questions) {
-        if (question.type == "text") continue;         // free text never renders as a distribution
-        const counts = Object.fromEntries(question.options.map(option =>
-            [option.code || String(option.value), {value: option.code || option.value,
-                label: option.label || option.text || String(option.value), count: 0}]));
-        let respondedTo = 0;
-        for (const [id, value] of answered) if (id == question.id) {
-            const key = String(value); respondedTo++;
-            if (counts[key]) counts[key].count++;
+        const answers = events.filter(e => e.question_id == question.id);
+        const suppressed = answers.length < COHORT_FLOOR;
+        const text_only = question.type == "text";
+        const counts = [];
+        if (!suppressed && !text_only) {
+            const totals = new Map();
+            for (const answer of answers) {
+                const key = _json(answer.value);
+                totals.set(key, (totals.get(key) || 0) + 1);
+            }
+            for (const option of question.options) {
+                const value = question.type == "scale" ? option.value : option.code;
+                counts.push({value, label: option.label || option.text || String(value), count: totals.get(value) || 0});
+            }
         }
-        distributions.push({question_id: question.id, text: question.text,
-            counts: Object.values(counts), responded: respondedTo});
+        distributions.push({question_id: question.id, text: question.text, text_only, suppressed,
+            counts, responded: suppressed ? null : answers.length});
     }
     return distributions;
 }
 
-function _freeTextAnswers(sections, events) {
-    const textQuestions = new Set(sections.flatMap(s => s.questions)
-        .filter(q => q.type == "text" || q.free_text).map(q => q.id));
-    return events.filter(e => e.kind == "answer" && textQuestions.has(e.question_id))
-        .map(e => ({question_id: e.question_id, value: _json(e.value)}));
-}
-
-async function _canViewResultsAsync(org_id, person_id, version) {
-    if (!["closed", "results_published"].includes(version.status)) return false;
+async function _canViewResultsAsync(org_id, person_id, version, employment) {
+    if (!["closed", "results_published"].includes(_status(version))) return false;
+    if (employment === undefined) employment = await spine.employmentAsOfAsync(org_id, person_id);
+    if (!["active", "probation", "notice"].includes(employment?.status)) return false;
     if (version.owner_person_id == person_id) return true;
     if (version.status != "results_published" || version.results_visible_to != "invited") return false;
     return version.mode == "anonymous" ? _personMatchesAsync(org_id, person_id, _json(version.audience)) :

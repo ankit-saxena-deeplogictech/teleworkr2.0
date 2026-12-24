@@ -19,12 +19,10 @@ const _esc = states.esc;
  * Renders the floor refusal panel (Q4: refused, with the reason).
  * @param {object} options {responded, floor, message}
  */
-function refusal(options={}) {
+function refusal({floor}) {
     return `<div class="dist-refused" role="status">
-        <div class="up t3">${trUI("Refused")}</div>
-        <p style="margin-top:6px">${_esc(options.message ||
-            trUI`Cohort ${options.responded} — below the floor of ${options.floor}.`)}</p>
-        <p class="t3 xs" style="margin-top:4px">${trUI("Below five, a distribution is a list of\n            individuals wearing a chart.")}</p>
+        <div class="up t3">${trUI("Results hidden for privacy")}</div>
+        <p style="margin-top:6px">${trUI("Minimum number of respondents")} · ${_esc(floor)}</p>
     </div>`;
 }
 
@@ -33,7 +31,10 @@ function refusal(options={}) {
  * @param {object} dist {question_id, text, counts:[{value, label, count}], responded}
  */
 function question(dist) {
-    const max = Math.max(1, ...dist.counts.map(c => c.count));
+    if (dist.suppressed || dist.text_only) return `<div class="dist">
+        <div class="dist-q">${_esc(dist.text)}</div><div class="sm t2">${dist.suppressed ?
+            trUI("Fewer than five answers. Distribution hidden.") : trUI("Written responses") + " · " + dist.responded}</div></div>`;
+    const max = Math.max(1, dist.responded);
     return `<div class="dist">
         <div class="dist-q">${_esc(dist.text)}</div>
         <div class="dist-bars">${dist.counts.map(c => `
@@ -42,7 +43,7 @@ function question(dist) {
                 <span class="dist-track"><span class="dist-fill" style="width:${Math.round(c.count/max*100)}%"></span></span>
                 <span class="dist-count mono">${c.count}</span>
             </div>`).join("")}</div>
-        <div class="dist-responded xs t3">${trUI`${dist.responded} answered · counts, not an average`}</div>
+        <div class="dist-responded xs t3">${trUI("Respondents") + " · " + dist.responded}</div>
     </div>`;
 }
 
@@ -52,11 +53,10 @@ function question(dist) {
  * a defect, not a preference.
  */
 function responseRate(rate) {
-    if (rate.invited === null) return `<div class="rate">
-        <span class="rate-n mono">${rate.responded}</span><span class="t2"> ${trUI("responded — anonymous, no invitation list exists")}</span></div>`;
-    return `<div class="rate">
-        <span class="rate-n mono">${trUI`${rate.responded} of ${rate.invited}`}</span><span class="t2"> ${trUI`responded · ${
-            rate.rate}%`}</span></div>`;
+    return `<div class="rate wrap">
+        ${rate.invited == null ? "" : `<span>${trUI("Invited")} <b>${rate.invited}</b></span>`}
+        <span>${trUI("Respondents")} <b>${rate.responded}</b></span>
+        ${rate.rate == null ? "" : `<span>${trUI("Completion rate")} <b class="rate-n mono">${rate.rate}%</b></span>`}</div>`;
 }
 
 export const distribution = {refusal, question, responseRate};

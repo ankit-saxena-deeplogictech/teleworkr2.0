@@ -3,7 +3,7 @@
  * to break: the mode is fixed at publish, confidential responses carry no link
  * back to the person, anonymous mode writes no invitation at all, the cohort
  * floor is enforced at query level, distributions are counts never averages,
- * and free text is owner-only with every read logged.
+ * and only attributed text can be read by the owner, with reads logged.
  *
  * Run: <monkshu>/backend/server/testing/runTests.sh.bat <app>/tests surveys
  *
@@ -68,6 +68,7 @@ exports.runTestsAsync = async function(argv) {
         await _testOwnerActions(w);
         await _testManageList(w);
         await _testBuilder(w);
+        await _testClosedRuns(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  survey tests threw: ${err}\n`); LOG.error(`Survey tests threw: ${err.stack}`);
     } finally {
@@ -121,7 +122,7 @@ async function _testModes(w) {
     LOG.console("\n the anonymity modes\n");
     const confidential = await surveys.surveyForPersonAsync(w.org_id, w.alice, "checkin", "alice-token");
     _check("the questionnaire restates the mode on every page",
-        /Nobody sees your individual answers/.test(confidential.footer) &&
+        /only grouped answers/.test(confidential.footer) && /Only the number/.test(confidential.free_text_warning) &&
         confidential.survey.mode == "confidential", JSON.stringify(confidential.footer));
 
     await _checkThrows("confidential answers need the client-held token",
@@ -263,10 +264,22 @@ async function _testResults(w) {
         /below the floor of 5/.test(refused?.message || "") && refused?.floor_met === false,
         refused?.message);
 
+    const low = await api.doService({org: w.org_id, id: `carol.${w.stamp}@example.invalid`,
+        op: "results", survey_code: "tiny", version: 1});
+    _check("a floor refusal exposes no count or raw results", !low.result && low.floor_met === false &&
+        low.floor == 5 && !("responded" in low) && !("distributions" in low));
+
     // four more people answer and submit confidentially, on their own tokens
     for (const [who, token] of [["bob", "bob-token"], ["erin", "erin-token"],
-        ["frank", "frank-token"], ["dave", "dave-token"]])
+        ["frank", "frank-token"], ["dave", "dave-token"]]) {
+        await surveys.saveAnswerAsync(w.org_id, w[who], {survey_code: "checkin", token,
+            question_id: "q1", value: 4, client_event_id: `${token}-q1`});
+        await surveys.saveAnswerAsync(w.org_id, w[who], {survey_code: "checkin", token,
+            question_id: "q3", value: "Private detail", client_event_id: `${token}-q3`});
         await surveys.submitSurveyAsync(w.org_id, w[who], {survey_code: "checkin", token});
+    }
+    await surveys.saveAnswerAsync(w.org_id, w.carol, {survey_code: "checkin", token: "unfinished",
+        question_id: "q1", value: 1, client_event_id: "unsent-answer"});
 
     const checkin = {survey_code: "checkin", version: 1};
     _check("results publication requires closing the survey", !(await _write(w, "publish_results", checkin)).result);
@@ -274,6 +287,8 @@ async function _testResults(w) {
     _check("the owner can close the current publication", (await _write(w, "close", checkin)).result);
     await _checkThrows("closing does not release results to invitees", () =>
         surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.alice, survey_code: "checkin"}));
+    _check("other publishers cannot publish a response in the owner's name",
+        !(await _write(w, "publish_results", checkin, "dave")).result);
     const published = await _write(w, "publish_results", {...checkin,
         owner_response: "The 08:30 sync lands outside two people's windows. Rotating from next month."});
     _check("results publish with the owner response",
@@ -294,27 +309,33 @@ async function _testResults(w) {
 
     const owner = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol,
         survey_code: "checkin"});
-    _check("only the selected final answer is counted and cleared text stays removed",
-        q1.responded == 1 && q1.counts.find(item => item.value == 3).count == 1 && !owner.free_text.length);
-    _check("the owner reads free text, and the read is logged",
-        Array.isArray(owner.free_text) &&
-        (await dblayer.getQueryOrThrow(
-            "SELECT COUNT(*) AS c FROM audit_event WHERE org_id=? AND action='survey.free_text_read' AND actor_person_id=?",
-            [w.org_id, w.carol]))[0].c == 1);
+    _check("only submitted final answers count and drafts and edits stay out",
+        q1.responded == 5 && q1.counts.map(c => c.count).join() == "0,0,1,4,0" && results.response_rate.rate == 83);
+    _check("optional questions below five stay suppressed for the owner",
+        owner.distributions.filter(d => d.question_id != "q1").every(d =>
+            d.suppressed && d.responded === null && !d.counts.length));
+    _check("confidential results never include private text or respondent keys",
+        owner.free_text === null && !/Private detail|alice-token|person_id|invitation_id/.test(JSON.stringify(owner)));
 
     // five anonymous respondents: tokens only, nobody knows who to remind
     for (const token of ["t1", "t2", "t3", "t4", "t5"]) {
         await surveys.saveAnswerAsync(w.org_id, w.frank, {survey_code: "culture", token,
             question_id: "q1", value: 3, client_event_id: `cult-${token}-q1`});
+        await surveys.saveAnswerAsync(w.org_id, w.frank, {survey_code: "culture", token,
+            question_id: "q3", value: "Private comment", client_event_id: `cult-${token}-q3`});
         await surveys.submitSurveyAsync(w.org_id, w.frank, {survey_code: "culture", token});
     }
     await _write(w, "close", {survey_code: "culture", version: 1});
     const anonResults = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol,
         survey_code: "culture"});
     _check("separate anonymous responses count separately", anonResults.distributions[0].responded == 5);
-    _check("anonymous mode reports the response count without invitations",
-        anonResults.floor_met === true && anonResults.response_rate.responded == 5 &&
-        anonResults.response_rate.invited === null, JSON.stringify(anonResults.response_rate));
+    _check("anonymous rates use the audience size frozen at publication without invitations",
+        anonResults.floor_met && anonResults.response_rate.responded == 5 &&
+        anonResults.response_rate.invited == 6 && anonResults.response_rate.rate == 83);
+    const comments = anonResults.distributions.find(d => d.question_id == "q3");
+    _check("five anonymous comments are count only even for the survey owner",
+        comments.text_only && comments.responded == 5 && !comments.counts.length && anonResults.free_text === null &&
+        !/Private comment|respondent_token|person_id/.test(JSON.stringify(anonResults)));
 }
 
 /** Q5: the owner's tools — extension, results publish with the response, withdrawal. */
@@ -378,8 +399,8 @@ async function _testManageList(w) {
         JSON.stringify(office));
 
     const culture = board.surveys.find(s => s.survey_code == "culture");
-    _check("an anonymous survey's invited count stays null even in the management list",
-        culture?.invited === null && culture.responded == 5, JSON.stringify(culture));
+    _check("the management list includes the original anonymous audience size without named invitations",
+        culture?.invited == 6 && culture.responded == 5, JSON.stringify(culture));
 }
 
 /** Q5: follow a real draft through the same POST calls the builder makes. */
@@ -482,6 +503,49 @@ async function _testBuilder(w) {
     _check("republishing keeps both immutable versions available for comparison", updated.result && updated.version == 2 &&
         history.length == 2 && history.some(v => v.version == 1 && v.status == "results_published" && v.title == create.title) &&
         history.some(v => v.version == 2 && v.status == "published" && v.title == draft2.title));
+}
+
+async function _testClosedRuns(w) {
+    const survey_code = "archive";
+    const read = (who, version) => api.doService({op: "results", survey_code, version, org: w.org_id,
+        id: `${who}.${w.stamp}@example.invalid`, actor_person_id: w.carol});
+    const visible = async who => (await api.doService({op: "results_list", org: w.org_id,
+        id: `${who}.${w.stamp}@example.invalid`})).surveys.filter(v => v.survey_code == survey_code);
+    const draft = {org_id: w.org_id, actor_person_id: w.carol, survey_code,
+        title: "Archived responses", mode: "attributed", sections: _sections(),
+        audience: {roles: ["employee", "lead", "admin"]}, opens_on: _today(), closes_on: _inDays(5)};
+    await surveys.publishSurveyAsync(draft);
+    for (const who of ["alice", "bob", "dave", "erin", "frank"]) {
+        await surveys.saveAnswerAsync(w.org_id, w[who], {survey_code, question_id: "q3",
+            value: "Attributed note", client_event_id: "archive-" + who});
+        await surveys.submitSurveyAsync(w.org_id, w[who], {survey_code});
+    }
+    _check("an active survey is absent from results", !(await visible("carol")).length);
+    await dblayer.runCmdOrThrow("UPDATE survey_version SET opens_on=?,closes_on=? WHERE org_id=? AND survey_code=?",
+        [_inDays(-5), _inDays(-1), w.org_id, survey_code]);
+    _check("an owner outside the audience sees expired runs while invitees wait",
+        (await visible("carol"))[0]?.status == "closed" && !(await visible("alice")).length &&
+        !(await read("alice", 1)).result);
+    const owner = await read("carol", 1);
+    _check("attributed comments remain audited and owner-only", owner.free_text?.length == 5 &&
+        (await dblayer.getQueryOrThrow("SELECT COUNT(*) AS c FROM audit_event WHERE org_id=? AND action='survey.free_text_read' AND actor_person_id=?",
+            [w.org_id, w.carol]))[0].c == 1);
+    _check("an expired survey cannot be reopened after results were visible",
+        !(await _write(w, "extend_close", {survey_code, version: 1, new_closes_on: _inDays(3)})).result);
+    await _write(w, "publish_results", {survey_code, version: 1});
+    await surveys.publishSurveyAsync({...draft, title: "Current survey", results_visible_to: "owner"});
+    const historical = await read("alice", 1);
+    const list = await visible("alice");
+    _check("the old invitee can find published history but cannot read open runs or owner text",
+        list.length == 1 && list[0].version == 1 && list[0].title == draft.title &&
+        historical.result && historical.free_text === null && historical.response_rate.rate == 100 &&
+        !(await read("alice", 2)).result && !(await read("alice", 99)).result);
+    _check("legacy anonymous results do not infer past audience size from the current roster",
+        await (async () => {
+            await dblayer.runCmdOrThrow("UPDATE survey_version SET audience_count=NULL WHERE org_id=? AND survey_code='culture'", [w.org_id]);
+            const {response_rate} = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol, survey_code: "culture"});
+            return response_rate.invited === null && response_rate.rate === null;
+        })());
 }
 
 async function _buildWorld() {

@@ -6,6 +6,7 @@
  *  op - survey          - Q3: the questionnaire, mode restated on every page
  *  op - save_answer     - Q3: save as you go; skip is a first-class answer
  *  op - submit          - Q3: named missing count, editability follows the mode
+ *  op - results_list    - Q4: closed runs visible to this caller
  *  op - results         - Q4: aggregate by construction, floor enforced
  *  op - save_draft, request_review, publish, close - Q5 lifecycle
  *  op - save_template   - Q5 reusable questions
@@ -49,9 +50,11 @@ exports.doService = async jsonReq => {
                     survey_code: jsonReq.survey_code, survey_version: jsonReq.survey_version, token: jsonReq.token || null});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
+            case "results_list":
+                return {...CONSTANTS.TRUE_RESULT, surveys: await surveys.resultsListAsync(jsonReq.org, actor.person_id)};
             case "results": {
                 const result = await surveys.resultsAsync({org_id: jsonReq.org,
-                    actor_person_id: actor.person_id, survey_code: jsonReq.survey_code});
+                    actor_person_id: actor.person_id, survey_code: jsonReq.survey_code, version: jsonReq.version});
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "save_draft": {
@@ -96,6 +99,8 @@ exports.doService = async jsonReq => {
             default: return CONSTANTS.FALSE_RESULT;
         }
     } catch (err) {
+        if (err.floor_met === false) return {...CONSTANTS.FALSE_RESULT, reason: err.message,
+            floor_met: false, floor: err.floor};
         LOG.error(`Survey operation ${jsonReq.op} failed: ${err}`);
         return {...CONSTANTS.FALSE_RESULT, reason: err.message};
     }
@@ -107,7 +112,7 @@ const _actorAsync = async jsonReq => {
     return person;
 }
 
-const OPS = ["list", "survey", "save_answer", "submit", "results", "publish",
+const OPS = ["list", "survey", "save_answer", "submit", "results_list", "results", "publish",
     "save_draft", "request_review", "close", "save_template", "extend_close", "publish_results", "withdraw", "manage_list"];
 
 const validateRequest = jsonReq => jsonReq && OPS.includes(jsonReq.op) && jsonReq.id && jsonReq.org;

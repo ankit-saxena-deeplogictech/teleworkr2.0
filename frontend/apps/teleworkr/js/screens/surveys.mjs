@@ -46,23 +46,28 @@ export async function render(root) {
 async function _view() {
     const root = state.root;
     root.innerHTML = `<div class="page sv">
-        ${state.canManage ? `<div class="tr-tabs">
+        <div class="tr-tabs">
             <button class="tr-tab${state.tab == "surveys" ? " on" : ""}" data-sv="tab" data-tab="surveys">${trUI("Surveys")}</button>
-            <button class="tr-tab${state.tab == "manage" ? " on" : ""}" data-sv="tab" data-tab="manage">${trUI("Build &amp; publish")}</button>
-        </div>` : ""}
+            <button class="tr-tab${state.tab == "results" ? " on" : ""}" data-sv="tab" data-tab="results">${trUI("Results")}</button>
+            ${state.canManage ? `<button class="tr-tab${state.tab == "manage" ? " on" : ""}" data-sv="tab" data-tab="manage">${trUI("Build &amp; publish")}</button>` : ""}
+        </div>
         <div id="sv-view"></div>
     </div>`;
-    if (state.canManage) for (const button of root.querySelectorAll("[data-sv=\"tab\"]"))
+    for (const button of root.querySelectorAll("[data-sv=\"tab\"]"))
         button.addEventListener("click", async () => {
+            if (button.dataset.tab == "results") {
+                state.tab = "results"; state.view = "list"; return _view();
+            }
             const {shell} = await import("../shell.mjs");
             if (button.isConnected) shell.setSurface(button.dataset.tab == "manage" ? "surveybuild" : "surveys");
         });
 
     const view = root.querySelector("#sv-view");
     try {
+        if (state.view == "results") return await _results(view);
+        if (state.tab == "results") return await _resultsList(view);
         if (state.tab == "manage") return await _manage(view);
         if (state.view == "take") return await _questionnaire(view);
-        if (state.view == "results") return await _results(view);
         return await _list(view);
     } catch (err) {
         view.innerHTML = states.error({title: trUI("Couldn't load surveys"),
@@ -100,7 +105,7 @@ async function _list(root) {
         button.addEventListener("click", _ => _open(response.open.find(item => item.survey_code == button.dataset.code)));
     for (const button of root.querySelectorAll("[data-sv=\"results\"]"))
         button.addEventListener("click", _ => {state.view = "results";
-            state.code = button.getAttribute("data-code"); state.token = null; _view();});
+            state.code = button.getAttribute("data-code"); state.resultVersion = Number(button.dataset.version); state.token = null; _view();});
 }
 
 const _openCard = survey => `
@@ -140,7 +145,7 @@ const _closedCard = survey => `
         <div class="row">
             <span class="t2 sm">${trUI`Results audience · ${states.esc(survey.results_visibility)}`}</span>
             ${survey.can_view_results ?
-                `<button class="btn push" data-sv="results" data-code="${states.esc(survey.survey_code)}">${trUI("See results")}</button>` :
+                `<button class="btn push" data-sv="results" data-version="${survey.version}" data-code="${states.esc(survey.survey_code)}">${trUI("See results")}</button>` :
                 `<span class="t3 sm push">${survey.status == "results_published" ? trUI("Restricted results") : trUI("Results not published")}</span>`}
         </div>
     </div>`;
@@ -196,7 +201,7 @@ async function _questionnaire(root) {
             <h3>${states.esc(group.title)}</h3>
             ${group.questions.map(q => `<div style="margin:12px 0">${questionCard.render(q, {
                 index: ++index, answer: answers[q.id], skipped: progress.skipped.includes(q.id),
-                skipAllowed: !q.required, freeTextWarning: response.free_text_warning})}
+                skipAllowed: !q.required, freeTextWarning: trUI(response.free_text_warning || "")})}
                 <span class="sv-saved" role="status">${done.has(q.id) ? trUI("Saved") : ""}</span>
                 <button class="btn sm" data-retry hidden>${trUI("Retry save")}</button></div>`).join("")}
         </div>`).join("")}
@@ -308,53 +313,65 @@ async function _questionnaire(root) {
 // Q4 — results, aggregate by construction
 // ---------------------------------------------------------------------------
 
+async function _resultsList(root) {
+    root.innerHTML = states.loading({rows: 3});
+    const {surveys} = await _rest("results_list");
+    if (!root.isConnected) return;
+    root.innerHTML = `<div class="sv-band">
+        <div class="tr-band-title"><h2>${trUI("Survey results")}</h2></div>
+        ${surveys.map((survey, i) => `<div class="sv-card">
+            <div class="sv-card-top">
+                <span class="sv-mode m-${states.esc(survey.mode)}">${states.esc(statusLabel(survey.mode))}</span>
+                <span class="t2 sm">${_stage(survey.status)} · ${states.esc(survey.closes_on)}</span>
+            </div>
+            <div class="row wrap"><h3 class="grow">${states.esc(survey.title)} · v${survey.version}</h3>
+                <button class="btn" data-result-index="${i}">${trUI("See results")}</button></div>
+        </div>`).join("") || `<div class="tr-empty">${trUI("No closed surveys are available to you yet.")}</div>`}
+        </div>`;
+    for (const button of root.querySelectorAll("[data-result-index]")) button.onclick = () => {
+        const survey = surveys[button.dataset.resultIndex];
+        state.view = "results"; state.code = survey.survey_code; state.resultVersion = survey.version;
+        _view();
+    };
+}
+
 async function _results(root) {
     const code = state.code;
     root.innerHTML = `<div class="sv-band">${states.loading({rows: 4})}</div>`;
-    let response;
-    try {response = await _rest("results", {survey_code: code});}
-    catch (err) {response = {reason: err.message};}
-    if (!response || !response.floor_met) {
-        root.innerHTML = `
-            <button class="tr-back" data-sv="exit">${trUI("← Surveys")}</button>
-            ${distribution.refusal({message: response?.reason || trUI("Results are not available.")})}`;
-        root.querySelector("[data-sv=\"exit\"]").addEventListener("click", _ => {state.view = "list"; _view();});
-        return;
-    }
-
-    root.innerHTML = `
-        <button class="tr-back" data-sv="exit">${trUI("← Surveys")}</button>
+    const response = await _rest("results", {survey_code: code, version: state.resultVersion});
+    if (!root.isConnected) return;
+    const back = `<button class="tr-back" data-sv="exit">← ${state.tab == "manage" ? trUI("Build &amp; publish") :
+        state.tab == "results" ? trUI("Results") : trUI("Surveys")}</button>`;
+    root.innerHTML = back + (!response.floor_met ? distribution.refusal({floor: response.floor}) : `
         <div class="sv-card">
             <div class="sv-card-top">
                 <span class="sv-mode m-${response.survey.mode}">${states.esc(
-                    response.survey.mode)}</span>
+                    statusLabel(response.survey.mode))}</span>
                 <span class="t2 sm">${trUI`Closed ${states.esc(response.survey.closes_on)}`}</span>
                 <span class="push"></span>
                 ${distribution.responseRate(response.response_rate)}
             </div>
-            <h2 style="margin-top:8px">${states.esc(response.survey.title)}</h2>
+            <h2 style="margin-top:8px">${states.esc(response.survey.title)} · v${state.resultVersion}</h2>
             ${response.owner_response ? `
                 <div class="sv-owner">
                     <div class="up t3">${trUI("What we're doing about it")}</div>
                     <p class="sm" style="margin-top:6px">${states.esc(response.owner_response)}</p>
                 </div>` : response.owner_response_missing ? `
                 <div class="sv-owner missing">
-                    <p class="sm">${trUI("Results were published without an owner response — flagged,\n                        because it is the most reliable way to reduce the next response rate.")}</p>
+                    <p class="sm">${trUI("No owner response has been added.")}</p>
                 </div>` : ""}
         </div>
         <div class="sv-band">
-            <div class="tr-band-title"><span class="code">${trUI("Distribution, never a list")}</span>
-                <span class="t2 sm">${trUI`counts, not an average — the split is the finding${
-                    response.runs < 3 ? trUI` · no trend line until three runs exist (this is run ${response.runs})` : ""}`}</span></div>
+            <div class="tr-band-title"><span class="code">${trUI("Answers by question")}</span></div>
             ${response.distributions.length ? response.distributions.map(distribution.question).join("") :
-                `<div class="tr-empty">${trUI("Zero responses say so — this panel does not render an empty chart.")}</div>`}
+                `<div class="tr-empty">${trUI("Results are not available.")}</div>`}
         </div>
-        ${response.free_text ? `
+        ${response.survey.mode == "attributed" && response.free_text?.length ? `
         <div class="sv-band">
-            <div class="tr-band-title"><span class="code">${trUI("Free text — the careful part")}</span>
-                <span class="t2 sm">${trUI("readable by the named owner only · every read is logged · never quoted by the product")}</span></div>
-            ${response.free_text.map(item => `<div class="sv-freetext sm">${states.esc(item.value)}</div>`).join("")}
-        </div>` : ""}`;
+            <div class="tr-band-title"><span class="code">${trUI("Written responses")}</span>
+                <span class="t2 sm">${trUI("Only the survey owner may read these comments. Each view is logged.")}</span></div>
+            ${response.free_text.map(item => `<div class="sv-freetext sm"><b>${states.esc(response.distributions.find(q => q.question_id == item.question_id)?.text)}</b><br>${states.esc(item.value)}</div>`).join("")}
+        </div>` : ""}`);
     root.querySelector("[data-sv=\"exit\"]").addEventListener("click", _ => {state.view = "list"; _view();});
 }
 
@@ -417,7 +434,7 @@ function _renderManage(root, board) {
             return _composer(root, board, draft);
         }
         if (action == "results") {
-            state.tab = "surveys"; state.view = "results"; state.code = survey_code;
+            state.view = "results"; state.code = survey_code; state.resultVersion = current.version;
             return _view();
         }
         const target = {survey_code, version: current.version};
@@ -464,7 +481,7 @@ const _manageRow = (survey, hasDraft) => `
         <div class="grow"><b>${states.esc(survey.title)}</b> · v${states.esc(survey.version)}
             <span class="sv-mode m-${states.esc(survey.mode)}">${states.esc(statusLabel(survey.mode))}</span>
             <div class="sm t2">${trUI`${states.esc(_stage(survey.status))} · ${states.esc(survey.opens_on)} – ${states.esc(survey.closes_on)}
-            · ${survey.responded}${survey.invited != null ? trUI` of ${survey.invited}` : ""} responded
+            · ${survey.responded == null ? trUI("Response count hidden") : trUI`${survey.responded}${survey.invited != null ? trUI` of ${survey.invited}` : ""} responded`}
             ${survey.withdrawn_reason ? " · " + states.esc(survey.withdrawn_reason) : ""}`}</div></div>
         <div class="sv-manage-actions">
             ${!hasDraft && survey.status != "withdrawn" ? _button("new-version", trUI("New version")) : ""}
@@ -472,7 +489,7 @@ const _manageRow = (survey, hasDraft) => `
                 <input class="inp" type="date" data-sv-extend aria-label="${trUI("New close date")}">
                 ${_button("extend", trUI("Extend"))}${_button("close", trUI("Close survey"))}` : ""}
             ${survey.can_view_results && ["closed", "results_published"].includes(survey.status) ? _button("results", trUI("Results")) : ""}
-            ${survey.status == "closed" ? `
+            ${survey.is_owner && survey.status == "closed" ? `
                 <input class="inp" data-sv-response placeholder="${trUI("What we're doing about it")}">
                 ${_button("publish-results", trUI("Publish results"), "pri")}` : ""}
             ${survey.status != "withdrawn" ? `<details><summary>${trUI("Withdraw")}</summary>
@@ -860,14 +877,15 @@ function _token({survey_code, version}) {
 async function _rest(op, extra={}) {
     let response;
     try {
-        const post = !["manage_list", "results"].includes(op);
+        const post = !["manage_list", "results_list", "results"].includes(op);
         response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/" + API + (post ? "post" : ""),
             type: post ? "POST" : "GET", req: {op, ..._me(), ...extra}, sendToken: true, sendErrResp: true, timeout: 20000});
     } catch (err) {response = null; LOG.error(`Survey op ${op} failed: ${err}`);}
+    if (op == "results" && response?.floor_met === false) return response;
     if (!response?.result) {
         const error = new Error(response?.reason || trUI("The survey service did not respond."));
         error.handled = op !== "manage_list";
-        if (!["save_answer", "list", "manage_list"].includes(op)) states.toast({message: error.message, ms: 8000});
+        if (!["save_answer", "list", "manage_list", "results", "results_list"].includes(op)) states.toast({message: error.message, ms: 8000});
         throw error;
     }
     return response;
