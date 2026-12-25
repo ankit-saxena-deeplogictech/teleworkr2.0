@@ -15,7 +15,8 @@
  *                   only progress signal, and nobody can be reminded
  *
  * The results side inherits M3's mechanisms rather than re-deciding them (Q4):
- * a cohort floor enforced at query level, filters that would breach it refused
+ * a cohort floor enforced at query level except for attributed results read
+ * by the owner or authorized HR, filters that would breach it refused
  * with an explanation, distributions and counts rather than averages, free text
  * from attributed surveys readable by the named owner only with every read logged, and no comparison
  * between teams — it does not exist as a feature.
@@ -361,12 +362,13 @@ exports.manageListAsync = async function(org_id, actor_person_id) {
         const responded = await _respondedCountAsync(org_id, version);
         const invited = await _invitedCountAsync(org_id, version);
         const can_view_results = await _canViewResultsAsync(org_id, actor_person_id, version, viewer);
+        const policy = _resultPolicy(version, actor_person_id, viewer);
         surveys.push({survey_code: version.survey_code, version: version.version, title: version.title,
             mode: version.mode, status: _status(version), opens_on: version.opens_on,
             closes_on: version.closes_on, owner_person_id: version.owner_person_id,
             is_owner: version.owner_person_id == actor_person_id, invited,
-            owner_response: can_view_results && _floorMet(version, responded) ? version.owner_response : null,
-            ..._resultProgress(version, can_view_results ? responded : null),
+            owner_response: can_view_results && _floorMet(version, responded, policy) ? version.owner_response : null,
+            ..._resultProgress(version, can_view_results ? responded : null, policy),
             results_visible_to: version.results_visible_to, can_view_results,
             published_at: version.published_at, withdrawn_reason: version.withdrawn_reason || null});
     }
@@ -541,8 +543,9 @@ exports.resultsListAsync = async function(org_id, person_id, code=null) {
     for (const run of versions) {
         if (!await _canViewResultsAsync(org_id, person_id, run, viewer)) continue;
         const {survey_code, version, title, mode, closes_on, results_published_at, results_visible_to} = run;
-        const progress = _status(run) == "published" && !code ?
-            _resultProgress(run, await _respondedCountAsync(org_id, run)) : {};
+        const policy = _resultPolicy(run, person_id, viewer);
+        const progress = policy.monitor && !code ?
+            _resultProgress(run, await _respondedCountAsync(org_id, run), policy) : {};
         visible.push({survey_code, version, title, mode, closes_on, results_published_at, results_visible_to,
             status: _status(run), is_owner: person_id == run.owner_person_id, can_view_results: true, ...progress});
     }
@@ -555,21 +558,27 @@ exports.resultsAsync = async function(request) {
         (await dblayer.getQueryOrThrow(
             "SELECT * FROM survey_version WHERE org_id=? AND survey_code=? AND version=? AND published_at IS NOT NULL",
             [request.org_id, request.survey_code, Number(request.version)]))[0];
-    if (!version || !await _canViewResultsAsync(request.org_id, request.actor_person_id, version))
+    const viewer = await _resultsViewerAsync(request.org_id, request.actor_person_id);
+    if (!version || !await _canViewResultsAsync(request.org_id, request.actor_person_id, version, viewer))
         throw new Error("These results are not available to you.");
 
+    const policy = _resultPolicy(version, request.actor_person_id, viewer);
     const survey = {survey_code: version.survey_code, title: version.title, version: version.version,
         mode: version.mode, closes_on: version.closes_on, status: _status(version),
         results_published_at: version.results_published_at};
     const live = survey.status == "published";
-    const {responded, events} = await _submittedSnapshotAsync(request.org_id, version);
-    if (!_floorMet(version, responded))
-        throw Object.assign(new Error(`Results are hidden below the floor of ${COHORT_FLOOR} respondents.`),
-            {floor_met: false, floor: COHORT_FLOOR, survey, has_submissions: _resultProgress(version, responded).has_submissions});
+    const {responded, events} = await _submittedSnapshotAsync(request.org_id, version, policy);
+    if (!_floorMet(version, responded, policy)) {
+        const restricted = {floor_met: false, floor: policy.floor, survey};
+        if (!policy.monitor) throw Object.assign(
+            new Error(`Results are hidden below the floor of ${policy.floor} respondents.`), restricted);
+        const {participation, has_submissions} = _resultProgress(version, responded, policy);
+        return {...restricted, participation, has_submissions};
+    }
     // Only confidential invitations form a fixed set with immutable final answers.
     const groupedPreview = live && (version.mode == "anonymous" ||
         (version.mode == "confidential" && responded !== version.audience_count));
-    const distributions = _distributions(_json(version.sections), events, groupedPreview);
+    const distributions = _distributions(_json(version.sections), events, groupedPreview, policy.floor);
 
     let freeText = null;
     if (!live && version.mode == "attributed" && version.owner_person_id == request.actor_person_id) {
@@ -709,8 +718,9 @@ async function _prePublishChecksAsync(org_id, survey) {
     const people = await _resolveAudienceAsync(org_id, survey.audience);
     if (!people.length) checks.push({severity: "block", code: "empty_audience",
         message: "No active employees match this audience. Adjust the audience before publishing."});
-    else if (people.length < COHORT_FLOOR) checks.push({severity: "warn", code: "cohort_below_floor",
-        message: `Only ${people.length} people match. Results stay hidden until at least ${COHORT_FLOOR} respond.`});
+    else if (people.length < COHORT_FLOOR && survey.mode != "attributed")
+        checks.push({severity: "warn", code: "cohort_below_floor",
+            message: `Only ${people.length} people match. Include at least ${COHORT_FLOOR} people to make results possible.`});
     if (questions.some(q => q.type == "text" || q.free_text)) checks.push({severity: "warn",
         code: people.length <= 8 ? "free_text_small_cohort" : "free_text",
         message: survey.mode == "attributed" ? FREE_TEXT_WARNING : GROUPED_WARNING});
@@ -816,15 +826,25 @@ async function _writeResponseAsync(org_id, person_id, version, request, write) {
     });
 }
 
-const _floorMet = (version, responded) => responded >= COHORT_FLOOR &&
-    (version.audience_count == null || version.audience_count >= COHORT_FLOOR);
+// Apply only after the run's visibility check. A published invitation never
+// confers the owner's small-cohort access, even for attributed surveys.
+function _resultPolicy(version, person_id, viewer) {
+    const monitor = version.owner_person_id == person_id || (viewer.hr && version.results_visible_to == "invited");
+    return {monitor, floor: monitor && version.mode == "attributed" ? 0 : COHORT_FLOOR};
+}
 
-function _resultProgress(version, responded) {
-    const visible = _floorMet(version, responded);
-    // A receipt alone could identify participation in a small anonymous audience.
-    const privateReceipt = !visible && (version.mode == "anonymous" || _status(version) != "published");
-    return {has_submissions: responded == null || privateReceipt ? null : responded > 0,
-        responded: visible ? responded : null};
+const _floorMet = (version, responded, {floor}) => responded >= floor &&
+    (version.audience_count == null || version.audience_count >= floor);
+
+function _resultProgress(version, responded, policy) {
+    if (responded == null || !policy.monitor) return {has_submissions: null, responded: null};
+    if (_floorMet(version, responded, policy)) return {has_submissions: responded > 0, responded};
+    const audience_too_small = version.audience_count != null && version.audience_count < policy.floor;
+    // In a tiny anonymous audience even a single receipt may identify a participant.
+    const hide = audience_too_small && version.mode == "anonymous";
+    return {has_submissions: version.mode == "anonymous" ? null : responded > 0, responded: null,
+        participation: {required: policy.floor, audience_too_small, responded: hide ? null : responded,
+            remaining: hide ? null : Math.max(0, policy.floor - responded)}};
 }
 
 // Invitations can expire or be erased independently of answers. Only older
@@ -848,10 +868,10 @@ async function _respondedCountAsync(org_id, version, query=dblayer.getQueryOrThr
 
 // Use one snapshot so a simultaneous submission cannot change the distribution
 // between reading the total and selecting each submitted respondent's last edit.
-function _submittedSnapshotAsync(org_id, version) {
+function _submittedSnapshotAsync(org_id, version, policy) {
     return dblayer.runInTransactionAsync(async exec => {
         const responded = await _respondedCountAsync(org_id, version, exec.getQuery);
-        if (!_floorMet(version, responded)) return {responded};
+        if (!responded || !_floorMet(version, responded, policy)) return {responded, events: []};
         const events = await exec.getQuery(
             `SELECT question_id, value FROM (
                 SELECT kind, question_id, value,
@@ -921,7 +941,7 @@ function _requiredQuestions(sections) {
 
 // Apply the floor to each optional question too. Skips, drafts and cleared
 // answers cannot turn one person's answer into a five-person distribution.
-function _distributions(sections, events, groupedPreview=false) {
+function _distributions(sections, events, groupedPreview, floor) {
     const distributions = [];
     for (const section of sections) for (const question of section.questions) {
         const answers = events.filter(e => e.question_id == question.id);
@@ -929,7 +949,7 @@ function _distributions(sections, events, groupedPreview=false) {
         // Hold back a full group per question so the final release cannot isolate
         // a last answer either. Respondents may have skipped individual questions.
         if (groupedPreview) answers.length = Math.max(0, answers.length - answers.length % COHORT_FLOOR - COHORT_FLOOR);
-        const suppressed = answers.length < COHORT_FLOOR;
+        const suppressed = answers.length < floor;
         const text_only = question.type == "text";
         const counts = [];
         if (!suppressed && !text_only) {

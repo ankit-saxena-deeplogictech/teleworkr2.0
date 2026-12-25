@@ -70,6 +70,7 @@ exports.runTestsAsync = async function(argv) {
         await _testBuilder(w);
         await _testClosedRuns(w);
         await _testRetainedResults(w);
+        await _testSmallRuns(w);
         await _testLiveResults(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  survey tests threw: ${err}\n`); LOG.error(`Survey tests threw: ${err.stack}`);
@@ -259,17 +260,13 @@ async function _testResults(w) {
         _ => surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.alice, survey_code: "checkin"}));
 
     await _write(w, "close", {survey_code: "tiny", version: 1});
-    const refused = await (async _ => {try {
-        await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol, survey_code: "tiny"});
-        return null;} catch (err) {return err;}})();
-    _check("a cohort below the floor refuses with the floor named",
-        /below the floor of 5/.test(refused?.message || "") && refused?.floor_met === false,
-        refused?.message);
-
     const low = await api.doService({org: w.org_id, id: `carol.${w.stamp}@example.invalid`,
         op: "results", survey_code: "tiny", version: 1});
-    _check("a floor refusal exposes no count or raw results", !low.result && low.floor_met === false &&
-        low.floor == 5 && !("responded" in low) && !("distributions" in low));
+    _check("a closed confidential run below the floor explains the shortfall without releasing answers",
+        low.result && low.floor_met === false && low.floor == 5 && low.survey.status == "closed" &&
+        low.participation?.required == 5 && low.participation.responded === 0 &&
+        low.participation.remaining == 5 && low.participation.audience_too_small &&
+        !("responded" in low) && !("distributions" in low) && !("response_rate" in low));
 
     // four more people answer and submit confidentially, on their own tokens
     for (const [who, token] of [["bob", "bob-token"], ["erin", "erin-token"],
@@ -330,10 +327,13 @@ async function _testResults(w) {
         await surveys.saveAnswerAsync(w.org_id, w.frank, {survey_code: "culture", token,
             question_id: "q3", value: "Private comment", client_event_id: `cult-${token}-q3`});
         await surveys.submitSurveyAsync(w.org_id, w.frank, {survey_code: "culture", token});
-        if (token == "t1") {
+        if (token == "t4") {
             const progress = (await surveys.resultsListAsync(w.org_id, w.carol)).find(s => s.survey_code == "culture");
-            _check("anonymous participation below the floor cannot be inferred from a receipt",
-                progress.has_submissions === null && progress.responded === null);
+            const preview = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol, survey_code: "culture"});
+            _check("anonymous progress shows the shortfall without receipts, answers or respondent keys",
+                progress.has_submissions === null && progress.responded === null && preview.floor_met === false &&
+                [progress, preview].every(r => r.participation?.responded == 4 && r.participation.remaining == 1) &&
+                !("distributions" in preview) && !/Private comment|respondent_token|person_id/.test(JSON.stringify(preview)));
         }
     }
     await _write(w, "close", {survey_code: "culture", version: 1});
@@ -585,6 +585,58 @@ async function _testRetainedResults(w) {
         !(await read("alice", "checkin")).result && !(await read("alice", "archive")).result);
 }
 
+/** An attributed result is available to the owner and HR even for a single respondent. */
+async function _testSmallRuns(w) {
+    const survey_code = "lead-review", target = {survey_code, version: 1};
+    const draft = {org_id: w.org_id, actor_person_id: w.dave, survey_code, title: "Lead review",
+        mode: "attributed", sections: _sections(), audience: {roles: ["lead"]}, results_visible_to: "invited",
+        opens_on: _today(), closes_on: _inDays(5)};
+    const read = (who, version=1) => api.doService({op: "results", org: w.org_id, survey_code, version,
+        id: `${who}.${w.stamp}@example.invalid`, actor_person_id: w.dave});
+    const published = await surveys.publishSurveyAsync(draft);
+    const empty = await read("carol");
+    _check("a one-person attributed run has no cohort warning and reports zero before submission",
+        published.invited == 1 && !published.warnings.some(c => c.code == "cohort_below_floor") &&
+        empty.floor_met && empty.response_rate.responded === 0 && empty.response_rate.rate === 0);
+    for (const [question_id, value] of [["q1", 4], ["q3", "Owner note"]])
+        await _write(w, "save_answer", {survey_code, survey_version: 1, question_id, value,
+            client_event_id: "lead-review-" + question_id}, "bob");
+    _check("a single attributed response is accepted", (await _write(w, "submit", {survey_code, survey_version: 1}, "bob")).submitted);
+    for (const who of ["dave", "carol"]) {
+        const live = await read(who);
+        _check(`${who} sees the single submitted rating, but no live comment`,
+            live.result && live.floor_met && live.response_rate.responded == 1 && live.response_rate.rate == 100 &&
+            live.distributions[0].counts[3]?.count == 1 && live.distributions[1].responded === 0 &&
+            live.distributions.every(q => !q.suppressed) && live.free_text === null && !JSON.stringify(live).includes("Owner note"));
+    }
+    const hrRow = (await surveys.manageListAsync(w.org_id, w.carol)).surveys.find(s => s.survey_code == survey_code);
+    const ownerRow = (await surveys.resultsListAsync(w.org_id, w.dave)).find(s => s.survey_code == survey_code);
+    _check("the builder and Results agree on the attributed count", hrRow.responded == 1 && ownerRow.responded == 1);
+    await _write(w, "close", target, "dave");
+    const owner = await read("dave"), hr = await read("carol");
+    const [audit] = await dblayer.getQueryOrThrow(
+        "SELECT COUNT(*) AS c FROM audit_event WHERE org_id=? AND action='survey.free_text_read' AND object_ref=? AND actor_person_id=?",
+        [w.org_id, survey_code, w.dave]);
+    _check("only the owner can read the single comment after close and the read is logged",
+        owner.free_text?.[0]?.value == "Owner note" && audit.c == 1 && hr.floor_met && hr.free_text === null &&
+        !JSON.stringify(hr).includes("Owner note"));
+    _check("the owner can publish the small run", (await _write(w, "publish_results", target, "dave")).result);
+    const invitee = await read("bob");
+    _check("publication does not give an ordinary invitee the attributed exemption",
+        invitee.floor_met === false && !invitee.participation && !invitee.distributions && !invitee.response_rate);
+    await surveys.publishSurveyAsync({...draft, results_visible_to: "owner"});
+    const restricted = await read("carol", 2);
+    _check("the attributed exemption never overrides owner-only visibility", !restricted.result && !restricted.participation);
+    await _write(w, "close", {survey_code, version: 2}, "dave");
+    await surveys.publishSurveyAsync({...draft, mode: "anonymous"});
+    const submitted = await _write(w, "submit", {survey_code, survey_version: 3, token: "private-token"}, "bob");
+    const tiny = await read("carol", 3);
+    _check("an undersized anonymous audience reveals neither participation nor the exact shortfall",
+        submitted.submitted && tiny.result && tiny.floor_met === false && tiny.participation?.audience_too_small &&
+        tiny.participation.responded === null && tiny.participation.remaining === null &&
+        tiny.has_submissions === null && !tiny.distributions && !JSON.stringify(tiny).includes("private-token"));
+}
+
 /** HR can follow another publisher's shared run without joining the audience. */
 async function _testLiveResults(w) {
     const survey_code = "hr-live";
@@ -605,10 +657,12 @@ async function _testLiveResults(w) {
         if (who == "dave") {
             const small = await hr("results");
             const list = await row("results_list"), board = await row("manage_list");
-            _check("HR sees receipt before the floor without counts or answers",
+            _check("HR sees the same shortfall in the builder, list and details without any answers",
                 [list, board].every(s => s?.status == "published" && s.has_submissions && s.responded === null) &&
-                small.floor_met === false && small.has_submissions && !("response_rate" in small) &&
-                !("responded" in small) && !("distributions" in small));
+                [list, board, small].every(s => s.participation?.required == 5 && s.participation.responded == 4 &&
+                    s.participation.remaining == 1 && s.participation.audience_too_small === false) &&
+                small.result && small.floor_met === false && small.has_submissions && !("response_rate" in small) &&
+                !("responded" in small) && !("distributions" in small) && !JSON.stringify(small).includes("live-token"));
         }
         _check(`${who}'s answer and submission are accepted for the open version`,
             saved.result && (await _write(w, "submit", params, who)).submitted);
