@@ -69,6 +69,7 @@ exports.runTestsAsync = async function(argv) {
         await _testManageList(w);
         await _testBuilder(w);
         await _testClosedRuns(w);
+        await _testRetainedResults(w);
         await _testLiveResults(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  survey tests threw: ${err}\n`); LOG.error(`Survey tests threw: ${err.stack}`);
@@ -562,6 +563,26 @@ async function _testClosedRuns(w) {
             const {response_rate} = await surveys.resultsAsync({org_id: w.org_id, actor_person_id: w.carol, survey_code: "culture"});
             return response_rate.invited === null && response_rate.rate === null;
         })());
+}
+
+async function _testRetainedResults(w) {
+    const read = (who, survey_code) => api.doService({op: "results", survey_code, version: 1,
+        org: w.org_id, id: `${who}.${w.stamp}@example.invalid`});
+    // Invitations expire independently of the retained submission events.
+    await dblayer.runCmdOrThrow("DELETE FROM survey_invitation WHERE org_id=? AND survey_code='checkin' AND person_id=?",
+        [w.org_id, w.carol]);
+    _check("removing an unanswered invitation does not inflate completion",
+        (await read("carol", "checkin")).response_rate?.rate == 83);
+    await dblayer.runCmdOrThrow("DELETE FROM survey_invitation WHERE org_id=? AND survey_code IN ('checkin','archive') AND person_id=?",
+        [w.org_id, w.alice]);
+    const closed = await read("carol", "checkin");
+    const board = (await surveys.manageListAsync(w.org_id, w.carol)).surveys.find(s => s.survey_code == "checkin");
+    _check("five confidential submissions remain visible after invitation erasure",
+        closed.response_rate?.rate == 83 && closed.distributions[0].responded == 5 && board.responded == 5 && board.invited == 6);
+    _check("retained attributed submissions count only toward the original version",
+        (await read("carol", "archive")).response_rate?.responded == 5);
+    _check("retaining results does not restore a former invitee's access",
+        !(await read("alice", "checkin")).result && !(await read("alice", "archive")).result);
 }
 
 /** HR can follow another publisher's shared run without joining the audience. */

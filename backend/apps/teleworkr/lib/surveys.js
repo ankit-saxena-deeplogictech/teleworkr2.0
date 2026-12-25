@@ -359,10 +359,7 @@ exports.manageListAsync = async function(org_id, actor_person_id) {
     const surveys = [];
     for (const version of current) {
         const responded = await _respondedCountAsync(org_id, version);
-        const invited = version.mode == "anonymous" ? version.audience_count :
-            (await dblayer.getQueryOrThrow(
-                "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_version_id=?",
-                [org_id, version.survey_version_id]))[0].c;
+        const invited = await _invitedCountAsync(org_id, version);
         const can_view_results = await _canViewResultsAsync(org_id, actor_person_id, version, viewer);
         surveys.push({survey_code: version.survey_code, version: version.version, title: version.title,
             mode: version.mode, status: _status(version), opens_on: version.opens_on,
@@ -585,10 +582,7 @@ exports.resultsAsync = async function(request) {
             detail: {count: freeText.length}});    // owner-only, logged every time (Q4 item 4)
     }
 
-    const invitations = version.mode == "anonymous" ? version.audience_count :
-        (await dblayer.getQueryOrThrow(
-            "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_version_id=?",
-            [request.org_id, version.survey_version_id]))[0].c;
+    const invitations = await _invitedCountAsync(request.org_id, version);
     const runs = (await exports.resultsListAsync(request.org_id, request.actor_person_id, request.survey_code)).length;
 
     return {survey, grouped_preview: groupedPreview,
@@ -833,16 +827,21 @@ function _resultProgress(version, responded) {
         responded: visible ? responded : null};
 }
 
+// Invitations can expire or be erased independently of answers. Only older
+// non-anonymous runs need to fall back to counting their invitation rows.
+async function _invitedCountAsync(org_id, version) {
+    if (version.audience_count != null || version.mode == "anonymous") return version.audience_count;
+    const [row] = await dblayer.getQueryOrThrow(
+        "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_code=? AND survey_version_id=?",
+        [org_id, version.survey_code, version.survey_version_id]);
+    return row.c;
+}
+
 async function _respondedCountAsync(org_id, version, query=dblayer.getQueryOrThrow) {
-    if (version.mode == "anonymous") {
-        const rows = await query(
-            "SELECT COUNT(DISTINCT respondent_token) AS c FROM survey_response_event WHERE org_id=?"
-                + " AND survey_code=? AND survey_version_id=? AND kind='submitted'",
-            [org_id, version.survey_code, version.survey_version_id]);
-        return rows[0].c;
-    }
+    const key = version.mode == "attributed" ? "person_id" : "respondent_token";
     const rows = await query(
-        "SELECT COUNT(*) AS c FROM survey_invitation WHERE org_id=? AND survey_code=? AND survey_version_id=? AND status='responded'",
+        `SELECT COUNT(DISTINCT ${key}) AS c FROM survey_response_event WHERE org_id=?
+            AND survey_code=? AND survey_version_id=? AND kind='submitted'`,
         [org_id, version.survey_code, version.survey_version_id]);
     return rows[0].c;
 }
