@@ -24,6 +24,7 @@ import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {questionCard} from "../../components/question-card/question-card.mjs";
 import {distribution} from "../../components/distribution/distribution.mjs";
+import {resultParams, submitSurvey} from "../surveyrequests.mjs";
 
 const API = "surveys";
 const TOKEN_REGISTRY = "__tw_survey_tokens";
@@ -302,9 +303,12 @@ async function _questionnaire(root) {
         const panel = root.querySelector(".sv-take");
         panel.inert = true;
         try {
-            const submitted = await _rest("submit", params);
+            const submitted = await submitSurvey(params, (op, data) => _rest(op, data, true));
             if (root.isConnected) _receipt(root, submitted);
-        } catch {panel.inert = false;}
+        } catch (err) {
+            panel.inert = false;
+            if (root.isConnected) states.toast({message: err.message, ms: 8000});
+        }
     };
     paint();
 }
@@ -335,26 +339,29 @@ function _progressLabel(run) {
 }
 
 function _showResultsFailure(root) {
-    root.innerHTML = states.error({title: trUI("Couldn't load surveys"), what: trUI("Results are not available.")});
+    root.innerHTML = states.error({title: trUI("Couldn't load surveys"), what: trUI("Results are not available."),
+        safe: trUI("Checking again automatically in 10 seconds.")});
     states.bind(root, {retry: () => _view()});
-    return false;
+    return true;
 }
 
 async function _resultsList(root) {
     root.innerHTML = states.loading({rows: 3});
-    const {surveys} = await _rest("results_list");
+    const first = await _rest("results_list").catch(() => null);
     if (!root.isConnected) return;
-    _renderResultsList(root, surveys);
-    if (surveys.some(s => s.status == "published")) {
-        let previous = JSON.stringify(surveys);
-        _followResults(root, "results_list", {}, next => {
-            if (!next) return _showResultsFailure(root);
-            const current = JSON.stringify(next.surveys);
-            if (current != previous) _renderResultsList(root, next.surveys);
-            previous = current;
-            return next.surveys.some(s => s.status == "published");
-        });
-    }
+    let previous;
+    const update = next => {
+        if (!next) {
+            previous = undefined;
+            return _showResultsFailure(root);
+        }
+        const current = JSON.stringify(next.surveys);
+        if (current != previous) _renderResultsList(root, next.surveys);
+        previous = current;
+        // HR may already be here when another publisher opens a survey.
+        return state.canManage || next.surveys.some(s => s.status == "published");
+    };
+    if (update(first)) _followResults(root, "results_list", {}, update);
 }
 
 function _renderResultsList(root, surveys) {
@@ -379,7 +386,7 @@ function _renderResultsList(root, surveys) {
 }
 
 async function _results(root) {
-    const params = {survey_code: state.code, version: state.resultVersion};
+    const params = resultParams(state.code, state.resultVersion);
     root.innerHTML = `<div class="sv-band">${states.loading({rows: 4})}</div>`;
     const response = await _rest("results", params);
     if (!root.isConnected) return;
@@ -388,7 +395,10 @@ async function _results(root) {
     root.querySelector("[data-sv=exit]").onclick = () => {state.view = "list"; _view();};
     const panel = root.querySelector("[data-sv-detail]");
     const update = result => {
-        if (!result) return _showResultsFailure(panel);
+        if (!result) {
+            previous = undefined;
+            return _showResultsFailure(panel);
+        }
         const html = _resultsHtml(result);
         if (html != previous) panel.innerHTML = html;
         previous = html;
@@ -493,12 +503,16 @@ function _renderManage(root, board) {
                 // Another publisher may have closed or withdrawn this version.
                 refreshed ||= await _rest("manage_list").catch(() => null);
                 if (!panel.isConnected) return false;
-                const latest = refreshed?.surveys.find(s => s.survey_code == row.dataset.manageRow && s.version == counter.dataset.svProgress);
+                if (!refreshed) {
+                    counter.textContent = trUI("Checking again automatically in 10 seconds.");
+                    return true;
+                }
+                const latest = refreshed.surveys.find(s => s.survey_code == row.dataset.manageRow && s.version == counter.dataset.svProgress);
                 if (latest) {
                     Object.assign(surveys.find(s => s.survey_code == latest.survey_code), latest);
                     row.outerHTML = _manageRow(latest, hasDraft(latest.survey_code));
                 } else row.remove();
-            } else counter.textContent = _progressLabel(run);
+            } else counter.textContent = next ? _progressLabel(run) : trUI("Checking again automatically in 10 seconds.");
         }
         return counters.some(counter => counter.isConnected);
     });
@@ -973,7 +987,7 @@ function _token({survey_code, version}) {
     return token;
 }
 
-async function _rest(op, extra={}) {
+async function _rest(op, extra={}, quiet=false) {
     let response;
     try {
         const post = !["manage_list", "results_list", "results"].includes(op);
@@ -984,7 +998,8 @@ async function _rest(op, extra={}) {
     if (!response?.result) {
         const error = new Error(response?.reason || trUI("The survey service did not respond."));
         error.handled = op !== "manage_list";
-        if (!["save_answer", "list", "manage_list", "results", "results_list"].includes(op)) states.toast({message: error.message, ms: 8000});
+        if (!quiet && !["save_answer", "list", "manage_list", "results", "results_list"].includes(op))
+            states.toast({message: error.message, ms: 8000});
         throw error;
     }
     return response;

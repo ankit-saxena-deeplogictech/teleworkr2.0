@@ -1,5 +1,6 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Checking again automatically in 10 seconds.": ["10 सेकंड में अपने आप फिर से जाँच होगी।","10秒後に自動で再確認します。"],
     "Charts update in groups of five. The final group stays private until responses are complete.": ["चार्ट पाँच-पाँच उत्तरों के समूह में अपडेट होते हैं। उत्तर मिलने की प्रक्रिया पूरी होने तक अंतिम समूह निजी रहता है।","グラフは回答5件ごとに更新します。最後のグループは回答の受付が終わるまで非公開です。"],
     "Waiting for a private group of answers.": ["गोपनीयता बनाए रखने के लिए और उत्तरों की प्रतीक्षा है।","プライバシーを保護できる件数に達するまで非公開です。"],
     "Responses received": ["जवाब मिले हैं","回答を受け付けました"],
