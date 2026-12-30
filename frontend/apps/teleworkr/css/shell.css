@@ -145,6 +145,7 @@
     white-space: nowrap; text-overflow: ellipsis; }
 .clock .act { height: 30px; padding: 0 10px; border-radius: 7px; background: var(--brand); color: #fff;
     font-size: 11.5px; font-weight: 600; font-family: var(--f-display); letter-spacing: .04em; }
+.app:has(.db-clock-control) .clock .act:not(.stop) { background: var(--brand-w); color: var(--brand-text); }
 .clock .act[aria-busy] { cursor: wait; }
 .clock .act.stop { background: var(--raise); color: var(--t1); border: 1px solid var(--stroke-2); }
 
@@ -218,8 +219,6 @@
     .clock { padding: 0 0 0 9px; gap: 8px; height: auto; }
     .clock .act { height: auto; min-height: 44px; font-size: 13px; padding: 5px 12px; }
     .clock .val { font-size: 13px; }
-    .app:has(#mobile-tabs [data-surface="day"][aria-current]) .clock .act:not(.stop) {
-        background: var(--brand-w); color: var(--brand-text); }
     .memenu button, .notifpanel button, .omnibar button, .confirm .btn, #overlap { min-height: 44px; }
     .notifpanel, .memenu { right: 10px; max-height: calc(100dvh - var(--hdr) - 78px - env(safe-area-inset-bottom)); }
     .toasts { left: 10px; bottom: calc(76px + env(safe-area-inset-bottom)); }

@@ -21,6 +21,7 @@ import {states} from "../states.mjs";
 import {taskPicker} from "../../components/task-picker/task-picker.mjs";
 import {gapFiller} from "../../components/gap-filler/gap-filler.mjs";
 import {locale} from "../locale.mjs";
+import {taskDue} from "../taskdue.mjs";
 
 const API_DAYBOARD = "dayboard", API_CLOCK = "clock", API_TASKS = "tasks", API_WINDOWS = "windows", API_TIME = "time";
 
@@ -67,12 +68,15 @@ async function _load(root, owner, background=false, isCurrent=() => true) {
     const scope = owner.querySelector('[data-db-scope][aria-pressed="true"]')?.dataset.dbScope || "assigned";
     const focused = owner.contains(document.activeElement) && document.activeElement.dataset.db;
     root.innerHTML = `<div class="page day-board">
+        ${_dayHeader(board, shell.projection)}
+        ${board.task_summary ? `<div class="db-grid db-task-grid">
+            ${_openTasks(board)}
+            <section class="db-card db-tasks" aria-label="${trUI("Task summary")}">
+                ${_tasksHtml(board.task_summary, scope, board.date)}
+            </section>
+        </div>` : ""}
         ${briefHtml}
-        ${_workingOn(board, shell.projection?.capabilities?.includes("task.edit"))}
-        ${_todayStrip(board)}
         ${reconstructHtml}
-        ${board.task_summary ? `<section class="db-card db-tasks" aria-label="${trUI("Tasks")}">
-            ${_tasksHtml(board.task_summary, scope)}</section>` : ""}
         <div class="db-grid">
             ${_needsYou(board)}
             <div class="db-card" data-db-presence aria-live="polite">${_presence(board.presence)}</div>
@@ -102,6 +106,7 @@ async function _load(root, owner, background=false, isCurrent=() => true) {
         }
     });
     _wireTasks(day, board, shell, scope);
+    day.querySelector('[data-db="calendar"]')?.addEventListener("click", () => shell.setSurface("calendar"));
     let poll = 0, saving = false;
     day.querySelector('[data-db="complete"]')?.addEventListener("click", async event => {
         if (saving) return;
@@ -148,87 +153,106 @@ function _completionButton(task, canEdit) {
     return canEdit ? `<button class="btn pri" data-db="complete">${trUI("Mark complete")}</button>` : "";
 }
 
-function _mobileClock(clock) {
-    return `<div class="db-mobile-clock">
-        <div class="row wrap"><span class="sm t2">${trUI("Today")}</span>
-            <span class="mono" role="timer" aria-label="${trUI("Today")}" data-db-time>${_hms(clock.today_total_seconds)}</span>
+function _dayHeader(board, projection) {
+    const date = new Date(board.date).toLocaleDateString(uiLanguage,
+        {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"});
+    const canPlan = projection?.tabs?.some(tab => tab.id === "calendar");
+    const activity = [];
+    if (board.meetings.reason !== "not_tracked") activity.push(trUI`${board.meetings.count} meetings`);
+    if (board.focus.reason !== "not_tracked") activity.push(trUI`${board.focus.minutes}m focus`);
+    return `<header class="db-card db-clockcard${board.clock.state === "break" ? " on-break" : ""}">
+        <div class="db-intro">
+            <div>
+                <h2>${trUI("My day")}</h2>
+                <time class="t2" datetime="${states.esc(board.date)}">${states.esc(date)}</time>
+                ${activity.length ? `<div class="sm t2">${states.esc(activity.join(" · "))}</div>` : ""}
+            </div>
+            ${canPlan ? `<button class="db-link" data-db="calendar">${trUI("Calendar")} →</button>` : ""}
         </div>
-        <button type="button" class="btn ${clock.running ? "" : "pri"}" data-db="clock">${clock.running ?
-            trUI("Clock out") : trUI("Clock in")}</button>
-    </div>`;
+        ${_workingOn(board, projection?.capabilities?.includes("task.edit"))}
+    </header>`;
 }
 
 function _workingOn(board, canEdit) {
-    const clock = board.clock;
-    const last = board.last_task;
-    const stopped = last ? `<div class="row wrap db-stopped">
-        <div class="grow"><div class="up t3">${trUI("Timer stopped")} · ${states.esc(last.task_ref)}</div>
-            <strong>${states.esc(last.title)}</strong></div>${_completionButton(last, canEdit)}</div>` : "";
-    if (clock.state == "not_clocked_in") return `<div class="db-card db-clockcard">
-        <div class="up t3">${trUI("Not clocked in")}</div>
-        <h3 style="margin-top:6px">${trUI("Ready when you are")}</h3>
-        <p class="t2 sm db-desktop-clock">${trUI("Use the clock in the header to start the day.")}</p>
-        ${_mobileClock(clock)}
-        ${stopped}
-    </div>`;
-
-    if (clock.state == "break") return `<div class="db-card db-clockcard on-break">
-        <div class="up t3">${trUI("On a break")}</div>
-        <h3 style="margin-top:6px">${trUI`${states.esc(locale.formatDuration(clock.today_total_seconds))} logged so far today`}</h3>
-        <button class="btn pri" data-db="resume">${trUI("Resume working")}</button>
-        ${stopped}
-    </div>`;
-
-    const working = board.working_on;
-    if (!working) return `<div class="db-card db-clockcard">
-        <div class="up t3">${trUI("Working — no task bound")}</div>
-        <h3 class="db-desktop-clock" style="margin-top:6px">${trUI`${states.esc(_hms(clock.today_total_seconds))} today`}</h3>
-        ${_mobileClock(clock)}
-        <p class="t2 sm">${trUI("Bind the timer to a task from Tasks so it lands in the right place.")}</p>
-        <div class="row wrap" style="gap:8px;margin-top:10px">
-            <button class="btn" data-db="pause">${trUI("☕ Break")}</button>
+    const {clock, last_task: last, working_on: working} = board;
+    const taskTitle = task => board.task_summary && !task.degraded
+        ? `<button class="db-link" data-db-tasks="task" data-ref="${states.esc(task.task_ref)}">${states.esc(task.title || task.task_ref)}</button>`
+        : states.esc(task.title || task.task_ref);
+    const paused = clock.state === "break";
+    const label = paused ? trUI("On a break") : clock.running ? trUI("Clocked in") : trUI("Time today");
+    const control = `<div class="db-clock-control">
+        <div>
+            <span class="sm t2">${label}</span>
+            <span class="mono" role="timer" aria-label="${trUI("Time today")}" data-db-time>${_hms(clock.today_total_seconds)}</span>
         </div>
+        ${paused ? `<button class="btn pri" data-db="resume">${
+            last?.task_ref && last.status !== "done" ? trUI("Resume working") : trUI("End break")}</button>` :
+            `<button type="button" class="btn ${clock.running ? "" : "pri"}" data-db="clock">${clock.running ?
+                trUI("Clock out") : trUI("Clock in")}</button>`}
     </div>`;
 
-    return `<div class="db-card db-clockcard">
+    if (!clock.running || paused) return control + (last ? `<div class="row wrap db-work">
+        <div class="grow"><div class="up t3">${trUI("Timer stopped")} · ${states.esc(last.task_ref)}</div>
+            <strong>${taskTitle(last)}</strong></div>${_completionButton(last, canEdit)}</div>` : "");
+
+    const workingDetails = working ? `<div>
         <div class="up t3">${trUI("Working on")}</div>
-        <h3 style="margin-top:6px">${states.esc(working.title || working.task_ref)}</h3>
-        <p class="t2 sm">${states.esc(working.task_ref)}${working.project?` · ${states.esc(working.project)}`:""}${
-            working.due_date?trUI` · due ${states.esc(working.due_date)}`:""}</p>
-        <p class="sm" style="margin-top:6px">${trUI`Timer running · ${states.esc(locale.formatDuration(working.session_seconds))} this session
-            ${working.estimate_minutes ? trUI` · ${states.esc(locale.formatDuration(working.logged_seconds))} / ${
-                states.esc(locale.formatDuration(working.estimate_minutes*60))} est` : ""}`}</p>
-        ${_mobileClock(clock)}
-        <div class="row wrap" style="gap:8px;margin-top:10px">
-            <button class="btn" data-db="pause">${trUI("☕ Break")}</button>
-            <button class="btn" data-db="switch">${trUI("Switch task")}</button>
+        <h3>${taskTitle(working)}</h3>
+        ${working.degraded ? "" : `<div class="t2 sm">${states.esc(working.task_ref)}${working.project ? ` · ${states.esc(working.project)}` : ""}${
+            working.due_date ? ` · ${_deadline(working, board.date)}` : ""}</div>
+            <div class="sm">${trUI`Timer running · ${states.esc(locale.formatDuration(working.session_seconds))} this session
+                ${working.estimate_minutes ? trUI` · ${states.esc(locale.formatDuration(working.logged_seconds))} / ${
+                    states.esc(locale.formatDuration(working.estimate_minutes*60))} est` : ""}`}</div>`}
+    </div>` : "";
+
+    return control + `<div class="db-work row wrap">
+        ${workingDetails}
+        <div class="row wrap">
+            ${board.task_summary ? `<button class="btn" data-db="switch">${working ? trUI("Switch task") : trUI("Choose a task")}</button>` : ""}
+            <button class="btn" data-db="pause">${trUI("Break")}</button>
             ${_completionButton(working, canEdit)}
         </div>
     </div>`;
 }
 
-function _todayStrip(board) {
-    const date = new Date(board.date).toLocaleDateString(uiLanguage, {day: "numeric", month: "short", timeZone: "UTC"});
-    // meetings and focus report their stated absence rather than a number the
-    // product cannot back — there is no calendar-event entity yet (see C1 module note)
-    return `<div class="db-card db-strip">
-        <span>${states.esc(board.meetings.reason=="not_tracked" ? trUI("Meetings not tracked yet") : trUI`${board.meetings.count} meetings`)}</span>
-        <span class="dot"></span>
-        <span>${states.esc(board.focus.reason=="not_tracked" ? trUI("Focus time not tracked yet") : trUI`${board.focus.minutes}m focus`)}</span>
-        ${board.due_today ? `<span class="dot"></span>
-            <span>${trUI("Assigned to me")} ·
-                <button class="db-link" data-db-tasks="due">${trUI`due ${date}`} · <b>${board.due_today.count}</b></button>
-                · <button class="db-link" data-db-tasks="overdue">${trUI`${board.due_today.overdue_count} overdue`}</button>
-            </span>
-            <span class="t3 xs">${trUI("Due includes blocked tasks. Overdue excludes them.")}</span>` : ""}
-    </div>`;
+function _deadline(task, today) {
+    const {label, date, short, overdue} = taskDue(task, today);
+    if (!date) return `<span class="t2">${states.esc(label)}</span>`;
+    const tone = overdue ? "db-overdue" : task.due_date === today ? "db-today" : "t2";
+    return `<time class="${tone}" datetime="${states.esc(task.due_date)}" title="${states.esc(date)}">
+        ${states.esc(label)}${short === label ? "" : ` · ${states.esc(short)}`}</time>`;
 }
 
-function _tasksHtml(summary, scope) {
+// The queue is always personal, even when the summary is switched to all accessible work.
+function _openTasks(board) {
+    const {queue, assigned} = board.task_summary;
+    const due = board.due_today;
+    const heading = due?.count || due?.overdue_count ? trUI("Needs attention") : trUI("Next up");
+    // Merge the two previews by reference. The queue is ordered by due date and
+    // includes future work only when all of today's assignments already fit.
+    const tasks = new Map(queue.rows.map(row => [row.task_ref, row]));
+    for (const row of due?.rows || []) tasks.set(row.task_ref, {...row, due_date: board.date});
+
+    return `<section class="db-card db-upcoming" aria-label="${trUI("My open tasks")}">
+        <div class="db-section-head">
+            <h3>${heading}</h3>
+            <button class="db-link" data-db-tasks="queue">${trUI("My open tasks")} · ${queue.total} →</button>
+        </div>
+        ${[...tasks.values()].map(task => _taskRowHtml(task, board.date)).join("") ||
+            `<p class="sm t2">${trUI("No unfinished assignments.")}</p>`}
+        ${due ? `<div class="db-deadlines">
+            <button class="db-link" data-db-tasks="due">${trUI("Due today")} · ${due.count}</button>
+            <button class="db-link${due.overdue_count ? " db-overdue" : ""}" data-db-tasks="overdue">${trUI("Overdue")} · ${due.overdue_count}</button>
+        </div>
+        ${assigned.statuses.blocked ? `<div class="xs t2">${trUI("Due includes blocked tasks. Overdue excludes them.")}</div>` : ""}` : ""}
+    </section>`;
+}
+
+function _tasksHtml(summary, scope, today) {
     const {total, statuses, recent} = summary[scope];
     const views = {assigned: trUI("Assigned to me"), all: trUI("All accessible")};
-    return `<div class="row wrap">
-        <h3 class="grow">${trUI("Tasks")}</h3>
+    return `<div class="db-section-head">
+        <h3>${trUI("Task summary")}</h3>
         <div class="tk-chips" role="group" aria-label="${trUI("View")}">
             ${Object.entries(views).map(([key, label]) => `<button class="tk-chip${key == scope ? " on" : ""}"
                 data-db-scope="${key}" aria-pressed="${key == scope}">${label}</button>`).join("")}
@@ -236,26 +260,23 @@ function _tasksHtml(summary, scope) {
     </div>
     <div class="db-task-counts">${Object.entries({all: trUI("Total"), ...TASK_STATUSES}).map(([key, label]) =>
         `<button data-db-tasks="status" data-status="${key}">
-            <span class="sm t2">${label}</span><b>${key == "all" ? total : statuses[key]}</b>
+            <span class="t2">${label}</span><b>${key == "all" ? total : statuses[key]}</b>
         </button>`).join("")}</div>
-    <div class="db-grid">
-        <div><button class="db-link sm" data-db-tasks="queue">${trUI("My open tasks")} · ${summary.queue.total} →</button>
-            ${summary.queue.rows.map(task => _taskRowHtml(task, false)).join("") ||
-                `<p class="sm t3">${trUI("No unfinished assignments.")}</p>`}
-        </div>
-        <div><button class="db-link sm" data-db-tasks="recent">${trUI("Recently updated")} →</button>
-            ${recent.map(task => _taskRowHtml(task, true)).join("") || `<p class="sm t3">${trUI("No tasks yet")}</p>`}
-        </div>
-    </div>`;
+    <button class="db-link" data-db-tasks="recent">${trUI("Recently updated")} →</button>
+    ${recent.map(task => _taskRowHtml(task, today, true)).join("") || `<p class="sm t3">${trUI("No tasks yet")}</p>`}`;
 }
 
-function _taskRowHtml(task, recent) {
-    const when = recent ? `${localDate(task.updated_at)} · ${locale.formatTime(task.updated_at)}` :
-        task.due_date ? trUI`due ${task.due_date}` : trUI("No deadline");
+function _taskRowHtml(task, today, recent=false) {
+    const updated = recent && localDate(task.updated_at);
+    const when = recent ? `<span class="t2">${states.esc(updated === today ? trUI("Today") :
+        new Date(updated).toLocaleDateString(uiLanguage, {day: "numeric", month: "short", timeZone: "UTC"}))}
+        · ${states.esc(locale.formatTime(task.updated_at))}</span>` : _deadline(task, today);
     return `<button class="db-task-line" data-db-tasks="task" data-ref="${states.esc(task.task_ref)}">
-        <span class="mono t3 xs">${states.esc(task.task_ref)}</span>
-        <span class="sm">${states.esc(task.title)}</span>
-        <span class="t2 xs">${states.esc(TASK_STATUSES[task.status])} · ${states.esc(when)}</span>
+        <strong>${states.esc(task.title)}</strong>
+        <span class="db-task-meta">
+            <span class="t2">${states.esc(TASK_STATUSES[task.status])} · ${states.esc(task.task_ref)}</span>
+            ${when}
+        </span>
     </button>`;
 }
 
@@ -268,7 +289,7 @@ function _wireTasks(day, board, shell, scope) {
         if (dbScope && dbScope != scope) {
             scope = dbScope;
             const card = day.querySelector(".db-tasks");
-            card.innerHTML = _tasksHtml(board.task_summary, scope);
+            card.innerHTML = _tasksHtml(board.task_summary, scope, board.date);
             card.querySelector('[aria-pressed="true"]').focus({preventScroll: true});
         }
         switch (dbTasks) {
@@ -338,9 +359,10 @@ function _taskAlertsHtml(brief) {
     return `<details class="grow" ${alerts.length <= 3 ? "open" : ""}>
         <summary class="sm">${trUI("Notifications")} · ${alerts.length}</summary>
         ${alerts.map(n => `<button class="db-task-line" data-db-tasks="task" data-ref="${states.esc(n.task_ref)}">
-            <span class="mono t3 xs">${states.esc(n.task_ref)}</span>
-            <span class="sm">${states.esc(n.label)}</span>
-            <span class="t2 xs">${states.esc(_ago(n.raised_at))}</span>
+            <strong>${states.esc(n.label)}</strong>
+            <span class="db-task-meta t2">
+                <span>${states.esc(n.task_ref)}</span><span>${states.esc(_ago(n.raised_at))}</span>
+            </span>
         </button>`).join("")}
     </details>`;
 }
@@ -544,7 +566,7 @@ async function _resume(board) {
     const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
         {op: "break_end", resume_task_ref: resumeTask, ..._me()}, true);
     if (!response?.result) {states.toast({message: response?.reason || trUI("Could not end the break.")}); return;}
-    states.toast({message: trUI("Back to work.")});
+    states.toast({message: response.resumed ? trUI("Back to work.") : trUI("Break ended. Clock in to start tracking time.")});
     await _refreshClock();
 }
 

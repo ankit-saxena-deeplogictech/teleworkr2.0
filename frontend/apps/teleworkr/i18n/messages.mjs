@@ -1,5 +1,13 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "End break": ["विराम समाप्त करें","休憩を終了"],
+    "Break ended. Clock in to start tracking time.": ["विराम समाप्त हुआ। समय दर्ज करने के लिए काम शुरू करें।","休憩を終了しました。時間を記録するには出勤してください。"],
+    "My day": ["मेरा दिन","今日の予定"],
+    "Time today": ["आज का समय","本日の勤務時間"],
+    "Needs attention": ["ध्यान दें","要確認"],
+    "Next up": ["आगे","次のタスク"],
+    "Task summary": ["कार्यों का सारांश","タスクの概要"],
+    "Choose a task": ["कार्य चुनें","タスクを選択"],
     "No due date": ["कोई नियत तारीख नहीं","期限なし"],
     "Work": ["काम","仕事"],
     "Other tools": ["अन्य टूल","その他のツール"],

@@ -1,80 +1,77 @@
 /*
  * C1 — the Day board's own layout. Generic state and shell CSS live in
- * states.css and shell.css; this file is the one screen's cards and grid.
+ * states.css and shell.css.
  *
  * (C) 2026 TekMonks. All rights reserved.
  */
 
-.day-board { display: flex; flex-direction: column; gap: 14px; }
-
+.day-board { display: flex; flex-direction: column; gap: 14px; font-size: 14px; overflow-wrap: anywhere; }
+.day-board .sm, .day-board .btn { font-size: 14px; }
+.day-board .up, .day-board .xs, .day-board .chip { font-size: 12px; }
+.day-board .btn { min-height: 44px; height: auto; padding-block: 8px; }
+.day-board .row { flex-wrap: wrap; }
 .db-card { background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-lg);
-    padding: 16px 18px; }
+    padding: 16px 18px; min-width: 0; }
+.db-card h3 { font-size: 17px; }
 
-.db-clockcard h3 { font-size: 17px; }
-.db-mobile-clock { display: none; }
+.db-clockcard { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px 28px; }
+.db-intro, .db-clock-control, .db-section-head, .db-deadlines, .db-task-meta {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.db-intro { column-gap: 24px; }
+.db-intro h2 { font-size: 24px; line-height: 1.25; }
+.db-clock-control { gap: 10px 22px; }
+.db-clock-control [data-db-time] { display: block; font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.db-clock-control .btn { min-width: 104px; font-size: 15px; }
 .db-clockcard .btn.db-completed:disabled { color: var(--mint); background: var(--mint-w);
     border-color: currentColor; opacity: 1; cursor: default; }
-.db-stopped { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--stroke); gap: 10px; }
+.db-work { grid-column: 1 / -1; padding-top: 12px; border-top: 1px solid var(--stroke); justify-content: space-between; }
+.db-work .db-link { text-align: left; }
+.db-work .grow { flex-basis: min(100%, 240px); }
 .db-clockcard.on-break { border-color: var(--dawn); background: var(--dawn-w); }
 
-.db-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12.5px; color: var(--t2);
-    padding: 10px 18px; }
-.db-strip .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--stroke-2); flex: none; }
-
-.db-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; }
-@media (max-width: 760px) { .db-grid { grid-template-columns: 1fr; } }
-
-.db-link { color: var(--brand); font-weight: 500; padding: 4px 0; }
+.db-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.db-task-grid { align-items: start; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+.db-section-head, .db-task-meta { justify-content: space-between; }
+.db-link { color: var(--brand-text); font-weight: 600; padding: 4px 0; min-height: 44px; }
 .db-link:hover { text-decoration: underline; }
-.db-tasks h3 { font-size: 16px; }
-.db-task-counts { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 6px; margin: 12px 0; }
+.db-overdue { color: var(--ember); font-weight: 600; }
+.db-today { color: var(--brand-text); font-weight: 600; }
+.db-deadlines { border-top: 1px solid var(--stroke); margin-top: 4px; column-gap: 20px; }
+.day-board .tk-chip { min-height: 44px; font-size: 13px; }
+.db-task-counts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; margin: 12px 0 4px; }
 .db-task-counts button { display: flex; align-items: center; justify-content: space-between; gap: 4px;
-    padding: 9px 11px; background: var(--raise); border-radius: var(--r-sm); text-align: left; }
+    min-height: 44px; font-size: 13px; padding: 8px 10px; background: var(--raise); border-radius: var(--r-sm); text-align: left; }
 .db-task-counts b { font-size: 16px; font-variant-numeric: tabular-nums; }
-.db-task-line { display: grid; grid-template-columns: auto minmax(0,1fr) auto; width: 100%; gap: 8px;
-    padding: 7px 4px; align-items: center; border-bottom: 1px solid var(--stroke); text-align: left; }
-.db-task-line:last-child { border: none; }
-.db-task-line span:nth-child(2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.db-task-line { display: grid; width: 100%; grid-template-columns: minmax(0,1fr); gap: 4px;
+    min-height: 44px; padding: 10px 4px; border-top: 1px solid var(--stroke); text-align: left; }
+.db-task-line strong { font-size: 15px; font-weight: 600; }
+.db-task-meta { font-size: 13px; }
 .db-task-counts button:hover, .db-task-line:hover { background: var(--brand-w); }
-@media (max-width: 980px) {
-    .db-task-counts { grid-template-columns: repeat(3, minmax(0,1fr)); }
-    .db-task-line { grid-template-columns: auto minmax(0,1fr); row-gap: 2px; }
-    .db-task-line span:last-child { grid-column: 2; }
-}
-@media (max-width: 500px) { .db-task-counts { grid-template-columns: repeat(2, minmax(0,1fr)); } }
 
 /* B4: the full brief card's own wider-left/narrower-right split */
 .db-grid-brief { grid-template-columns: minmax(0,2fr) minmax(0,1fr); }
-@media (max-width: 760px) { .db-grid-brief { grid-template-columns: 1fr; } }
-
 .db-list { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 .db-row { display: flex; align-items: flex-start; gap: 9px; }
 .db-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--t3); margin-top: 5px; flex: none; }
 .db-dot.awake { background: var(--mint); box-shadow: 0 0 0 3px var(--mint-w); }
+.day-board summary { cursor: pointer; padding-block: 12px; }
+.db-week { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
-.db-week { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
-.db-week .mono { font-variant-numeric: tabular-nums; }
-
-@media (max-width: 900px) {
-    .db-desktop-clock { display: none; }
-    .db-mobile-clock { display: grid; gap: 10px; margin-top: 10px; }
-    .db-mobile-clock [data-db-time] { font-size: 22px; font-variant-numeric: tabular-nums; }
-    .db-mobile-clock .btn { font-size: 15px; }
-    .day-board .btn { min-height: 44px; height: auto; padding-block: 8px; }
-    .day-board .up, .day-board .xs { font-size: 12px; }
-    .day-board .sm { font-size: 14px; }
-    .day-board .tk-chip, .db-task-counts button, .db-task-line, .db-link { min-height: 44px; }
-    .day-board .row, .db-week { flex-wrap: wrap; }
-    .db-card { min-width: 0; overflow-wrap: anywhere; }
-    .db-tasks h3.grow { flex-basis: max-content; }
-    .db-task-line span:nth-child(2) { white-space: normal; }
-    .db-task-counts .sm { min-width: 0; }
+@media (max-width: 940px) {
+    .db-task-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 760px) {
+    .db-grid, .db-clockcard { grid-template-columns: minmax(0,1fr); }
+    .db-intro, .db-clock-control { justify-content: space-between; }
+    .db-clock-control { border-top: 1px solid var(--stroke); padding-top: 10px; }
+    .db-work .row, .db-clockcard .row .btn { flex: 1 1 auto; }
 }
 @media (max-width: 500px) {
-    .page.day-board { padding-inline: 12px; gap: 12px; }
-    .db-card { padding: 14px; }
-    .db-strip { gap: 4px 10px; }
-    .db-strip .dot { display: none; }
-    .db-strip > span { width: 100%; }
-    .db-clockcard .row .btn { flex: 1 1 auto; }
+    .page.day-board { padding: 12px 12px 36px; gap: 12px; }
+    .db-card { padding: 12px 14px; }
+    .db-intro h2 { font-size: 20px; }
+    .db-intro, .db-clock-control, .db-section-head { column-gap: 8px; }
+    .db-clockcard { row-gap: 10px; }
+    .db-clock-control .btn { flex: 0 1 45%; }
+    .db-task-counts { grid-template-columns: repeat(2, minmax(0,1fr)); }
 }
