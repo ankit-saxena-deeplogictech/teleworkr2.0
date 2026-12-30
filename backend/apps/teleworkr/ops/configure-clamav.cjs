@@ -16,11 +16,12 @@ function configure(directory, certs) {
     const socket = path.join(directory, "clamd.sock");
     if (Buffer.byteLength(socket) > 100) throw new Error("Choose a shorter path for the Unix socket.");
     const database = path.join(directory, "definitions");
-    for (const dir of [directory, database]) {
+    const scratch = path.join(directory, "scratch");
+    for (const dir of [directory, database, scratch]) {
         fs.mkdirSync(dir, {recursive: true, mode: 0o700});
         const stat = fs.lstatSync(dir);
         if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077))
-            throw new Error("The service account must own the state and definitions directories with mode 0700.");
+            throw new Error("The service account must own the state, definitions and scratch directories with mode 0700.");
     }
     const shared = [
         "DatabaseDirectory " + database,
@@ -31,9 +32,9 @@ function configure(directory, certs) {
     ];
     const settings = {
         "freshclam.conf": [...shared, "DatabaseMirror database.clamav.net", "Checks 12", "TestDatabases yes"],
-        "clamd.conf": [...shared, "OfficialDatabaseOnly yes", "FailIfCvdOlderThan 3", "SelfCheck 300",
+        "clamd.conf": [...shared, "TemporaryDirectory " + scratch, "OfficialDatabaseOnly yes", "FailIfCvdOlderThan 3", "SelfCheck 300",
             "LocalSocket " + socket, "LocalSocketMode 600", "FixStaleSocket yes", "StreamMaxLength 4M",
-            "MaxThreads 4", "MaxQueue 32", "MaxScanTime 7000", "AlertExceedsMax yes"]
+            "MaxThreads 4", "MaxQueue 32", "MaxScanTime 7000", "AlertExceedsMax yes", "AlertEncrypted yes"]
     };
     for (const [name, lines] of Object.entries(settings)) {
         const file = path.join(directory, name), contents = lines.join("\n") + "\n";

@@ -108,10 +108,12 @@ exports.runTestsAsync = async function(argv) {
         // Exercise the local scanner protocol without a live scanner or test malware.
         process.env.TELEWORKR_CLAMD_SOCKET = "/test/scanner";
         const png = {name: "Pixel.png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="};
-        let reply = "stream: test FOUND\0", onScan;
+        let reply = "stream: test FOUND\0", onScan, version, scans = 0;
         net.createConnection = () => {
             const socket = new EventEmitter(), chunks = [];
             socket.write = chunk => {
+                if (chunk === "zVERSION\0") return socket.emit("data", Buffer.from(version + "\0"));
+                if (chunk === "zINSTREAM\0") scans++;
                 chunks.push(Buffer.from(chunk));
                 if (chunk.length == 4 && chunk.readUInt32BE() === 0) {
                     assert.equal(chunks[0].toString(), "zINSTREAM\0");
@@ -125,7 +127,15 @@ exports.runTestsAsync = async function(argv) {
             queueMicrotask(() => socket.emit("connect"));
             return socket;
         };
+        process.env.NODE_ENV = "production";
+        const dated = delta => "ClamAV 1.5.5/28225/" + new Date(Date.now() + delta).toISOString();
+        for (version of ["ClamAV 1.5.5", "ClamAV 1.5.5/1/unknown", dated(-73*3600000), dated(6*60000)])
+            await assert.rejects(call("upload", png), {code: "scanner_unavailable"});
+        assert.equal(scans, 0);
+        version = dated(-3600000);
         await assert.rejects(call("upload", png), {code: "unsafe_file"});
+        assert.equal(scans, 1);
+        process.env.NODE_ENV = "test";
         reply = "stream: ERROR\0";
         await assert.rejects(call("upload", png), {code: "scanner_unavailable"});
         assert.equal((await call("list")).files.length, 0);
