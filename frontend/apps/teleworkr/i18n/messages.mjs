@@ -1,5 +1,6 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Sign in again to continue.": ["जारी रखने के लिए फिर से साइन इन करें।","続行するには再度サインインしてください。"],
     "Check the task request fields.": ["कार्य अनुरोध के फ़ील्ड जाँचें।","タスクの入力内容を確認してください。"],
     "Permission denied. You cannot access this task.": ["आपको इस कार्य तक पहुँचने की अनुमति नहीं है।","このタスクにアクセスする権限がありません。"],
     "due_date must be a valid calendar date (YYYY-MM-DD).": ["नियत तारीख सही होनी चाहिए (YYYY-MM-DD)।","期限には有効な日付を入力してください（YYYY-MM-DD）。"],

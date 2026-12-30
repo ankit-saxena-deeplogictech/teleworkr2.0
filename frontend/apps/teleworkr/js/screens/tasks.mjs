@@ -20,7 +20,7 @@ import {localDate, userZone} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {taskActivity, timestamp} from "./taskactivity.mjs";
-import {apiman} from "../apiclient.mjs";
+import {apiman, postPrivate} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {taskRow} from "../../components/task-row/task-row.mjs";
@@ -74,10 +74,7 @@ async function _view(item, firstPage) {
         _closeDetail(drawer);
         _loadList(root);
     });
-    bindSavedViews(view, async fields => {
-        try {return await apiman.rest(`${APP_CONSTANTS.API_PATH}/taskviews`, "POST", {..._me(), ...fields}, true);}
-        catch {return null;}
-    }, page => {
+    bindSavedViews(view, fields => postPrivate(`${APP_CONSTANTS.API_PATH}/taskviews`, {..._me(), ...fields}), page => {
         Object.assign(view, initialQuery({type: "filters", ...page.query}), {detail: null});
         _view(null, page);
     });
@@ -162,7 +159,7 @@ async function _loadList(root, paging=false, firstPage) {
 
 function _bindCreation(form, view) {
     const submit = taskSubmitter(request => form.isConnected ?
-        apiman.rest(`${APP_CONSTANTS.API_PATH}/v1/tasks`, "POST", {..._me(), ...request}, true) : null);
+        postPrivate(`${APP_CONSTANTS.API_PATH}/v1/tasks`, {..._me(), ...request}) : null);
     const find = id => form.querySelector("#tk-c-" + id);
     const toggle = view.root.querySelector('[data-tk="create-toggle"]');
     const more = form.querySelector('[data-tk="more"]');
