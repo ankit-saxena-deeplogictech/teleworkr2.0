@@ -14,6 +14,7 @@ const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
+const projects = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskprojects.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const workload = require(`${TELEWORKR_CONSTANTS.LIBDIR}/workload.js`);
 const workloadapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/workload.js`);
@@ -49,6 +50,7 @@ exports.runTestsAsync = async function(argv) {
         await _testReports(w);
         await _testAPI(w);
         await _testBoardVisibility(w);
+        await _testEstimateScale(w);
         await _testSprint(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  workload tests threw: ${err}\n`); LOG.error(`Workload tests threw: ${err.stack}`);
@@ -187,10 +189,68 @@ async function _testBoardVisibility(w) {
         admin.people.find(p => p.person_id == w.dave).unestimated.some(t => t.task_ref == personal.task_ref));
     const reports = await workload.teamReportsAsync(w.org_id, w.erin, FROM, TO);
     _check("H2 keeps its direct-report scope", reports.utilisation.capacity_seconds === 0);
+    await _testProjectVisibility(w);
     await permissions.grantAsync({org_id: w.org_id, person_id: w.erin, capability: "capability.grant",
         scope_type: "org", effect: "deny", granted_by: "system"});
     const restricted = await board(w.erinEmail);
     _check("an admin deny restores direct-report scope", restricted.scope == "direct_reports" && !restricted.people.length);
+}
+
+async function _testProjectVisibility(w) {
+    const admin = {org_id: w.org_id, actor_person_id: w.erin};
+    const {project_id} = await projects.mutateAsync({...admin, action: "create", name: "Private planning"});
+    for (const person_id of [w.alice, w.bob])
+        await projects.mutateAsync({...admin, action: "add_member", project_id, person_id});
+    const actor = {org_id: w.org_id, actor_person_id: w.bob};
+    const assignment = {...actor, project_id, assignee_person_id: w.alice};
+    const estimated = await tasks.createTaskAsync({...assignment, title: "Plan launch", estimate_minutes: 45});
+    const missing = await tasks.createTaskAsync({...assignment, title: "Review plans"});
+    await tasks.addBlockAsync({...actor, blocker_task_ref: missing.task_ref, blocked_task_ref: estimated.task_ref,
+        reason: "Needs feedback"});
+    const since = Math.floor(Date.now()/1000) - 72000;
+    await dblayer.runCmdOrThrow("UPDATE task SET created_at=? WHERE task_id=?", [since, estimated.task_id]);
+    await dblayer.runCmdOrThrow("UPDATE task_relation SET created_at=? WHERE to_task_id=?", [since, estimated.task_id]);
+    await time.recordEventAsync({org_id: w.org_id, person_id: w.alice, entry_date: FROM,
+        task_ref: estimated.task_ref, duration_seconds: 900, source: "manual"});
+    const read = async () => {
+        const board = await workload.teamCapacityAsync(w.org_id, w.bob, FROM, TO);
+        const reports = await workload.teamReportsAsync(w.org_id, w.bob, FROM, TO);
+        return {board, reports, alice: board.people.find(p => p.person_id == w.alice)};
+    };
+    const member = await read();
+    _check("readable project work counts in commitments, missing estimates and reports",
+        member.alice.committed_seconds == 35*3600+45*60 && member.alice.unestimated_count == 2 &&
+        member.alice.unestimated.some(t => t.task_ref == missing.task_ref) &&
+        member.reports.estimate_accuracy.tasks_counted == 2 && member.reports.blocked.blocked_seconds >= 72000);
+    await projects.mutateAsync({...admin, action: "remove_member", project_id, person_id: w.bob});
+    const removed = await read();
+    _check("removing the lead hides managed work without removing a direct report's personal load",
+        removed.alice.committed_seconds == 35*3600 && removed.alice.unestimated_count == 1 &&
+        !JSON.stringify(removed.board).includes(missing.title));
+    _check("managed work no longer affects blocked load or estimate accuracy after removal",
+        removed.board.blocked_percent < member.board.blocked_percent && removed.reports.blocked.blocked_seconds < 72000 &&
+        removed.reports.estimate_accuracy.tasks_counted == 1 && removed.reports.estimate_accuracy.ratio == 1.5);
+}
+
+async function _testEstimateScale(w) {
+    // Alice's original six-hour estimate and nine logged hours are the first pair.
+    let estimated = 6*3600, logged = 9*3600;
+    for (let count=2; count<=201; count++) {
+        const estimate_minutes = 1 + count%4, duration_seconds = 60 + count;
+        const task = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
+            title: `Measured ${count}`, estimate_minutes, status: "done"});
+        const entry = await time.recordEventAsync({org_id: w.org_id, person_id: w.alice, entry_date: FROM,
+            task_ref: task.task_ref, duration_seconds: count == 2 ? 600 : duration_seconds, source: "manual"});
+        if (count == 2) await time.editOwnAsync({org_id: w.org_id, person_id: w.alice, entry_event_id: entry.entry_event_id,
+            changes: {duration_seconds}, reason: "Correct duration"});
+        estimated += estimate_minutes*60;
+        logged += duration_seconds;
+        if (count < 199) continue;
+        const {estimate_accuracy} = await workload.teamReportsAsync(w.org_id, w.bob, FROM, TO);
+        _check(`weighted accuracy covers all ${count} assignments and only current ledger entries`,
+            estimate_accuracy.tasks_counted == count && Math.abs(estimate_accuracy.ratio - logged/estimated) < 1e-9,
+            JSON.stringify(estimate_accuracy));
+    }
 }
 
 async function _testSprint(w) {
@@ -319,7 +379,8 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["meeting", "notification", "task_relation", "task_event", "task", "leave_request", "timesheet_entry",
+    for (const table of ["meeting", "notification", "task_relation", "task_event", "task", "task_project_member", "task_project",
+        "task_ref_reservation", "leave_request", "timesheet_entry",
         "time_entry_event", "timesheet", "working_window", "role_capability", "role", "capability_grant",
         "employment"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);

@@ -95,16 +95,18 @@ async function _capacityForRangeAsync(org_id, person_id, from_date, to_date, mee
 }
 
 async function _commitmentsAsync(org_id, person_id, from_date, to_date, access) {
+    const visible = access.clause("t");
     const open = await dblayer.getQueryOrThrow(
-        `SELECT task_ref, title, estimate_minutes, org_id, created_by, assignee_person_id, project FROM task
+        `SELECT task_ref, title, estimate_minutes, org_id, created_by, assignee_person_id, project, project_id FROM task t
          WHERE org_id=? AND assignee_person_id=? AND archived_at IS NULL AND status!='done'
+           AND (t.project_id IS NULL OR (${visible.sql}))
            AND (due_date IS NULL OR due_date BETWEEN ? AND ?) ORDER BY due_date, task_ref`,
-        [org_id, person_id, from_date, to_date]);
+        [org_id, person_id, ...visible.params, from_date, to_date]);
     const missing = open.filter(t => !Number.isFinite(t.estimate_minutes) || t.estimate_minutes < 0);
     const no_estimates = open.length > 0 && missing.length == open.length;
     return {committed_seconds: no_estimates ? null : open.reduce((sum, t) =>
             sum + (Number.isFinite(t.estimate_minutes) && t.estimate_minutes > 0 ? t.estimate_minutes * 60 : 0), 0),
-        // All open commitments affect capacity. Only readable tasks can be named.
+        // Personal commitments still affect capacity. Only readable tasks can be named.
         no_estimates, unestimated_count: missing.length,
         unestimated: missing.filter(access.includes).map(({task_ref, title}) => ({task_ref, title}))};
 }
@@ -137,7 +139,7 @@ exports.teamCapacityAsync = async function(org_id, actor_person_id, from_date, t
         const [capacity, committed, blocked] = await Promise.all([
             _capacityForRangeAsync(org_id, id, from_date, to_date, meetings.get(id)),
             _commitmentsAsync(org_id, id, from_date, to_date, access),
-            tasks.blockedLoadForPersonAsync(org_id, id)]);
+            tasks.blockedLoadForPersonAsync(org_id, id, access)]);
         const ramping = report.valid_from >= _addDays(_today(), -RAMP_DAYS);
         if (!can_estimate) delete committed.unestimated;
         const total = committed.committed_seconds, available = capacity.capacity_seconds;
@@ -169,52 +171,48 @@ exports.teamReportsAsync = async function(org_id, actor_person_id, from_date, to
         utilisation: {billable_seconds: 0, total_seconds: 0, capacity_seconds: 0, unaccounted_seconds: 0}};
 
     let blockedSeconds = 0, openSeconds = 0;
-    let estimateSecondsSum = 0, loggedSecondsSum = 0, tasksCounted = 0;
     let capacitySecondsSum = 0;
 
     await permissions.requireAsync({org_id, actor_person_id, capability: "task.read"});
+    const access = await taskvisibility.scopeAsync(org_id, actor_person_id);
     for (const personId of personIds) {
-        const [blocked, estimates, capacity] = await Promise.all([
-            tasks.blockedLoadForPersonAsync(org_id, personId),
-            _estimateTotalsAsync(org_id, personId),
+        const [blocked, capacity] = await Promise.all([
+            tasks.blockedLoadForPersonAsync(org_id, personId, access),
             _capacityForRangeAsync(org_id, personId, from_date, to_date)]);
         blockedSeconds += blocked.blocked_seconds; openSeconds += blocked.open_seconds;
         capacitySecondsSum += capacity.capacity_seconds || 0;
-        estimateSecondsSum += estimates.estimated || 0;
-        loggedSecondsSum += estimates.logged || 0;
-        tasksCounted += estimates.counted;
     }
 
+    const estimates = await _estimateTotalsAsync(org_id, personIds, access);
     const timeTotals = await _teamTimeTotalsAsync(org_id, personIds, from_date, to_date);
 
     return {
         blocked: {blocked_seconds: blockedSeconds, open_seconds: openSeconds,
             percent: openSeconds ? Math.round((blockedSeconds/openSeconds)*100) : null},
-        estimate_accuracy: {ratio: estimateSecondsSum ? loggedSecondsSum/estimateSecondsSum : null, tasks_counted: tasksCounted},
+        estimate_accuracy: {ratio: estimates.estimated ? estimates.logged/estimates.estimated : null, tasks_counted: estimates.counted},
         utilisation: {billable_seconds: timeTotals.billable_seconds, total_seconds: timeTotals.total_seconds,
             capacity_seconds: capacitySecondsSum,
             unaccounted_seconds: Math.max(0, capacitySecondsSum - timeTotals.total_seconds)}
     };
 }
 
-/** Preserve H2's latest 200 assignments per report, including personal work,
- * without using the viewer's task list or returning individual task records. */
-async function _estimateTotalsAsync(org_id, person_id) {
+/** Count each eligible task once across the whole cohort, including personal
+ * work. Aggregate the current ledger entries before weighting by estimate. */
+async function _estimateTotalsAsync(org_id, personIds, access) {
+    const visible = access.clause("t");
     const [totals] = await dblayer.getQueryOrThrow(
-        `WITH recent AS (
-            SELECT task_ref, estimate_minutes FROM task
-            WHERE org_id=? AND assignee_person_id=? AND archived_at IS NULL
-            ORDER BY created_at DESC, task_ref DESC LIMIT 200
-        ), measured AS (
-            SELECT r.task_ref, r.estimate_minutes, SUM(e.duration_seconds) AS seconds
-            FROM recent r JOIN time_entry_event e ON e.org_id=? AND e.task_ref=r.task_ref
-            WHERE r.estimate_minutes IS NOT NULL AND e.entry_event_id NOT IN
-                (SELECT supersedes_entry_event_id FROM time_entry_event
-                 WHERE org_id=? AND supersedes_entry_event_id IS NOT NULL)
-            GROUP BY r.task_ref, r.estimate_minutes
+        `WITH measured AS (
+            SELECT t.estimate_minutes, SUM(e.duration_seconds) AS seconds
+            FROM task t JOIN time_entry_event e ON e.org_id=t.org_id AND e.task_ref=t.task_ref
+            WHERE t.org_id=? AND t.assignee_person_id IN (SELECT value FROM json_each(?))
+                AND t.archived_at IS NULL AND t.estimate_minutes IS NOT NULL
+                AND (t.project_id IS NULL OR (${visible.sql}))
+                AND e.entry_event_id NOT IN (SELECT supersedes_entry_event_id FROM time_entry_event
+                    WHERE org_id=? AND supersedes_entry_event_id IS NOT NULL)
+            GROUP BY t.task_id, t.estimate_minutes
         )
         SELECT SUM(estimate_minutes)*60 AS estimated, SUM(seconds) AS logged, COUNT(*) AS counted
-        FROM measured WHERE seconds!=0`, [org_id, person_id, org_id, org_id]);
+        FROM measured WHERE seconds!=0`, [org_id, JSON.stringify(personIds), ...visible.params, org_id]);
     return totals;
 }
 
