@@ -1,5 +1,6 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "No due date": ["कोई नियत तारीख नहीं","期限なし"],
     "Work": ["काम","仕事"],
     "Other tools": ["अन्य टूल","その他のツール"],
     "Workspace": ["कार्यक्षेत्र","ワークスペース"],
