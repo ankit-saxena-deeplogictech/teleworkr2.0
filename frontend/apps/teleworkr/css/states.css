@@ -79,6 +79,6 @@ label.tw-field[hidden] { display: none; }
 label.tw-field > .inp { max-width: 100%; min-width: 0; }
 label.tw-field.grow { min-width: min(160px, 100%); }
 .tw-caption { overflow-wrap: anywhere; }
-.tw-caption small { margin-inline-start: 5px; font-size: 11px; font-weight: 400; color: var(--t2); }
+.tw-caption small { margin-inline-start: 5px; font-size: 12px; font-weight: 400; color: var(--t2); }
 .tw-caption .tw-required { color: var(--brand-text); font-weight: 600; }
 .tw-caption .tw-prefilled { color: var(--t2); font-style: italic; }

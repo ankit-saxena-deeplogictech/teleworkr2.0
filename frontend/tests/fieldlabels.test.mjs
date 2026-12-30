@@ -7,20 +7,25 @@ const field = (properties, attrs = {}) => ({
     getAttribute: key => attrs[key], hasAttribute: key => Object.hasOwn(attrs, key), ...properties
 });
 
-test("supplied form values lose the prefilled hint after editing, keeping the requirement", () => {
+test("visible values show the requirement alone, including before an edit", () => {
     const date = field({type: "date", required: true, value: "2026-06-01"});
-    assert.deepEqual(fieldHints(date, false), {requirement: "Required", prefilled: "Prefilled"});
+    assert.deepEqual(fieldHints(date, false), {requirement: "Required", prefilled: ""});
     assert.deepEqual(fieldHints(date, true), {requirement: "Required", prefilled: ""});
     const textbox = field({value: ""}, {"aria-required": "true"});
     assert.deepEqual(fieldHints(textbox, false), {requirement: "Required", prefilled: ""});
+    const select = field({type: "select-one", required: true, value: "live"});
+    assert.deepEqual(fieldHints(select, false), {requirement: "Required", prefilled: ""});
     const self = field({value: ""}, {"data-default": "", "data-optional": ""});
     assert.deepEqual(fieldHints(self, false), {requirement: "Optional", prefilled: "Prefilled"});
+    assert.deepEqual(fieldHints(self, true), {requirement: "Optional", prefilled: ""});
+    self.value = "Avery";
+    assert.deepEqual(fieldHints(self, false), {requirement: "Optional", prefilled: ""});
 });
 
-test("empty choices, unchecked boxes and read-only links are not prefilled entries", () => {
+test("choices and read-only links have no prefilled badge", () => {
     assert.equal(fieldHints(field({type: "select-one", value: ""})).prefilled, "");
     assert.equal(fieldHints(field({type: "checkbox", value: "on", checked: false})).prefilled, "");
-    assert.equal(fieldHints(field({type: "checkbox", checked: true})).prefilled, "Prefilled");
+    assert.equal(fieldHints(field({type: "checkbox", checked: true})).prefilled, "");
     assert.equal(fieldHints(field({readOnly: true, value: "link"})).prefilled, "");
 });
 

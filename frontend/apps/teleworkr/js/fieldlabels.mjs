@@ -5,11 +5,13 @@ const controls = "input:not([type=hidden]), select, textarea";
 
 export function fieldHints(field, edited) {
     const required = field.required || field.getAttribute("aria-required") == "true";
-    const choice = field.type == "radio" || field.type == "checkbox";
-    const filled = choice ? field.checked : !!field.value || field.hasAttribute("data-default");
+    // An explicit default may apply even while the field is empty. A displayed
+    // value, selected option or checkmark already communicates its own state.
+    const implicit = field.hasAttribute("data-default") && !field.value && !field.checked &&
+        !["select-one", "select-multiple", "checkbox", "radio", "file"].includes(field.type);
     return {
         requirement: required ? trUI("Required") : field.hasAttribute("data-optional") ? trUI("Optional") : "",
-        prefilled: !edited && filled && !field.readOnly && field.type != "file" ? trUI("Prefilled") : ""
+        prefilled: !edited && implicit && !field.readOnly ? trUI("Prefilled") : ""
     };
 }
 
@@ -72,13 +74,11 @@ export function observeFields(root) {
             else for (const node of record.addedNodes) if (node.nodeType == 1) scan(node);
         }
     }).observe(root, {childList: true, subtree: true, attributes: true,
-        attributeFilter: ["required", "aria-required", "data-optional", "value", "checked"]});
+        attributeFilter: ["required", "aria-required", "data-optional", "data-default", "value"]});
     function onEdit({target}) {
         if (!target.matches?.(controls)) return;
         edited.add(target);
         update(target);
-        if (target.type == "radio" && target.name)
-            for (const peer of root.getElementsByName(target.name)) if (peer.type == "radio") update(peer);
     }
     const onReset = event => queueMicrotask(() => {
         if (event.defaultPrevented) return;
