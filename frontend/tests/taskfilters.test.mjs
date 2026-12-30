@@ -36,3 +36,24 @@ test("user text stays inert in filters, managed names, and multiple blocker reas
     assert.match(row, /TASK-3[\s\S]*TASK-4/);
     assert.doesNotMatch(row, /<script>|Old label/);
 });
+
+test("only the task scope, layout, search, filters and creation stay in the toolbar", () => {
+    const html = controls(initialQuery(), {all: "All", done: "Done"});
+    const [toolbar, panel] = html.split('<section id="tk-filters"');
+    for (const token of ['id="tk-view"', 'data-layout="list"', 'data-layout="board"', 'id="tk-q"',
+        'data-tk="filters"', 'data-tk="create-toggle"']) assert.ok(toolbar.includes(token));
+    for (const token of ['id="tk-sort"', 'data-field="status"', 'data-tk="saved"', 'id="tk-project"']) {
+        assert.ok(!toolbar.includes(token));
+        assert.ok(panel.includes(token));
+    }
+    assert.match(panel, /hidden>/);
+});
+
+test("a task title opens details and its date remains available alongside the relative deadline", () => {
+    const row = taskRow.render({task_ref: "TASK-19", title: "Final <check>", assignee_name: "A & B",
+        due_date: "2026-12-30", priority: "medium", status: "to_do"}, {today: "2026-12-30"});
+    assert.match(row, /<button [^>]*data-tk="open"[^>]*>Final &lt;check&gt;<\/button>/);
+    assert.match(row, /A &amp; B/);
+    assert.match(row, /datetime="2026-12-30"[^>]*>Today · Dec 30<\/time>/);
+    assert.match(row, /aria-label="Start timer · TASK-19"/);
+});

@@ -21,6 +21,7 @@ import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {bindTaskFiles} from "./taskfiles.mjs";
 import {taskActivity, timestamp} from "./taskactivity.mjs";
+import {taskDue} from "../taskdue.mjs";
 import {apiman, postPrivate} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -142,9 +143,10 @@ async function _loadList(root, paging=false, firstPage) {
         _loadList(root);
     });
     const nav = pager(response), asBoard = view.layout == "board";
+    const rowContext = {loggedSeconds: response.logged_seconds, today: localDate()};
     const scroll = list.querySelector(".tk-board")?.scrollLeft;
     list.innerHTML = nav + (asBoard && response.rows.length ? board(response.rows, STATUS_LABELS, view.edit) : response.rows.length ?
-        response.rows.map(row => taskRow.render(row, {loggedSeconds: response.logged_seconds})).join("") :
+        response.rows.map(row => taskRow.render(row, rowContext)).join("") :
         `<div class="tr-empty">${Object.keys(params.filters).length ?
             trUI("No tasks match these filters.") : trUI("No tasks yet")}</div>`) +
         (response.total > response.page_size ? nav : "");
@@ -405,40 +407,49 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
     const blockers = (detail.blockers || []).filter(blocker => !blocker.resolved_at);
     const blocks = (detail.blocks || []).filter(link => !link.resolved_at);
     const fact = (label, value) => `<div><dt class="xs t3">${label}</dt><dd>${states.esc(value)}</dd></div>`;
+    const due = taskDue(task);
     drawer.innerHTML = `
-        <div class="tk-drawer-head">
-            <div class="grow">
-                <div class="mono tk-ref">${states.esc(ref)}</div>
-                <h2>${states.esc(task.title)}</h2>
-            </div>
-            <button class="btn sm" data-tk="close">${trUI("Close drawer")}</button>
-        </div>
+        <header class="tk-drawer-head">
+            <span class="mono tk-ref">${states.esc(ref)}</span>
+            <button type="button" class="tk-close" data-tk="close" aria-label="${trUI("Close drawer")}" title="${trUI("Close drawer")}">
+                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2">
+                    <path d="m6 6 12 12M6 18 18 6"/>
+                </svg>
+            </button>
+            <h2>${states.esc(task.title)}</h2>
+        </header>
         <div id="tk-editor" hidden></div>
         <div id="tk-main">
-            <dl class="tk-facts sm">
-                ${fact(trUI("Assignee"), task.assignee_name || (task.assignee_person_id ? trUI("Unknown") : trUI("Unassigned")))}
-                ${fact(trUI("Reporter"), task.created_by_name || trUI("Unknown"))}
-                ${fact(trUI("Priority"), _priorityLabel(task.priority))}
-                ${fact(trUI("Due date"), task.due_date || trUI("Not set"))}
-                ${task.project_name || task.project ? fact(trUI("Project"), task.project_name || task.project) : ""}
-                ${task.estimate_minutes != null ? fact(trUI("Estimate (minutes)"), task.estimate_minutes) : ""}
-            </dl>
-            <details class="xs t2"><summary>${trUI("Dates")}</summary>
-                <div>${trUI("Created")} · ${timestamp(task.created_at)}</div>
-                <div>${trUI("Last updated")} · ${timestamp(task.updated_at)}</div>
-            </details>
-            <div class="tk-drawer-actions">
-                <label class="tw-field grow">${trUI("Status")}<select class="inp" aria-label="${trUI("Status")}" aria-describedby="tk-status-hint"
+            ${task.description ? `<p class="tk-description tk-text t2">${states.esc(task.description)}</p>` : ""}
+            <div class="tk-progress">
+                <label class="tw-field"><span>${trUI("Status")}</span><select class="inp" aria-describedby="tk-status-hint"
                     data-tk="status" ${editable && !blockers.length ? "" : "disabled"}>
                     ${task.status == "blocked" ? `<option value="blocked" selected disabled>${trUI("Blocked")}</option>` : ""}
                     ${_statusOptions(task.status)}
                 </select></label>
-                ${editable ? `<button class="btn sm" data-tk="edit">${trUI("Edit")}</button>` : ""}
-                ${assignable ? `<button class="btn sm" data-tk="reassign">${trUI("Reassign")}</button>` : ""}
+                <dl class="tk-owner">
+                    ${fact(trUI("Assignee"), task.assignee_name || (task.assignee_person_id ? trUI("Unknown") : trUI("Unassigned")))}
+                </dl>
+                <p id="tk-status-hint" class="xs t2">${blockers.length ? trUI("Clear all blockers before changing status.") :
+                    task.status == "blocked" ? trUI("Choose the next status to continue.") :
+                    trUI("Done completes the task. Change its status to reopen it.")}</p>
+                <details class="tk-time"><summary>${trUI("Time on this task —")} <span class="mono">${locale.formatDuration(detail.logged_seconds)}</span></summary>
+                    ${_timeLog(detail.time_log)}
+                </details>
             </div>
-            <p id="tk-status-hint" class="xs t2">${blockers.length ? trUI("Clear all blockers before changing status.") :
-                task.status == "blocked" ? trUI("Choose the next status to continue.") :
-                trUI("Done completes the task. Change its status to reopen it.")}</p>
+            <div class="tk-drawer-actions">
+                <button class="btn pri" data-tk="timer">${trUI("Start timer")}</button>
+                <button class="btn" data-tk="comment-btn">${trUI("Comment")}</button>
+                <button class="btn" data-tk="actions" aria-expanded="false" aria-controls="tk-actions">
+                    ${trUI("Actions")}<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="m5 8 5 5 5-5"/></svg>
+                </button>
+                <div id="tk-actions" role="group" aria-label="${trUI("Actions")}" hidden>
+                    ${editable ? `<button data-tk="edit">${trUI("Edit")}</button>` : ""}
+                    <button data-tk="watch">${watching ? trUI("Unwatch") : trUI("Watch")}</button>
+                    ${assignable ? `<button data-tk="reassign">${trUI("Reassign")}</button>` : ""}
+                    ${caps.includes("task.create") ? `<button data-tk="subtask-toggle">${trUI("Add subtask")}</button>` : ""}
+                </div>
+            </div>
             ${_blockPanel(blockers, editable)}
             ${blocks.length ? `<div class="tk-block-panel">
                 <div class="up">${trUI("Blocking")} · ${blocks.length}</div>
@@ -447,23 +458,24 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
                     <button class="btn sm" data-blocked-task="${states.esc(task.task_ref)}">${trUI("Open")}</button>
                 </div>`).join("")}
             </div>` : ""}
-            <div class="tk-drawer-actions">
-                <button class="btn pri sm" data-tk="timer">${trUI("Start timer")}</button>
-                <button class="btn sm" data-tk="comment-btn">${trUI("Comment")}</button>
-                <button class="btn sm" data-tk="watch">${watching ? trUI("Unwatch") : trUI("Watch")}</button>
-                ${caps.includes("task.create") ? `<button class="btn sm" data-tk="subtask-toggle">${trUI("+ Subtask")}</button>` : ""}
-            </div>
+            <dl class="tk-facts">
+                ${fact(trUI("Due date"), due.date || due.label)}
+                ${fact(trUI("Priority"), _priorityLabel(task.priority))}
+                ${task.project_name || task.project ? fact(trUI("Project"), task.project_name || task.project) : ""}
+                ${fact(trUI("Reporter"), task.created_by_name || trUI("Unknown"))}
+                ${task.estimate_minutes != null ? fact(trUI("Estimate (minutes)"), task.estimate_minutes) : ""}
+            </dl>
+            <details class="tk-drawer-section t2"><summary>${trUI("Dates")}</summary>
+                <div>${trUI("Created")} · ${timestamp(task.created_at)}</div>
+                <div>${trUI("Last updated")} · ${timestamp(task.updated_at)}</div>
+            </details>
             ${editable ? `<details class="sm t2"><summary>${trUI("Block this task on another")}</summary>
                 <form class="tk-form" id="tk-block-form">
                     <label class="tw-field">${trUI("Blocking task ID")}<input required class="inp" name="blocker" id="tk-blocker" placeholder="${trUI("TASK- that blocks this one")}"></label>
                     <label class="tw-field">${trUI("Reason")}<input required class="inp" name="reason" id="tk-block-reason"></label>
                     <button class="btn sm" data-tk="block">${trUI("Block")}</button>
                 </form></details>` : ""}
-            ${task.description ? `<p class="tk-text t2 sm">${states.esc(task.description)}</p>` : ""}
             <div class="tk-drawer-section" id="tk-files"></div>
-            <details class="tk-drawer-section sm"><summary>${trUI("Time on this task —")} <span class="mono">${locale.formatDuration(detail.logged_seconds)}</span></summary>
-                ${_timeLog(detail.time_log)}
-            </details>
             <details class="tk-drawer-section sm" id="tk-subtasks"><summary>${trUI("Subtasks")} · ${subtasks.length}</summary>
                 ${subtasks.map(sub => `<div class="row"><span class="mono sm">${states.esc(sub.task_ref)}</span>
                     <span class="grow sm">${states.esc(sub.title)}</span>
@@ -518,8 +530,29 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
     on("close", close);
     on("timer", () => _bindTimer(ref));
     on("comment-btn", () => drawer.querySelector("#tk-comment").focus());
+    // An inline disclosure keeps actions in the tab order even in very short drawers.
+    const trigger = action("actions"), secondary = drawer.querySelector("#tk-actions");
+    const expandActions = open => {
+        secondary.hidden = !open;
+        trigger.setAttribute("aria-expanded", String(open));
+    };
+    on("actions", () => expandActions(secondary.hidden));
+    trigger.parentElement.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || secondary.hidden) return;
+        event.preventDefault();
+        expandActions(false);
+        trigger.focus();
+    });
+    trigger.parentElement.addEventListener("focusout", event => {
+        if (event.relatedTarget && event.relatedTarget !== trigger && !secondary.contains(event.relatedTarget))
+            expandActions(false);
+    });
+    secondary.addEventListener("click", event => {
+        if (event.target.closest("button")) expandActions(false);
+    }, true);
     on("watch", () => save("watch", {task_ref: ref, watch: !watching},
-        {dismiss: watching && view.filter?.view == "watching", focus: '[data-tk="watch"]'}));
+        {dismiss: watching && view.filter?.view == "watching", focus: '[data-tk="actions"]',
+            message: watching ? trUI("Stopped watching") : trUI("Watching")}));
     on("subtask-toggle", () => {
         drawer.querySelector("#tk-subtasks").open = true;
         drawer.querySelector("#tk-subtask-title").focus();
@@ -540,7 +573,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
         if (title) save("subtask", {parent_task_ref: ref, title}, {message: trUI("Subtask added."), focus: "#tk-subtasks summary"});
     });
 
-    function editor(opener, html) {
+    function editor(html) {
         const panel = drawer.querySelector("#tk-editor"), main = drawer.querySelector("#tk-main");
         main.hidden = true;
         panel.innerHTML = html;
@@ -550,13 +583,13 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
             panel.replaceChildren();
             panel.hidden = true;
             main.hidden = false;
-            action(opener).focus();
+            trigger.focus();
         });
         return panel.querySelector("form");
     }
 
     on("edit", () => {
-        const form = editor("edit", _editTask(detail));
+        const form = editor(_editTask(detail));
         const initial = new FormData(form);
         form.elements.title.focus();
         submit(form, () => {
@@ -571,11 +604,11 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
                 changes[name] = name == "estimate_minutes" && value ? Number(value) : value.trim() || null;
             }
             if (!Object.keys(changes).length) return action("cancel").click();
-            save("update", {task_ref: ref, changes}, {message: trUI("Task updated."), focus: '[data-tk="edit"]'});
+            save("update", {task_ref: ref, changes}, {message: trUI("Task updated."), focus: '[data-tk="actions"]'});
         });
     });
     on("reassign", async () => {
-        const form = editor("reassign", _transferTask());
+        const form = editor(_transferTask());
         const select = form.elements.assignee_person_id;
         action("cancel").focus();
         const response = await _rest("assignees", {task_ref: ref});
@@ -592,7 +625,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
         submit(form, () => {
             const name = select.selectedOptions[0].text;
             save("assign", {task_ref: ref, assignee_person_id: select.value},
-                {message: trUI`${ref} assigned to ${name}.`, transferred: true, focus: '[data-tk="reassign"]'});
+                {message: trUI`${ref} assigned to ${name}.`, transferred: true, focus: '[data-tk="actions"]'});
         });
     });
 

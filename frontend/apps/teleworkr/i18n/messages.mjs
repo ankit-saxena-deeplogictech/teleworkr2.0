@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Add subtask": ["उपकार्य जोड़ें","サブタスクを追加"],
+    "Stopped watching": ["निगरानी बंद की गई","ウォッチを解除しました"],
     "End break": ["विराम समाप्त करें","休憩を終了"],
     "Break ended. Clock in to start tracking time.": ["विराम समाप्त हुआ। समय दर्ज करने के लिए काम शुरू करें।","休憩を終了しました。時間を記録するには出勤してください。"],
     "My day": ["मेरा दिन","今日の予定"],

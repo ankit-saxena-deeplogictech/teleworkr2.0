@@ -4,6 +4,7 @@
  */
 import {trUI} from "../messages.mjs";
 import {localDate} from "../timezone.mjs";
+import {taskDue} from "../taskdue.mjs";
 import {states} from "../states.mjs";
 import {taskRow} from "../../components/task-row/task-row.mjs";
 
@@ -13,7 +14,7 @@ const lanes = ["to_do", "in_progress", "in_review", "blocked", "done"];
 function card(row, labels, edit, today) {
     const ref = esc(row.task_ref), project = row.project_name || row.project;
     const blocked = row.status == "blocked";
-    const late = row.due_date && today > row.due_date && !blocked && row.status != "done";
+    const due = taskDue(row, today);
     const move = !edit ? "" : blocked ?
         `<button class="btn sm" data-review-blocks>${trUI("Review blockers")}</button>` :
         `<select class="inp" data-move aria-label="${esc(trUI`Move ${row.task_ref}`)}">
@@ -30,7 +31,8 @@ function card(row, labels, edit, today) {
             <span class="tk-title">${esc(row.title)}</span>
             <span class="t2 sm">${esc(row.assignee_name || trUI("Unassigned"))}</span>
             ${project ? `<span class="t3 sm">${esc(project)}</span>` : ""}
-            ${row.due_date ? `<span class="tk-due${late ? " late" : ""}">${trUI`due ${esc(row.due_date)}`}</span>` : ""}
+            <span class="tk-due${due.overdue ? " late" : ""}" title="${esc(due.date)}">${esc(due.label)}${
+                due.date && due.label !== due.short ? ` · ${esc(due.short)}` : ""}</span>
             ${(row.blocked_on || []).map(link => `<span class="tk-blocked">${esc(link.blocker)} · ${esc(link.reason)}</span>`).join("")}
         </button>
         ${move}

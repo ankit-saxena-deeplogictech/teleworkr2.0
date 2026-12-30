@@ -11,7 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
-import {localDate} from "../../js/timezone.mjs";
+import {taskDue} from "../../js/taskdue.mjs";
 import {trUI} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
@@ -31,29 +31,36 @@ const STATUS_LABELS = {to_do: trUI("To do"), in_progress: trUI("In progress"), i
  */
 function render(row, context={}) {
     const logged = context.loggedSeconds?.[row.task_ref] || 0;
-    const overdue = row.due_date && row.due_date < localDate() &&
-        !["done", "blocked"].includes(row.status);
-    return `<div class="tk-row" data-task="${_esc(row.task_ref)}">
-        <span class="tk-status s-${_esc(row.status)}"></span>
-        <div class="grow">
-            <div class="tk-row-top">
-                <span class="mono tk-ref">${_esc(row.task_ref)}</span>
-                <span class="tk-status-chip s-${_esc(row.status)}">${_esc(STATUS_LABELS[row.status] || row.status)}</span>
-                <span class="tk-priority p-${_esc(row.priority)}">${_esc(priorityLabel(row.priority))}</span>
-                ${overdue ? `<span class="tk-due late">${trUI`due ${_esc(row.due_date)}`}</span>` :
-                    row.due_date ? `<span class="tk-due">${trUI`due ${_esc(row.due_date)}`}</span>` : ""}
+    const ref = _esc(row.task_ref), project = row.project_name || row.project;
+    const due = taskDue(row, context.today);
+    const deadline = due.date ? `<time datetime="${_esc(row.due_date)}" title="${_esc(due.date)}"
+        class="tk-due${due.overdue ? " late" : ""}" aria-label="${_esc(due.label)} · ${_esc(due.date)}">${_esc(due.label)}${
+            due.label === due.short ? "" : ` · ${_esc(due.short)}`}</time>` : `<span class="tk-due">${due.label}</span>`;
+    return `<article class="tk-row" data-task="${ref}">
+        <div class="tk-row-main">
+            <button class="tk-title" data-tk="open" data-task="${ref}">${_esc(row.title)}</button>
+            <div class="tk-meta">
+                <span>${_esc(row.assignee_name || trUI("Unassigned"))}</span>${deadline}
             </div>
-            <div class="tk-title">${_esc(row.title)}</div>
-            <div class="tk-meta t3 sm">${row.assignee_name ? `${_esc(row.assignee_name)} · ` : ""}${
-                logged ? trUI`${_hm(logged)} logged` : trUI("no time logged")}${
-                row.project_name || row.project ? ` · ${_esc(row.project_name || row.project)}` : ""}</div>
             ${(row.blocked_on || []).map(link => `<div class="tk-blocked">
                 ${trUI("Blocked on")} <span class="mono">${_esc(link.blocker)}</span> — ${_esc(link.reason)} ·
                 ${_esc(_ago(link.since))}</div>`).join("")}
         </div>
-        <button class="btn sm" data-tk="timer" data-task="${_esc(row.task_ref)}">${trUI("Start timer")}</button>
-        <button class="btn pri sm" data-tk="open" data-task="${_esc(row.task_ref)}">${trUI("Open")}</button>
-    </div>`;
+        <div class="tk-row-info">
+            <span class="tk-status-chip s-${_esc(row.status)}">${_esc(STATUS_LABELS[row.status] || row.status)}</span>
+            <span class="mono tk-ref">${ref}</span>
+            <span class="tk-priority p-${_esc(row.priority)}">${_esc(priorityLabel(row.priority))}</span>
+            ${project ? `<span>${_esc(project)}</span>` : ""}
+            ${logged ? `<span>${trUI`${_hm(logged)} logged`}</span>` : ""}
+        </div>
+        <button class="tk-timer" data-tk="timer" data-task="${ref}"
+            aria-label="${trUI("Start timer")} · ${ref}" title="${trUI("Start timer")}">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                <circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m6 2 2-2m-8 8 3-3"/>
+            </svg>
+            <span>${trUI("Start timer")}</span>
+        </button>
+    </article>`;
 }
 
 /** Wires a rendered list. @param {object} handlers {open, timer} */
