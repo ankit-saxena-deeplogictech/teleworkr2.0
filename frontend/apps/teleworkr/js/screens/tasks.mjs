@@ -26,6 +26,7 @@ import {states} from "../states.mjs";
 import {taskRow} from "../../components/task-row/task-row.mjs";
 import {bindSavedViews} from "./taskviews.mjs";
 import {renderProjects} from "./taskprojects.mjs";
+import {taskSubmitter} from "./taskcreate.mjs";
 import {initialQuery, listRequest, controls, bindControls, refreshChoices, pager} from "./taskfilters.mjs";
 
 const API_TASKS = "tasks", API_CLOCK = "clock";
@@ -160,6 +161,8 @@ async function _loadList(root, paging=false, firstPage) {
 }
 
 function _bindCreation(form, view) {
+    const submit = taskSubmitter(request => form.isConnected ?
+        apiman.rest(`${APP_CONSTANTS.API_PATH}/v1/tasks`, "POST", {..._me(), ...request}, true) : null);
     const find = id => form.querySelector("#tk-c-" + id);
     const toggle = view.root.querySelector('[data-tk="create-toggle"]');
     const more = form.querySelector('[data-tk="more"]');
@@ -209,13 +212,14 @@ function _bindCreation(form, view) {
         const selected = assignee.value, name = assignee.selectedOptions[0].text;
         button.disabled = true;
         form.inert = true;
-        const created = await _rest("create", {title: title.value.trim(),
+        const created = await submit({title: title.value.trim(),
             ...(selected ? {assignee_person_id: selected} : {}), project_id: project.value || null,
             description: find("description").value.trim() || null, priority: find("priority").value,
             due_date: find("due").value || null});
         form.inert = false;
         button.disabled = false;
-        if (!created || !form.isConnected) return;
+        if (!form.isConnected) return;
+        if (!created?.result) return states.toast({message: created?.reason || trUI("The service did not respond."), ms: 8000});
         const ref = created.task.task_ref;
         states.toast({message: selected ? trUI`${ref} assigned to ${name}.` : trUI`${ref} created.`});
         form.reset();

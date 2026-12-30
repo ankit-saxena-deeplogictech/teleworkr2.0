@@ -1,5 +1,11 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Check the task request fields.": ["कार्य अनुरोध के फ़ील्ड जाँचें।","タスクの入力内容を確認してください。"],
+    "Permission denied. You cannot access this task.": ["आपको इस कार्य तक पहुँचने की अनुमति नहीं है।","このタスクにアクセスする権限がありません。"],
+    "due_date must be a valid calendar date (YYYY-MM-DD).": ["नियत तारीख सही होनी चाहिए (YYYY-MM-DD)।","期限には有効な日付を入力してください（YYYY-MM-DD）。"],
+    "The task service is unavailable. Try again.": ["कार्य सेवा उपलब्ध नहीं है। फिर से कोशिश करें।","タスクサービスを利用できません。もう一度お試しください。"],
+    "A different task used this request key.": ["इस अनुरोध कुंजी का उपयोग किसी अन्य कार्य के लिए हो चुका है।","このリクエストキーは別のタスクで使用されています。"],
+    "The original task is no longer available.": ["मूल कार्य अब उपलब्ध नहीं है।","元のタスクは利用できなくなりました。"],
     "Saved views": ["सहेजे गए व्यू","保存済みビュー"],
     "No saved views yet.": ["अभी कोई व्यू नहीं सहेजा गया है।","保存済みのビューはありません。"],
     "Private view name": ["निजी व्यू का नाम","個人用ビューの名前"],
