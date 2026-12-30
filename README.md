@@ -18,6 +18,10 @@ backend/apps/teleworkr     Backend app - APIs, libs, conf, DB schema, plugins
 frontend/apps/teleworkr    Frontend app - views, components, i18n, conf, assets
 ```
 
+Production
+==========
+Follow the [ClamAV and identity provider deployment guide](backend/apps/teleworkr/ops/PRODUCTION.md) for scanner configuration, credential requirements, backend startup and live acceptance checks.
+
 Login
 =====
 Uses Tekmonks Unified Login. Configure `tkmlogin_api` in `backend/apps/teleworkr/conf/teleworkr.json`.

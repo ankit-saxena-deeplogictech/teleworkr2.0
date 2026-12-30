@@ -6,7 +6,8 @@ Open a task in Tasks or Calendar. Choose **Attach file**, select a supported fil
 
 | Setting | Behavior |
 | --- | --- |
-| Default upload policy | UTF-8 plain text notes with a single `.txt` extension. Reject empty notes, binary control characters, active markup and suspicious file signatures. This path validates text locally without an antivirus verdict. |
+| Development with no scanner | UTF-8 plain text notes with a single `.txt` extension. Reject empty notes, binary control characters, active markup and suspicious file signatures. This path validates text locally without an antivirus verdict. |
+| Production | `NODE_ENV=production` or `TELEWORKR_REQUIRE_CLAMD=1` requires the local scanner for every file, including text. Missing, invalid or more than 72-hour-old active definitions block uploads. See [production setup and checks](ops/PRODUCTION.md). |
 | With a scanner | Add PDF, PNG, JPG and JPEG. The server checks filename and format signatures, then submits **every** upload, including text, to the configured scanner. Format checks do not parse every field in complex documents. |
 | Filename | Up to 128 characters including a single extension. Begin with a letter or number. Use letters, numbers, combining marks, spaces, parentheses, underscores or hyphens in the base name. |
 | Size and volume | 2 MiB per file, 20 files per task and 100 MiB of original file bytes per organization. Allow for encoding, backups and database overhead when planning disk capacity. |
@@ -14,7 +15,7 @@ Open a task in Tasks or Calendar. Choose **Attach file**, select a supported fil
 
 Set `TELEWORKR_CLAMD_SOCKET` to the absolute path of a trusted local ClamAV daemon socket accessible to the backend service account. The equivalent server configuration is `task_files.clamd_socket`. Set the stream size limit to cover the maximum file size, keep definitions current and test the daemon under the backend account. Check the [ClamAV protocol reference](https://docs.clamav.net/manual/Usage/ClamdProtocol.html) and [OWASP file upload guidance](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html) when reviewing the deployment.
 
-The server keeps unverified bytes in memory. A scanner rejection, timeout, disconnect or unrecognized response prevents insertion. Only a complete clean result can pass a configured scanner. An outage never falls back to the text-only policy. There is no persistent quarantine directory or public file path. Bad submissions leave no file or task activity.
+The application keeps unverified bytes in memory. ClamAV can use private scratch space during inspection. A scanner rejection, timeout, disconnect or unrecognized response prevents insertion. Only a complete clean result can pass a configured scanner. An outage never falls back to the text-only policy. There is no persistent quarantine directory or public file path. Bad submissions leave no file or task activity.
 
 Use HTTPS, disable framework response debug logging, and exclude request and response bodies from proxy logs. Limit request sizes and rates at the proxy. The service receives JSON with base64 data. Allow up to 3 MiB of uncompressed request body for a 2 MiB file and reject unexpected compression at the edge. Review all workers together so they apply the same scanner policy.
 
@@ -34,7 +35,7 @@ For a local database with no configured key, the first upload creates a binary k
 
 ## Staging checks
 
-1. Run the `taskfiles`, `data`, `disclosure` and `sessionbinding` test selectors against a disposable database. The automated scanner test uses simulated daemon responses.
+1. Run the `taskfiles`, `data`, `disclosure` and `sessionbinding` test selectors against a disposable database. The `taskfiles` selector simulates daemon responses. Run `tests/run-clamd.cjs` for the real daemon with an isolated harmless test signature. The [production checks](ops/PRODUCTION.md) also exercise downloads and session revocation over HTTPS with a real scanner.
 2. With the real scanner, upload an approved clean sample of each allowed type. Compare bytes after downloading, then test rejection and a scanner outage with approved test data. Check that neither case creates an attachment or activity.
 3. Remove membership, revoke a session and retry previously authorized downloads. Check that a legal hold prevents both removal and task deletion. Release the hold and verify deferred erasure.
 4. Restore a database backup with its original key in isolation and verify the recovered files. Check for orphan rows with the following query. Expect an empty result.

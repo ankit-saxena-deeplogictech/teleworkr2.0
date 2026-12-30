@@ -20,13 +20,13 @@ The registry checks the signed session ID, organization, current person and sess
 
 The configured Tekmonks Unified Login `tkmlogin_api` validates sign-in assertions. It supplies no revocation URL in this repository. Use an authorized server-side bridge that maps Teleworkr organization and person IDs to provider accounts. The bridge must confirm only after it has ended all upstream sessions for the mapped account. Disable upstream sign-in separately when suspending a person.
 
-Set the following environment variables on **every** backend worker. Keep credentials in deployment secrets, separate from browser configuration. Configuration targets one organization per deployment. Other organizations retain workspace controls and show that provider revocation is unconfigured.
+Use the [production setup and checks](ops/PRODUCTION.md) to validate the deployment settings. Set the following environment variables on **every** backend worker. Keep credentials in deployment secrets, separate from browser configuration. Configuration targets one organization per deployment. Other organizations retain workspace controls and show that provider revocation is unconfigured.
 
 | Variable | Purpose |
 | --- | --- |
 | `TELEWORKR_IDP_ORG` | Exact workspace organization ID for the bridge |
 | `TELEWORKR_IDP_REVOKE_URL` | Dedicated HTTPS endpoint with no embedded credentials, query parameters or fragment |
-| `TELEWORKR_IDP_REVOKE_TOKEN` | Outbound bearer credential for the revocation endpoint |
+| `TELEWORKR_IDP_REVOKE_TOKEN` | Outbound bearer credential for the revocation endpoint, separate from the inbound secret and attachment key |
 | `TELEWORKR_IDP_EVENTS_TOKEN` | Distinct inbound bearer secret of at least 32 characters for revocation events |
 
 The app sends this JSON by POST with the configured bearer credential and an `Idempotency-Key` equal to the event ID.
@@ -60,4 +60,4 @@ Supported actions are `suspend`, `revoke` and `end`. Events outside the five-min
 3. Confirm the provider actually rejects the previous upstream session and that a fresh login requires the expected authentication. Exercise a provider timeout, retry with the same ID and verify exactly one upstream operation. Send a provider suspension while the user is already signed in.
 4. Transfer unfinished work, restore after reviewing grants, sign in again and verify the transfer and original reporter. Review `identity_event` delivery state and the audit trail. Do not log bearer tokens or provider assertions.
 
-The `sessionbinding` and `identityaccess` backend test selectors use the application registry and isolated test doubles for the login verifier and revocation endpoint. They never exercise live provider credentials.
+The `sessionbinding` and `identityaccess` backend test selectors use the application registry and isolated test doubles for the login verifier and revocation endpoint. The `identitybridge` selector exercises a loopback HTTPS provider with temporary certificates, including sign-in, failure and retry, multi-session revocation, restoration and inbound events. None of these tests use live provider credentials. Complete the dedicated-account checks on the deployed provider before signing off.
