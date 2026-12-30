@@ -1,5 +1,5 @@
 /** E3 — render the calendar's leave-adjusted epoch-minute spans on the viewer's local day. */
-import {trUI} from "../messages.mjs";
+import {trUI, uiLanguage} from "../messages.mjs";
 import {states} from "../states.mjs";
 import {userZone, localTime, localClock, localEpoch, dayStart, shiftDate} from "../timezone.mjs";
 
@@ -55,7 +55,26 @@ function detail(person) {
         (person.unavailable_half == "am" ? trUI("Morning") : trUI("Afternoon"))].filter(Boolean).join(" · ");
 }
 
-export function timeline(board, date, names, zone=userZone()) {
+// E3 uses one ordered projection for both the overlap chart and the daily roster.
+export function roleGroups(roster) {
+    const labels = {admin: trUI("Org Admin"), hr: trUI("HR"), lead: trUI("Team Lead"),
+        employee: trUI("Employee"), guest: trUI("Guest / Contractor")};
+    const groups = Object.keys(labels).map(role => ({role, label: labels[role], people: []}));
+    const byRole = new Map(groups.map(group => [group.role, group.people]));
+    const collator = new Intl.Collator(uiLanguage, {sensitivity: "base", numeric: true});
+    const name = p => p.display_name?.trim() || p.person_id;
+    for (const person of roster) (byRole.get(person.role) || byRole.get("employee")).push(person);
+    for (const group of groups) group.people.sort((a,b) =>
+        collator.compare(name(a), name(b)) || a.person_id.localeCompare(b.person_id));
+    return groups.filter(group => group.people.length);
+}
+
+export const groupedRows = (groups, render) => groups.map(({role, label, people}) =>
+    `<section data-tm-role="${role}"><h3 class="tm-role">${states.esc(label)}</h3>${people.map(render).join("")}</section>`
+).join("");
+
+export function timeline(board, date, names, zone=userZone(), groups=roleGroups(board.per_person)) {
+    const facts = new Map(board.per_person.map(p => [p.person_id, p]));
     const {start, end, percent} = dayAxis(date, zone);
     const scheduled = board.per_person.filter(p => p.workday && p.span);
     const range = span => clockRange(span, date, zone);
@@ -88,8 +107,10 @@ export function timeline(board, date, names, zone=userZone()) {
                 ${ticks.join("")}<span style="left:100%">24</span>
             </div>
             <div class="tm-lanes">
-                ${board.per_person.map(p => row(names[p.person_id] || p.person_id,
-                    p.workday && p.span, detail(p))).join("")}
+                ${groupedRows(groups, person => {
+                    const p = facts.get(person.person_id) || person;
+                    return row(names[p.person_id] || p.person_id, p.workday && p.span, detail(p));
+                })}
                 ${row(trUI("All-hands"), board.span, `${trUI("Available")} ${available}/${board.per_person.length}${
                     board.span ? "" : " · " + trUI("No shared window on this date.")}`, true)}
                 <div class="tm-marker" aria-hidden="true"><i data-tm-now hidden></i></div>

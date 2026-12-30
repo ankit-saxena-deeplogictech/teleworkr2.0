@@ -14,6 +14,9 @@
 .tm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border-top: 1px solid var(--stroke);
     padding: 8px 2px; }
 .tm-row:first-of-type { border-top: none; }
+.tm-role { margin: 0; padding: 6px 9px; color: var(--t1); background: var(--raise);
+    border-radius: 5px; font-size: 12px; line-height: 1.4; font-weight: 650; }
+.tm-lanes [data-tm-role] + [data-tm-role] { margin-top: 4px; }
 .tm-chip { font-family: var(--f-data); font-size: 9px; letter-spacing: .06em; text-transform: uppercase;
     padding: 3px 8px; border-radius: 6px; flex: none; }
 .tm-row [data-clock-state] { min-width: 108px; text-align: center; }

@@ -29,7 +29,11 @@ exports.doService = async jsonReq => {
                 if (!Array.isArray(jsonReq.person_ids) || jsonReq.person_ids.some(id => typeof id != "string"))
                     return CONSTANTS.FALSE_RESULT;
                 const presence = await calendar.teamPresenceAsync(jsonReq.org, actor.person_id, jsonReq.person_ids, jsonReq.date);
-                if (jsonReq.op == "presence") return {...CONSTANTS.TRUE_RESULT, presence};
+                if (jsonReq.op == "presence") {
+                    const result = {...CONSTANTS.TRUE_RESULT, presence};
+                    if (jsonReq.team == 1) result.roster = await calendar.teamRosterAsync(jsonReq.org, actor.person_id, jsonReq.date);
+                    return result;
+                }
                 const board = await calendar.teamBoardAsync(jsonReq.org, jsonReq.person_ids, jsonReq.date);
                 return {...CONSTANTS.TRUE_RESULT, ...board, presence};
             }
@@ -45,7 +49,8 @@ exports.doService = async jsonReq => {
             }
             case "roster": {
                 // who is here — the E3 board and the overlap chip both need it
-                const roster = await spine.rosterAsOfAsync(jsonReq.org, jsonReq.date);
+                const roster = jsonReq.team == 1 ? await calendar.teamRosterAsync(jsonReq.org, actor.person_id, jsonReq.date) :
+                    await spine.rosterAsOfAsync(jsonReq.org, jsonReq.date);
                 return {...CONSTANTS.TRUE_RESULT, roster};
             }
             default: return CONSTANTS.FALSE_RESULT;

@@ -57,6 +57,7 @@ exports.runTestsAsync = async function(argv) {
         w = await _buildWorld();
         await _testFacts(w);
         await _testBoard(w);
+        await _testTeamRoster(w);
         await _testWeekTarget(w);
         await _testCancellationUnwinds(w);
         await _testAPI(w);
@@ -67,6 +68,33 @@ exports.runTestsAsync = async function(argv) {
         LOG.console(`\nLeave calendar tests: ${passed} passed, ${failed} failed.\n`);
         return failed == 0;
     }
+}
+
+async function _testTeamRoster(w) {
+    const request = {id: w.aliceEmail, org: w.org_id, op: "roster", date: "2026-09-15"};
+    const ordinary = await calendarapi.doService(request);
+    _check("other roster pickers retain their original fields", ordinary.result &&
+        ordinary.roster.every(row => !("role" in row) && "jurisdiction" in row));
+    const team = extra => calendarapi.doService({...request, team: "1", ...extra});
+    const guest = await permissions.assignRoleAsync(w.org_id, w.erin, "guest",
+        {valid_from: "2026-01-01", granted_by: "system"});
+    const result = await team();
+    const roles = Object.fromEntries(result.roster.map(row => [row.person_id, row.role]));
+    _check("E3 returns one display role per person and no permission data", result.roster.length == 5 &&
+        result.roster.every(row => Object.keys(row).sort().join() == "display_name,person_id,role") &&
+        roles[w.alice] == "employee" && roles[w.bob] == "lead" && roles[w.carol] == "hr" &&
+        roles[w.dave] == "admin" && roles[w.erin] == "guest");
+    await permissions.assignRoleAsync(w.org_id, w.bob, "hr",
+        {valid_from: "2026-09-16", valid_to: "2026-09-17", granted_by: "system"});
+    const roleOn = async date => (await team({op: "presence", date, person_ids: [w.bob]}))
+        .roster.find(p => p.person_id == w.bob).role;
+    _check("higher role starts and expires at the selected day boundaries",
+        await roleOn("2026-09-15") == "lead" && await roleOn("2026-09-16") == "hr" &&
+        await roleOn("2026-09-17") == "lead");
+    await permissions.revokeAsync(guest[0].grant_id);
+    _check("revoked roles disappear on refresh", (await team()).roster.find(p => p.person_id == w.erin).role == "employee");
+    _check("no cross-organisation roster or invalid date", !(await team({org: "another-org"})).result &&
+        !(await team({date: "2026-09-31"})).result);
 }
 
 /** Approved leave is the only fact; pending stays invisible. */

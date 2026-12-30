@@ -11,7 +11,7 @@ import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {revealResult} from "./findresult.mjs";
 
-import {timeline, updateNow, clockRange, utcProposal} from "./teamtimeline.mjs";
+import {timeline, roleGroups, groupedRows, updateNow, clockRange, utcProposal} from "./teamtimeline.mjs";
 import {userZone, localDate, localClock, shiftDate} from "../timezone.mjs";
 import {clientEventId} from "../clientevent.mjs";
 
@@ -27,17 +27,18 @@ export async function render(root, item) {
     await _view(item);
 }
 
-async function _view(item) {
+async function _view(item, refreshed) {
     const root = state.root;
     root.innerHTML = `<div class="page tm">${states.loading({rows: 6})}</div>`;
     const loading = root.firstElementChild;
 
-    const rosterResponse = await _rest("roster", {date: state.date});
+    const rosterResponse = refreshed || await _rest("roster", {date: state.date, team: 1});
     if (!loading.isConnected) return;
     if (!rosterResponse) return _error(root);
     const roster = rosterResponse.roster || [];
+    const groups = roleGroups(roster);
     const names = Object.fromEntries(roster.map(person => [person.person_id,
-        person.display_name || person.person_id]));
+        person.display_name?.trim() || person.person_id]));
     const query = {person_ids: roster.map(p => p.person_id), date: state.date};
     const boardResponse = await _rest("board", query);
     if (!loading.isConnected) return;
@@ -70,13 +71,13 @@ async function _view(item) {
                 boardResponse.off_day.length} off · ${boardResponse.undeclared.length} undeclared`}</p>
         </div>
 
-        ${timeline(boardResponse, state.date, names, zone)}
+        ${timeline(boardResponse, state.date, names, zone, groups)}
         <div class="tm-card" data-tm-actions hidden></div>
 
         <div class="tm-card">
             <div class="row wrap"><div class="up t3">${trUI("The day, by person")}</div>
                 <strong class="push sm" data-tm-count aria-live="polite"></strong></div>
-            ${roster.map(person => _personRow(person, boardResponse, names, zone)).join("")}
+            ${groupedRows(groups, person => _personRow(person, boardResponse, names, zone))}
         </div>
 
         ${boardResponse.zero_overlap_pairs.length ? `<div class="tm-card">
@@ -99,8 +100,13 @@ async function _view(item) {
         if (!board.isConnected || state.date != query.date) return;
         updateNow(board, query.date, zone);
         const request = ++poll;
-        const current = await _rest("presence", query);
-        if (board.isConnected && request == poll) _presence(board, current?.presence, query.date);
+        const current = await _rest("presence", {...query, team: 1});
+        if (!board.isConnected || request != poll) return;
+        // New hires, renames and role changes use the same refresh as presence.
+        // Defer rebuilding while a message or proposal is being composed.
+        if (current?.roster && !board.querySelector("[data-tm-form] form") &&
+            JSON.stringify(current.roster) != JSON.stringify(roster)) return _view(null, current);
+        _presence(board, current?.presence, query.date);
     });
     board.querySelector('[data-tm="refresh"]').onclick = () => _view();
     _presence(board, boardResponse.presence, query.date);

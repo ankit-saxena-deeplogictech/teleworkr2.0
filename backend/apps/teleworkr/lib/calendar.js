@@ -106,6 +106,44 @@ exports.teamBoardAsync = async function(org_id, person_ids, date) {
     return {...board, on_leave: fullDays};
 }
 
+const _requireTeamAccessAsync = async (org_id, actor_person_id, today) => {
+    const actor = await spine.employmentAsOfAsync(org_id, actor_person_id, today);
+    if (!["active","probation","notice"].includes(actor?.status)) throw new Error("Active employment is required to view this team.");
+};
+
+/** E3 display groups only. Never expose another member's grants or use a
+ * display group as authority. The ordinary picker roster remains unchanged. */
+exports.teamRosterAsync = async function(org_id, actor_person_id, date) {
+    if (typeof date != "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) != date)
+        throw new Error("Choose a valid team date.");
+    await _requireTeamAccessAsync(org_id, actor_person_id, new Date().toISOString().slice(0, 10));
+    const rows = await dblayer.getQueryOrThrow(
+        `SELECT DISTINCT e.person_id, p.display_name, e.contract_type, g.source_role
+        FROM employment e JOIN person p ON p.person_id=e.person_id
+        LEFT JOIN capability_grant g ON g.org_id=e.org_id AND g.person_id=e.person_id
+            AND g.effect='allow' AND g.revoked_at IS NULL AND g.source_role IN ('admin','hr','lead','employee','guest')
+            AND g.valid_from<=? AND (g.valid_to IS NULL OR g.valid_to>?)
+            AND NOT EXISTS (SELECT 1 FROM capability_grant d WHERE d.org_id=g.org_id AND d.person_id=g.person_id
+                AND d.capability=g.capability AND d.scope_type='org' AND d.effect='deny' AND d.revoked_at IS NULL
+                AND d.valid_from<=? AND (d.valid_to IS NULL OR d.valid_to>?))
+        WHERE e.org_id=? AND e.valid_from<=? AND (e.valid_to IS NULL OR e.valid_to>?)
+            AND e.status IN ('active','probation','notice') AND p.pseudonymised_at IS NULL
+        ORDER BY e.person_id`, [date, date, date, date, org_id, date, date]);
+    const members = new Map();
+    for (const {person_id, display_name, contract_type, source_role} of rows) {
+        if (!members.has(person_id)) members.set(person_id, {person_id, display_name, contract_type, roles: new Set()});
+        if (source_role) members.get(person_id).roles.add(source_role);
+    }
+    return [...members.values()].map(({person_id, display_name, contract_type, roles}) => {
+        // Imports may give contractors the employee bundle for baseline access.
+        const external = ["guest", "contractor"].includes(contract_type?.toLowerCase()) ||
+            (roles.has("guest") && !roles.has("employee"));
+        const role = ["admin", "hr", "lead"].find(key => roles.has(key)) || (external ? "guest" : "employee");
+        return {person_id, display_name, role};
+    });
+};
+
 /**
  * E3 only needs a clock state, never a colleague's time entries, notes or
  * reasons for taking a break. Match the dashboard's UTC day. Both ledgers
@@ -114,8 +152,7 @@ exports.teamBoardAsync = async function(org_id, person_ids, date) {
  */
 exports.teamPresenceAsync = async function(org_id, actor_person_id, person_ids, date) {
     const today = new Date().toISOString().slice(0, 10);
-    const actor = await spine.employmentAsOfAsync(org_id, actor_person_id, today);
-    if (!["active","probation","notice"].includes(actor?.status)) throw new Error("Active employment is required to view this team.");
+    await _requireTeamAccessAsync(org_id, actor_person_id, today);
     // Only show live presence on the viewer's current day. Clock entries retain their UTC ledger date.
     if (date != await profiletime.dateAsync(org_id, actor_person_id)) return null;
     if (!person_ids.length) return {};

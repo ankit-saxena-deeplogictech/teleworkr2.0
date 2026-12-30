@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {timeline, updateNow, utcProposal} from "../apps/teleworkr/js/screens/teamtimeline.mjs";
+import {timeline, roleGroups, groupedRows, updateNow, utcProposal} from "../apps/teleworkr/js/screens/teamtimeline.mjs";
 import {setUserZone} from "../apps/teleworkr/js/timezone.mjs";
 
 const date = "2026-12-24", start = Date.parse(date) / 60000;
@@ -82,4 +82,20 @@ test("E3 proposals preserve local input across midnight and reject ambiguous hou
     assert.deepEqual(utcProposal("2026-03-07", "22:00", "03:00", "America/New_York"), {from: "03:00", to: "07:00"});
     assert.equal(utcProposal("2026-11-01", "01:30", "03:00", "America/New_York"), null);
     assert.equal(utcProposal("2026-03-08", "02:30", "03:00", "America/New_York"), null);
+});
+
+test("E3 shares one alphabetical role order across the chart and person rows", () => {
+    const people = [["8","Zara","employee"], ["7","Alice","employee"], ["1","Vic","guest"],
+        ["6","Sol","lead"], ["2","Zoë","admin"], ["5","Ana","hr"], ["4","alice","employee"],
+        ["3","  álba","employee"]].map(([person_id,display_name,role]) => ({person_id,display_name,role}));
+    const groups = roleGroups(people);
+    assert.deepEqual(groups.map(group => group.label), ["Org Admin", "HR", "Team Lead", "Employee", "Guest / Contractor"]);
+    assert.deepEqual(groups.flatMap(group => group.people.map(p => p.person_id)), ["2","5","6","3","4","7","8","1"]);
+    const html = timeline({per_person: people}, date, {}, "UTC", groups);
+    const roster = groupedRows(groups, p => `<b>${p.person_id}</b>`);
+    const ids = markup => [...markup.matchAll(/<b>(\d+)<\/b>/g)].map(m => m[1]);
+    assert.deepEqual(ids(html), ids(roster));
+    assert.equal(ids(html).length, people.length);
+    assert.equal(roleGroups(people.slice(0, 1)).length, 1);
+    assert.deepEqual(roleGroups([]), []);
 });
