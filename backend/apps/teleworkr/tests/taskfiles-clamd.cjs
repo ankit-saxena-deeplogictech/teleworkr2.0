@@ -1,7 +1,8 @@
 /**
- * Opt-in TM-015 check. Start an isolated clamd with the harmless test marker,
- * then run node backend/apps/teleworkr/tests/taskfiles-clamd.cjs /path/to/test.sock
- * Use a dedicated test socket. The script does not install or edit signatures.
+ * Opt-in TM-015 check. Use run-clamd.cjs for an isolated rejection test.
+ * For an existing local scanner with current official definitions, use
+ * node backend/apps/teleworkr/tests/taskfiles-clamd.cjs --official /path/to/clamd.sock
+ * Official mode sends clean samples only and never changes daemon settings.
  * (C) 2026 TekMonks. All rights reserved.
  */
 const assert = require("node:assert/strict");
@@ -17,6 +18,7 @@ const monkshu = path.resolve(process.env.MONKSHU_ROOT || path.join(app, "../../.
 // jobs or other apps. Keep both the session cache and the key in this process.
 async function setup(directory, socket) {
     process.env.___TESTING_ = "1";
+    process.env.NODE_ENV = "test";
     process.env.TELEWORKR_CLAMD_SOCKET = socket;
     process.env.TELEWORKR_TASK_FILE_KEY = randomBytes(32).toString("hex");
     const {doService} = require(path.join(monkshu, "backend/server/server.js"));
@@ -44,7 +46,7 @@ async function setup(directory, socket) {
     return {doService, db};
 }
 
-async function exercise({doService, db}) {
+async function exercise({doService, db}, official) {
     const spine = require("../lib/spine.js");
     const sessions = require("../lib/sessions.js");
     const permissions = require("../lib/permissions.js");
@@ -92,11 +94,15 @@ async function exercise({doService, db}) {
         assert.ok(Buffer.from(received.data, "base64").equals(text));
         console.log("Signed upload and authorized download returned the original PNG and 2 MiB text bytes.");
 
-        const marker = Buffer.from("TeleworkrTestMarker2026", "utf8").toString("base64");
-        const rejected = await send("upload", {name: "fixture.txt", data: marker});
-        assert.equal(rejected.code, 200);
-        assert.equal(rejected.respObj.result, false, "Expected rejection by the isolated test signature.");
-        assert.equal(rejected.respObj.code, "unsafe_file");
+        if (!official) {
+            const marker = Buffer.from("TeleworkrTestMarker2026", "utf8").toString("base64");
+            const rejected = await send("upload", {name: "fixture.txt", data: marker});
+            assert.equal(rejected.code, 200);
+            assert.equal(rejected.respObj.result, false, "Expected rejection by the isolated test signature.");
+            assert.equal(rejected.respObj.code, "unsafe_file");
+            console.log("The isolated scanner rejected the harmless marker.");
+        }
+        // Simulate an outage in this process only. The target daemon keeps running.
         const socket = process.env.TELEWORKR_CLAMD_SOCKET;
         try {
             process.env.TELEWORKR_CLAMD_SOCKET = path.join(TELEWORKR_CONSTANTS.DBDIR, "absent.sock");
@@ -109,7 +115,7 @@ async function exercise({doService, db}) {
             saved.map(file_id => ({file_id, verification: "clamd"})));
         const [event] = await db.getQueryOrThrow("SELECT COUNT(*) AS n FROM task_event WHERE action='task.file_added'");
         assert.equal(event.n, 2);
-        console.log("The scanner rejected the harmless marker. Neither rejection nor an outage created a file or activity.");
+        console.log("The scanner outage blocked uploads. Only verified files and their activity were saved.");
 
         await sessions.signOutSessionAsync({...actor, session_id});
         assert.equal((await send("download", {file_id, ticket})).code, 403);
@@ -119,16 +125,34 @@ async function exercise({doService, db}) {
     } finally {manager.releaseToken(token);}
 }
 
-async function main(socket) {
+async function runAsync(socket, official=false) {
     if (!socket || !path.isAbsolute(socket) || !fs.statSync(socket).isSocket())
-        throw new Error("Pass the absolute path to the dedicated clamd test socket.");
+        throw new Error("Pass the absolute path to a local clamd socket.");
+    if (official) {
+        const {engine, revision, updated_at} = await require("../lib/clamd.js").versionAsync(socket);
+        assert.ok(revision > 0 && Number.isFinite(updated_at), "Expected dated official signatures.");
+        console.log(`ClamAV ${engine} reports signature revision ${revision} dated ${new Date(updated_at).toISOString()}.`);
+    }
+    // The disposable fixture has no official revision. Official mode verifies
+    // the daemon at each upload as well as once before creating the test DB.
+    process.env.TELEWORKR_REQUIRE_CLAMD = official ? "1" : "0";
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "teleworkr-clamd-"));
-    try {await exercise(await setup(directory, socket));}
+    try {await exercise(await setup(directory, socket), official);}
     finally {fs.rmSync(directory, {recursive: true, force: true});}
 }
 
+exports.runAsync = runAsync;
+
+async function main(args) {
+    const official = args.includes("--official");
+    const paths = args.filter(arg => arg != "--official");
+    if (paths.length != 1 || args.length != (official ? 2 : 1))
+        throw new Error("Usage: node taskfiles-clamd.cjs [--official] /path/to/clamd.sock");
+    await runAsync(paths[0], official);
+}
+
 // Monkshu's token housekeeping interval would otherwise keep the test alive.
-if (require.main === module) main(process.argv[2]).then(() => process.exit(0), err => {
+if (require.main === module) main(process.argv.slice(2)).then(() => process.exit(0), err => {
     console.error(err);
     process.exit(1);
 });
