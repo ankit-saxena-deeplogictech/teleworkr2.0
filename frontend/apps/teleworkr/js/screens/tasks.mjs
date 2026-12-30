@@ -22,6 +22,7 @@ import {trUI, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {bindTaskFiles} from "./taskfiles.mjs";
 import {taskActivity, timestamp} from "./taskactivity.mjs";
+import {commentDraft} from "./taskcomments.mjs";
 import {taskDue} from "../taskdue.mjs";
 import {apiman, postPrivate} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -454,12 +455,14 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
     const due = taskDue(task);
     drawer.innerHTML = `
         <header class="tk-drawer-head">
-            <span class="mono tk-ref">${states.esc(ref)}</span>
-            <button type="button" class="tk-close" data-tk="close" aria-label="${trUI("Close drawer")}" title="${trUI("Close drawer")}">
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2">
-                    <path d="m6 6 12 12M6 18 18 6"/>
-                </svg>
-            </button>
+            <div class="tk-drawer-bar">
+                <span class="mono tk-ref">${states.esc(ref)}</span>
+                <button type="button" class="tk-close" data-tk="close" aria-label="${trUI("Close drawer")}" title="${trUI("Close drawer")}">
+                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2">
+                        <path d="m6 6 12 12M6 18 18 6"/>
+                    </svg>
+                </button>
+            </div>
             <h2>${states.esc(task.title)}</h2>
         </header>
         <div id="tk-editor" hidden></div>
@@ -539,6 +542,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
                 <form class="row wrap" id="tk-comment-form">
                     <label class="tw-field grow">${trUI("Comment")}<input required class="inp" id="tk-comment" placeholder="${trUI("Add a comment")}"></label>
                     <button class="btn sm" data-tk="comment-send">${trUI("Send")}</button>
+                    <button type="button" data-tk="comment-discard" hidden>${trUI("Discard draft")}</button>
                 </form>
                 ${taskActivity(detail, STATUS_LABELS, _priorityLabel)}
             </div>
@@ -555,6 +559,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
         event.preventDefault();
         handler(form);
     });
+    const draft = commentDraft(drawer.closest("#workspace-app"), _me(), ref);
     let busy = false;
     async function save(op, params, options={}) {
         if (busy || !active()) return;
@@ -562,7 +567,9 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
         const content = drawer.querySelector("#tk-editor").hidden ? drawer.querySelector("#tk-main") : drawer.querySelector("#tk-editor");
         content.inert = true;
         try {
-            if (!await _rest(op, params)) return;
+            const result = op == "comment" ? await draft.send(body => _rest(op, {...params, body})) : await _rest(op, params);
+            if (!result) return;
+            if (op == "delete") draft.text = "";
             if (options.message) states.toast({message: options.message});
             await refresh(options);
         } finally {
@@ -573,7 +580,6 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
 
     on("close", close);
     on("timer", () => _bindTimer(ref));
-    on("comment-btn", () => drawer.querySelector("#tk-comment").focus());
     // An inline disclosure keeps actions in the tab order even in very short drawers.
     const trigger = action("actions"), secondary = drawer.querySelector("#tk-actions");
     const expandActions = open => {
@@ -608,10 +614,35 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
             body: trUI("This deletes the task, its comments, activity, watchers and links.")}))
             await save("delete", {task_ref: ref}, {dismiss: true});
     });
-    submit(drawer.querySelector("#tk-comment-form"), () => {
-        const body = drawer.querySelector("#tk-comment").value.trim();
-        if (body) save("comment", {task_ref: ref, body}, {focus: "#tk-comment"});
+    const comment = drawer.querySelector("#tk-comment");
+    on("comment-btn", () => {
+        comment.focus({preventScroll: true});
+        comment.scrollIntoView({block: "center", inline: "nearest"});
     });
+    comment.value = draft.text;
+    const discard = action("comment-discard");
+    discard.hidden = !comment.value;
+    comment.oninput = () => {
+        draft.text = comment.value;
+        discard.hidden = !comment.value;
+    };
+    on("comment-discard", async () => {
+        if (!await states.confirmDestructive({title: trUI("Discard this draft?"),
+            body: `${ref} · ${task.title}`, confirmLabel: trUI("Discard draft")}) || !active()) return;
+        comment.value = draft.text = "";
+        discard.hidden = true;
+        comment.focus();
+    });
+    // Reopening during a send must not offer to submit the same text twice.
+    if (draft.pending) {
+        comment.form.inert = true;
+        draft.pending.then(saved => {
+            if (!active()) return;
+            comment.form.inert = false;
+            if (saved) refresh();
+        });
+    }
+    submit(comment.form, () => save("comment", {task_ref: ref}, {focus: "#tk-comment"}));
     submit(drawer.querySelector("#tk-subtask-form"), () => {
         const title = drawer.querySelector("#tk-subtask-title").value.trim();
         if (title) save("subtask", {parent_task_ref: ref, title}, {message: trUI("Subtask added."), focus: "#tk-subtasks summary"});
