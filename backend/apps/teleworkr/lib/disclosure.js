@@ -25,6 +25,7 @@ const capabilities = require(`${TELEWORKR_CONSTANTS.LIBDIR}/capabilities.js`);
 const entityshapes = require(`${TELEWORKR_CONSTANTS.LIBDIR}/entityshapes.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const taskVisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 
@@ -214,7 +215,7 @@ exports.exportMyDataAsync = async function(request) {
  * must never run inside audit.performAsync's own transaction, or it deadlocks
  * the same way the M3 evaluator once did (this file's own lesson, reused).
  */
-async function _exportBundleAsync(org_id, person_id) {
+async function _exportBundleAsync(org_id, person_id, viewer=person_id) {
     const person = await spine.getPersonAsync(person_id);
     if (!person) throw new Error(`Person ${person_id} was not found.`);
 
@@ -232,11 +233,18 @@ async function _exportBundleAsync(org_id, person_id) {
         `SELECT * FROM audit_event WHERE org_id=? AND (subject_person_id=? OR (actor_person_id=? AND subject_person_id IS NULL))
             ORDER BY occurred_at ASC`,
         [org_id, person_id, person_id]);
+    // Keep personal export rights for ungrouped work. Managed task content
+    // requires both the subject and the exporting viewer to retain access.
+    const subject = (await taskVisibility.scopeAsync(org_id, person_id)).clause("t");
+    const reader = viewer == person_id ? subject : (await taskVisibility.scopeAsync(org_id, viewer)).clause("t");
+    const scope = `(t.project_id IS NULL OR ((${subject.sql}) AND (${reader.sql})))`;
+    const params = [...subject.params, ...reader.params];
     const myTasks = await dblayer.getQueryOrThrow(
-        "SELECT * FROM task WHERE org_id=? AND (assignee_person_id=? OR created_by=?) ORDER BY created_at ASC",
-        [org_id, person_id, person_id]);
+        `SELECT t.* FROM task t WHERE t.org_id=? AND (t.assignee_person_id=? OR t.created_by=?)
+            AND ${scope} ORDER BY t.created_at ASC`, [org_id, person_id, person_id, ...params]);
     const myComments = await dblayer.getQueryOrThrow(
-        "SELECT * FROM task_comment WHERE org_id=? AND person_id=? ORDER BY created_at ASC", [org_id, person_id]);
+        `SELECT c.* FROM task_comment c JOIN task t ON t.org_id=c.org_id AND t.task_id=c.task_id
+            WHERE c.org_id=? AND c.person_id=? AND ${scope} ORDER BY c.created_at ASC`, [org_id, person_id, ...params]);
     const leaveRequests = await dblayer.getQueryOrThrow(
         "SELECT * FROM leave_request WHERE org_id=? AND person_id=? ORDER BY created_at ASC", [org_id, person_id]);
     const leaveLedger = await dblayer.getQueryOrThrow(
@@ -268,7 +276,7 @@ exports.exportPersonDataAsync = async function(request) {
     await permissions.requireAsync({org_id, actor_person_id,
         capability: "person_data.export", subject_person_id: person_id});
 
-    const bundle = await _exportBundleAsync(org_id, person_id);
+    const bundle = await _exportBundleAsync(org_id, person_id, actor_person_id);
 
     await audit.performAsync({
         org_id, actor_person_id, capability: "person_data.export", subject_person_id: person_id,

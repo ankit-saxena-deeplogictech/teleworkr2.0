@@ -60,6 +60,25 @@ const _memberViaAsync = async (exec, org_id, project_id, person_id) => (await ex
     "SELECT membership_id FROM task_project_member WHERE org_id=? AND project_id=? AND person_id=? AND ended_at IS NULL",
     [org_id, project_id, person_id]))[0];
 
+/** Recheck membership inside a task write, after the initial read check. */
+exports.requireAccessViaAsync = async function(exec, org_id, project_id, person_id) {
+    const actor = await _readerViaAsync(exec, org_id, person_id);
+    const project = await _projectViaAsync(exec, org_id, project_id, actor);
+    if (!actor.admin && !await _memberViaAsync(exec, org_id, project_id, person_id)) throw _forbidden();
+    return project;
+}
+
+exports.assigneesAsync = async function(org_id, project_id, actor_person_id, legacyLabel) {
+    return db.runInTransactionAsync(async exec => {
+        const project = await exports.requireAccessViaAsync(exec, org_id, project_id, actor_person_id);
+        const members = await exec.getQuery("SELECT person_id FROM task_project_member WHERE org_id=? AND project_id=? AND ended_at IS NULL",
+            [org_id, project_id]);
+        const ids = new Set(members.map(m => m.person_id));
+        return (await _readersViaAsync(exec, org_id)).filter(reader => ids.has(reader.person_id) &&
+            !_denied(reader, project) && !reader.denied.has(legacyLabel)).map(_publicPerson);
+    });
+}
+
 /** Validate a recipient, including an administrator assigning to themselves. */
 exports.requireActiveViaAsync = async function(exec, org_id, project_id, person_id, {allowInactive=false}={}) {
     const reader = await _readerViaAsync(exec, org_id, person_id);

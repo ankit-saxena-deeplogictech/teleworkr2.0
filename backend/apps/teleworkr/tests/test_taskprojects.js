@@ -7,6 +7,10 @@ const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const projects = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskprojects.js`);
+const api = require(`${TELEWORKR_CONSTANTS.APIDIR}/tasks.js`);
+const calendar = require(`${TELEWORKR_CONSTANTS.LIBDIR}/calendar.js`);
+const search = require(`${TELEWORKR_CONSTANTS.LIBDIR}/search.js`);
+const disclosure = require(`${TELEWORKR_CONSTANTS.LIBDIR}/disclosure.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 
 exports.runTestsAsync = async function(argv) {
@@ -28,10 +32,11 @@ exports.runTestsAsync = async function(argv) {
             await permissions.assignRoleAsync(tenant, person_id, role, {granted_by: "system", valid_from: "2026-01-01"});
         }
         await _exercise(org_id, other.org_id, people);
+        await _linkedWork(org_id, other.org_id, people);
         LOG.console("Task projects: label review, access, handover, retention and audit passed.\n");
         return true;
     } finally {
-        for (const table of ["task_event", "task", "notification", "task_ref_reservation", "task_project_member",
+        for (const table of ["task_comment", "task_watcher", "task_relation", "task_event", "task", "notification", "task_ref_reservation", "task_project_member",
             "task_project", "audit_event", "capability_grant", "role_capability", "role", "employment", "org"])
             await db.runCmdOrThrow(`DELETE FROM ${table} WHERE org_id IN (?,?)`, [org_id, other.org_id]);
         for (const id of Object.values(people)) await db.runCmdOrThrow("DELETE FROM person WHERE person_id=?", [id]);
@@ -135,4 +140,56 @@ async function _exercise(org_id, other_org, people) {
     assert.deepEqual(audit.map(r => r.action), ["created","member_added","updated","updated",
         "member_removed","member_added","member_added"].map(a => "task_project." + a));
     assert.doesNotMatch(JSON.stringify(audit), /Delta|Renamed|Original scope/);
+}
+
+async function _linkedWork(org_id, otherOrg, people) {
+    const call = (user, op, extra={}) => api.doService({op, org: user == "outsider" ? otherOrg : org_id,
+        id: user + "." + org_id + "@example.invalid", ...extra});
+    const {project_id} = await call("admin", "project", {action: "create", name: "Handover"});
+    assert.ok(project_id);
+    const change = (action, extra) => call("admin", "project", {project_id, action, ...extra});
+    for (const person_id of [people.member, people.hr]) assert.ok((await change("add_member", {person_id})).result);
+    const work = {project_id, title: "Mailbox migration", due_date: "2027-04-21"};
+    const {task} = await call("member", "create", work);
+    assert.equal(task.project_id, project_id);
+    const target = {task_ref: task.task_ref};
+    const list = user => call(user, "list", {filters: {project_id}, options: true});
+    const picker = await call("member", "assignees", target);
+    assert.deepEqual(picker.assignees.map(p => p.display_name), ["hr", "member"]);
+    assert.equal((await list("hr")).total, 0); // membership is not a read grant
+    assert.equal((await list("admin")).total, 1);
+    assert.equal((await call("lead", "create", {...work, assignee_person_id: people.hr})).code, "forbidden");
+    assert.equal((await call("member", "assign", {...target, assignee_person_id: people.lead})).code, "forbidden");
+    assert.equal((await call("member", "update", {...target, changes: {project_id: null}})).code, "forbidden");
+    await call("member", "comment", {...target, body: "Access test"});
+    await call("member", "watch", target);
+    assert.ok((await call("member", "assign", {...target, assignee_person_id: people.hr})).result);
+    assert.equal((await list("hr")).total, 1);
+    const child = await call("hr", "subtask", {parent_task_ref: task.task_ref, title: "Linked child"});
+    assert.equal(child.child.project_id, project_id);
+    assert.ok((await change("update", {name: "Moved", active: false})).result);
+    assert.equal((await list("hr")).rows[0].project_name, "Moved");
+    assert.equal((await call("hr", "create", work)).result, false);
+    assert.ok((await change("update", {active: true})).result);
+    assert.ok((await change("remove_member", {person_id: people.member})).result);
+    // The removed person is still creator and watcher. Neither maintains access.
+    for (const user of ["member", "outsider"]) {
+        const result = await list(user);
+        assert.equal(result.total, 0);
+        assert.ok(!JSON.stringify(result).includes("Moved"));
+        for (const op of ["get", "comment", "update", "assign", "watch", "assignees"]) {
+            const attempt = await call(user, op, {...target, body: "Denied", changes: {title: "Denied"}, assignee_person_id: people.hr});
+            assert.equal(attempt.result, false);
+            assert.ok(!JSON.stringify(attempt).includes(work.title));
+        }
+    }
+    assert.deepEqual((await search.searchAsync({org_id, actor_person_id: people.member, query: work.title})).items, []);
+    const bundle = await disclosure.exportMyDataAsync({org_id, person_id: people.member});
+    assert.ok(!bundle.tasks.some(t => t.task_id == task.task_id) && !bundle.comments.some(t => t.task_id == task.task_id));
+    const dates = () => calendar.tasksDueAsync(org_id, people.hr, work.due_date, work.due_date);
+    assert.equal((await dates()).length, 1);
+    await permissions.grantAsync({org_id, person_id: people.hr, capability: "task.read", scope_type: "project",
+        effect: "deny", scope_ref: project_id});
+    assert.equal((await dates()).length, 0);
+    assert.equal((await list("hr")).total, 0);
 }

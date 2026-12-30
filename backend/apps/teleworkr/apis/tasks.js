@@ -19,6 +19,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+const projects = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskprojects.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 
@@ -28,13 +29,19 @@ exports.doService = async jsonReq => {
         const actor = await _actorAsync(jsonReq);
         const org_id = jsonReq.org;
         switch (jsonReq.op) {
+            case "projects":
+                return {...CONSTANTS.TRUE_RESULT, ...await projects.listAsync({org_id, actor_person_id: actor.person_id})};
+            case "project":
+                return {...CONSTANTS.TRUE_RESULT, ...await projects.mutateAsync({org_id, actor_person_id: actor.person_id,
+                    action: jsonReq.action, project_id: jsonReq.project_id, name: jsonReq.name,
+                    description: jsonReq.description, active: jsonReq.active, person_id: jsonReq.person_id})};
             case "assignees": {
-                const assignees = await tasks.assigneesAsync(org_id, actor.person_id, jsonReq.task_ref);
+                const assignees = await tasks.assigneesAsync(org_id, actor.person_id, jsonReq.task_ref, jsonReq.project_id);
                 return {...CONSTANTS.TRUE_RESULT, assignees};
             }
             case "create": {
                 const task = await tasks.createTaskAsync({org_id, actor_person_id: actor.person_id,
-                    title: jsonReq.title, description: jsonReq.description, project: jsonReq.project,
+                    title: jsonReq.title, description: jsonReq.description, project: jsonReq.project, project_id: jsonReq.project_id,
                     status: jsonReq.status, priority: jsonReq.priority,
                     assignee_person_id: jsonReq.assignee_person_id,
                     due_date: jsonReq.due_date, due_time_minutes: jsonReq.due_time_minutes,
@@ -114,5 +121,5 @@ const _actorAsync = async jsonReq => {
 }
 
 const validateRequest = jsonReq => jsonReq &&
-    ["assignees", "create", "list", "get", "update", "assign", "block", "unblock", "subtask", "comment", "watch", "delete"]
+    ["projects", "project", "assignees", "create", "list", "get", "update", "assign", "block", "unblock", "subtask", "comment", "watch", "delete"]
         .includes(jsonReq.op) && jsonReq.id && jsonReq.org;
