@@ -1,92 +1,3 @@
-<style>
-/*
- * The sign-in page, built from the hifi v1.6 "Welcome back" screen —
- * one hero, one sign-in card, and the trust line under the button.
- * (C) 2026 TekMonks. All rights reserved.
- */
-
-body {
-	margin: 0; padding: 0;
-	font-family: var(--f-body);
-	background:
-		radial-gradient(1100px 500px at 15% -10%, var(--brand-w), transparent 60%),
-		radial-gradient(900px 500px at 110% 110%, var(--plum-w), transparent 60%),
-		var(--void);
-	color: var(--t1);
-	min-height: 100vh;
-	display: flex;
-	flex-direction: column;
-}
-
-div.login {
-	flex: 1;
-	display: flex;
-	flex-direction: row;
-	align-items: center;
-	justify-content: center;
-	gap: clamp(2em, 7vw, 7em);
-	padding: 3em 2em;
-	flex-wrap: wrap;
-}
-
-/* ── the hero ── */
-div.hero { max-width: 460px; display: flex; flex-direction: column; gap: 16px; }
-div.hero .mark { display: flex; align-items: center; gap: 10px; }
-div.hero .mark img { height: 34px; }
-div.hero .mark span { font-family: var(--f-display); font-weight: 600; font-size: 14px; }
-div.hero h1 {
-	font-family: var(--f-display); font-size: clamp(26px, 3.4vw, 38px);
-	font-weight: 600; letter-spacing: -.02em; line-height: 1.12; margin: 0;
-}
-div.hero p.sub { color: var(--t2); font-size: 14.5px; line-height: 1.6; margin: 0; }
-div.hero .trust { display: flex; gap: 8px; flex-wrap: wrap; }
-div.hero .trust span {
-	font-family: var(--f-data); font-size: 10.5px; letter-spacing: .06em;
-	color: var(--t3); background: var(--panel); border: 1px solid var(--stroke);
-	border-radius: 99px; padding: 5px 12px;
-}
-
-/* ── the sign-in card ── */
-div.panel {
-	width: 380px; max-width: 92vw;
-	background: var(--panel); border: 1px solid var(--stroke-2);
-	border-radius: var(--r-xl); box-shadow: var(--drop);
-	padding: 30px 30px 22px;
-	display: flex; flex-direction: column; gap: 12px;
-	cursor: default;
-	transition: transform .25s var(--ease), border-color .25s var(--ease);
-}
-div.panel:hover { transform: translateY(-2px); border-color: var(--stroke-2); }
-div.panel h2 { font-family: var(--f-display); font-size: 20px; margin: 0; }
-div.panel p.lead { color: var(--t2); font-size: 13px; line-height: 1.6; margin: 0; }
-div.panel p.lead b { color: var(--t1); }
-div.panel .cta {
-	display: flex; align-items: center; justify-content: center; gap: 8px;
-	background: var(--brand); color: #fff; border: none; border-radius: var(--r-md);
-	font-family: var(--f-display); font-weight: 600; font-size: 14px;
-	padding: 12px 16px; cursor: pointer; transition: .18s var(--ease);
-}
-div.panel .cta:hover { filter: brightness(1.12); }
-div.panel .cta img { height: 16px; }
-div.panel span.error { color: var(--ember); font-size: 12.5px; text-align: center; }
-div.panel p.note { color: var(--t3); font-size: 11.5px; text-align: center; margin: 2px 0 0; }
-div.panel p.note b { color: var(--mint); font-weight: 500; }
-
-/* ── footer ── */
-div.langbox {
-	display: flex; align-items: center; justify-content: space-between;
-	padding: 1em 1.4em; color: var(--t3); font-size: 11.5px; cursor: default;
-}
-.langsel { cursor: pointer; margin-right: 8px; }
-.langsel:hover { color: var(--t1); }
-</style>
-{{{APP_CONSTANTS.MOBILE_MEDIA_QUERY_PORTRAIT_START}}}
-	div.login { flex-direction: column; gap: 2em; padding: 2em 1.2em; }
-	div.hero { align-items: center; text-align: center; }
-	div.panel { width: 100%; }
-	div.langbox { flex-direction: column; gap: 6px; }
-{{{APP_CONSTANTS.MOBILE_MEDIA_QUERY_PORTRAIT_END}}}
-
 <!doctype html>
 <html lang="{{lang}}">
 <head>
@@ -99,7 +10,59 @@ div.langbox {
 	<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 	<link rel="stylesheet" href="./css/tokens.css">
 
-	<title>{{i18n.Title}}</title>
+	<title>Teleworkr</title>
+
+	<style>
+	/* (C) 2026 TekMonks. All rights reserved. */
+	body {
+		display: flex; flex-direction: column;
+		min-height: 100vh; min-height: 100dvh;
+		background:
+			radial-gradient(900px 500px at 15% -10%, var(--brand-w), transparent 65%),
+			radial-gradient(850px 460px at 110% 110%, var(--plum-w), transparent 65%),
+			var(--canvas);
+	}
+	.login {
+		display: grid; place-items: center; flex: 1;
+		grid-template-columns: minmax(0, 1fr); padding: 32px 16px;
+	}
+	.panel {
+		width: min(100%, 408px); padding: clamp(20px, 5vw, 36px);
+		border-radius: var(--r-xl); border: 1px solid var(--stroke);
+		background: var(--panel); box-shadow: var(--drop); text-align: center;
+		overflow-wrap: anywhere;
+	}
+	.mark {
+		display: flex; align-items: center; justify-content: center; gap: 10px;
+		font-size: clamp(26px, 6vw, 32px); line-height: 1.2; letter-spacing: -.04em;
+	}
+	.mark img { width: 1.2em; height: 1.2em; }
+	.tagline { margin: 10px 0 24px; font-size: 15px; color: var(--t2); }
+	.cta {
+		display: flex; justify-content: center; align-items: center; gap: 10px;
+		width: 100%; min-height: 48px; padding: 12px;
+		background: var(--brand); color: #fff; border-radius: var(--r-md);
+		font: 600 16px/1.4 var(--f-display);
+	}
+	.cta svg { width: 18px; height: 18px; flex: none; }
+	.cta:hover { filter: brightness(.93); }
+	.error { margin: 12px 0 0; font-size: 14px; color: var(--ember); }
+	.login-help { margin-top: 14px; font-size: 14px; }
+	.login-help summary {
+		width: fit-content; margin: auto; min-height: 44px; padding: 11px 12px;
+		cursor: pointer; color: var(--brand-text); font-weight: 600;
+	}
+	.login-help summary:hover { text-decoration: underline; }
+	.login-help p {
+		margin: 4px 0 0; padding: 14px; text-align: start; line-height: 1.6;
+		color: var(--t2); background: var(--raise); border-radius: var(--r-md);
+	}
+	.langbox { text-align: center; color: var(--t2); padding: 0 16px 20px; font-size: 13px; }
+	.langsel { padding: 8px 12px; min-height: 44px; min-width: 44px; border-radius: var(--r-sm); font-size: 14px; }
+	.langsel[aria-pressed="true"] { color: var(--brand-text); font-weight: 600; background: var(--brand-w); }
+	.langsel:hover { text-decoration: underline; }
+	.langbox p { margin: 12px 0 0; }
+	</style>
 
 	<script type="module">
 	import {language} from "./js/language.mjs"; monkshu_env.apps[APP_CONSTANTS.APP_NAME].language = language;
@@ -116,41 +79,39 @@ div.langbox {
 
 	document.getElementById("lgbox").addEventListener("click", _ =>
 		tkmlogin.login("Teleworkr", REDIRECT, OTK_API, "#4fb3eddb", UNIFIED));
-	document.getElementById("lgbox").addEventListener("keydown", event => {
-		if (event.key == "Enter" || event.key == " ") {event.preventDefault();
-			tkmlogin.login("Teleworkr", REDIRECT, OTK_API, "#4fb3eddb", UNIFIED);}});
+
+	for (const button of document.querySelectorAll(".langsel")) {
+		button.setAttribute("aria-pressed", String(button.lang === document.documentElement.lang));
+		button.onclick = () => language.changeLanguage(button.lang);
+	}
 	</script>
 </head>
 
 <body>
-<div class="login">
-	<div class="hero">
-		<div class="mark"><img src="./img/logo.svg" alt=""><span>TeleWorkr <span class="t3">{{i18n.ByTekmonks}}</span></span></div>
-		<h1>{{i18n.Hero}}</h1>
-		<p class="sub">{{i18n.Tagline}}</p>
-		<div class="trust"><span>{{i18n.ZeroTrust}}</span><span>{{i18n.NoVPN}}</span><span>AES-256</span><span>ISO 9001:2016</span></div>
-	</div>
-
-	<div class="panel" id="lgbox" role="button" tabindex="0">
-		<h2>{{i18n.Welcome}}</h2>
-		<p class="lead">{{i18n.IdentityNote}}</p>
-		<button class="cta" aria-label="{{i18n.LoginMsg}}">
-			<img src="./img/tkmlogodark.svg" alt=""> {{i18n.SignIn}}
+<main class="login">
+	<div class="panel">
+		<h1 class="mark"><img src="./img/favicon.svg" alt="">Teleworkr</h1>
+		<p class="tagline">{{i18n.logintagline}}</p>
+		<button type="button" class="cta" id="lgbox">
+			{{i18n.SignIn}}
+			<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+				stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+				<path d="M4 12h16m-7-7 7 7-7 7"/>
+			</svg>
 		</button>
-		{{#url._error}}<span class="error">{{i18n.LoginFailed}}</span>{{/url._error}}
-		<p class="note">{{i18n.TrustNote}}</p>
+		{{#url._error}}<p class="error" role="alert">{{i18n.LoginFailed}}</p>{{/url._error}}
+		<details class="login-help">
+			<summary>{{i18n.Help}}{{^i18n.Help}}{{i18n.LearnMore}}{{/i18n.Help}}</summary>
+			<p>{{i18n.IdentityNote}}</p>
+		</details>
 	</div>
-</div>
+</main>
 
-<div class="langbox">
-	<span>
-		<span class="langsel" onclick="monkshu_env.apps[APP_CONSTANTS.APP_NAME].language.changeLanguage('en')">English</span>
-		<span class="langsel" onclick="monkshu_env.apps[APP_CONSTANTS.APP_NAME].language.changeLanguage('hi')">हिंदी</span>
-		<span class="langsel" onclick="monkshu_env.apps[APP_CONSTANTS.APP_NAME].language.changeLanguage('ja')">日本語</span>
-	</span>
-	<span>© 2026 Tekmonks · {{i18n.Privacy}} · {{i18n.Status}}</span>
-</div>
-
+<footer class="langbox">
+	<button class="langsel" type="button" lang="en">English</button>
+	<button class="langsel" type="button" lang="hi">हिंदी</button>
+	<button class="langsel" type="button" lang="ja">日本語</button>
+	<p>© 2026 Tekmonks</p>
+</footer>
 </body>
-
 </html>
