@@ -21,3 +21,9 @@ exports.reserveViaAsync = async function(exec, org_id, task_id) {
         if (row.task_id) return row.task_ref;
     }
 }
+
+/** The task list and global Find accept the same numeric shorthand. */
+exports.parse = function(text) {
+    const match = /^(?:task[ -]?)?(\d+)$/i.exec(text.trim());
+    return match ? "TASK-" + match[1] : null;
+}

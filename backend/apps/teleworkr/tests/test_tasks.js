@@ -52,6 +52,7 @@ exports.runTestsAsync = async function(argv) {
         await _testNotificationWiring(w);
         await _testCalendarDeadlines(w);
         await _testRules(w);
+        await _testDiscovery(w);
         await _testVisibility(w);
         await _testAssignment(w);
     } catch (err) {
@@ -89,7 +90,7 @@ async function _testCreate(w) {
     await _checkThrows("an unknown status is refused", _ =>
         tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, title: "x", status: "vibing"}));
     await _checkThrows("an unknown priority is refused", _ =>
-        tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, title: "x", priority: "urgent"}));
+        tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, title: "x", priority: "critical"}));
     await _checkThrows("a non-ISO due date is refused", _ =>
         tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, title: "x", due_date: "24/08/2026"}));
 }
@@ -413,6 +414,44 @@ async function _testCalendarDeadlines(w) {
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
+
+async function _testDiscovery(w) {
+    const base = {org_id: w.org_id, actor_person_id: w.alice};
+    const find = (filters, extra={}) => tasksapi.doService({op: "list", id: w.aliceEmail, org: w.org_id, filters, ...extra});
+    const shared = {project: "Release", due_date: "2028-02-25", assignee_person_id: w.bob};
+    const expected = new Set();
+    let special;
+    for (let i=0; i<55; i++) {
+        const row = await tasks.createTaskAsync({...base, ...shared, title: "Release " + i,
+            priority: i == 0 ? "urgent" : ["low", "medium", "high"][i%3],
+            description: i == 0 ? "Only in the body, 50%_off" : "Checklist"});
+        if (i == 0) special = row;
+        expected.add(row.task_ref);
+    }
+    const six = {...shared, status: "to_do", priority: "urgent", created_by: w.alice};
+    for (const q of [special.task_ref, special.task_ref.toLowerCase().replace("-", ""), special.task_ref.slice(5),
+        "release 0", "only in the BODY", "%_"]) {
+        const page = await find({...six, q});
+        _check("all six filters combine with " + q, page.total == 1 && page.rows[0].task_ref == special.task_ref);
+    }
+    for (const [field, wrong] of Object.entries({project: "Missing", status: "done", priority: "low",
+        due_date: "2028-02-26", created_by: w.bob, assignee_person_id: w.alice}))
+        _check("filter is required: " + field, (await find({...six, [field]: wrong, q: "only in the body"})).total === 0);
+    for (const sort of ["created", "updated", "priority", "due_date"]) {
+        const fetch = page => find(shared, {sort, page, direction: "desc", options: page == 1});
+        const first = await fetch(1), second = await fetch(2);
+        const seen = new Set([...first.rows, ...second.rows].map(row => row.task_ref));
+        _check(sort + " pages reach 50 then 5 distinct tasks with exact totals", first.total == 55 &&
+            second.total == 55 && first.rows.length == 50 && second.rows.length == 5 && [...expected].every(ref => seen.has(ref)));
+        if (sort == "priority") _check("urgent sorts first, low last",
+            first.rows[0].priority == "urgent" && second.rows.at(-1).priority == "low");
+    }
+    _check("ascending priority reverses the rank", (await find(shared, {direction: "asc", sort: "priority"})).rows[0].priority == "low");
+    const limited = await find({}, {id: (await spine.getPersonAsync(w.carol)).email, options: true});
+    _check("filter options exclude other people's projects", !limited.options.projects.some(p => p.id == shared.project));
+    for (const bad of [{sort: "constructor"}, {direction: "sideways"}, {page_size: -1}, {page: 0}, {page_size: 201}])
+        _check("invalid paging or sort is refused", !(await find({}, bad)).result);
+}
 
 async function _testRules(w) {
     const base = {org_id: w.org_id, actor_person_id: w.alice};

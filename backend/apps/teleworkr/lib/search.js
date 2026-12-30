@@ -3,6 +3,7 @@
  * history or cross-user caches: a revoked grant takes effect on the next query.
  * (C) 2026 TekMonks. All rights reserved.
  */
+const taskrefs = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskrefs.js`);
 const taskVisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
@@ -79,8 +80,10 @@ exports.searchAsync = async function({org_id, actor_person_id, query}) {
     if (!term) return {items: []};
 
     const tokens = term.split(" "), groups = new Map();
-    const offer = (item, text=item.label) => {
-        const score = _score(term, tokens, item, text);
+    const exact = taskrefs.parse(query);
+    const offer = (item, text=item.label, body="") => {
+        const score = item.type == "task" && item.id === exact ? 110 :
+            _score(term, tokens, item, text) || (body && _normal(body).includes(term) ? 40 : 0);
         if (!score) return;
         if (!groups.has(item.type)) groups.set(item.type, []);
         const top = groups.get(item.type);
@@ -95,8 +98,8 @@ exports.searchAsync = async function({org_id, actor_person_id, query}) {
     if (scope.allowed) {
         const visible = scope.clause("task");
         const tasks = await dblayer.getQueryOrThrow(
-            `SELECT task_ref, title FROM task WHERE ${visible.sql} ORDER BY created_at DESC`, visible.params);
-        for (const row of tasks) offer({type: "task", id: row.task_ref, label: row.title, sub: row.task_ref});
+            `SELECT task_ref, title, description FROM task WHERE ${visible.sql} ORDER BY created_at DESC`, visible.params);
+        for (const row of tasks) offer({type: "task", id: row.task_ref, label: row.title, sub: row.task_ref}, row.title, row.description);
     }
 
     // Team and the app catalogue are shared surfaces. Catalogue visibility

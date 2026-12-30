@@ -31,7 +31,7 @@ const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 
 const STATUS = Object.freeze({TO_DO: "to_do", IN_PROGRESS: "in_progress", IN_REVIEW: "in_review",
     DONE: "done", BLOCKED: "blocked"});
-const PRIORITIES = Object.freeze({HIGH: "high", MEDIUM: "medium", LOW: "low"});
+const PRIORITIES = Object.freeze({URGENT: "urgent", HIGH: "high", MEDIUM: "medium", LOW: "low"});
 const RELATIONS = Object.freeze({BLOCKS: "blocks", SUBTASK: "subtask", DUPLICATE: "duplicate"});
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -195,13 +195,22 @@ exports.addSubtaskAsync = async function(request) {
  * rows name their blocker, its reason and how long it has blocked them, inline.
  *
  * @param {object} request {org_id, actor_person_id, filters {status, project,
- *      assignee_person_id, overdue, due_date, unfinished, q}, page, page_size}
+ *      assignee_person_id, created_by, priority, overdue, due_date, unfinished, q}, sort, direction, page, page_size}
  * @returns {object} {rows, total, page, page_size}
  */
 exports.listTasksAsync = async function(request) {
     const scope = await _readScopeAsync(request);
     const filters = request.filters || {};
-    const page = request.page || 1, pageSize = request.page_size || 50;
+    const page = request.page ?? 1, pageSize = request.page_size ?? 50;
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(pageSize) || pageSize < 1 ||
+        pageSize > 200 || !Number.isSafeInteger(page*pageSize)) throw new Error("Invalid task page or page size.");
+    const sort = request.sort ?? "created", direction = request.direction ?? "desc";
+    const sorts = {created: "task.created_at", updated: "task.updated_at", due_date: "task.due_date IS NULL, task.due_date",
+        priority: "CASE task.priority WHEN 'urgent' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END"};
+    if (typeof sort != "string" || !Object.hasOwn(sorts, sort) || !["asc", "desc"].includes(direction))
+        throw new Error("Invalid task sort.");
+    let order = `${sorts[sort]} ${direction}, CAST(substr(task.task_ref,6) AS INTEGER) ${direction}, task.task_ref`;
+    const orderParams = [];
 
     let {sql: where, params} = scope.clause("task");
     if (filters.view == "assigned") {where += " AND task.assignee_person_id=?"; params.push(request.actor_person_id);}
@@ -211,12 +220,25 @@ exports.listTasksAsync = async function(request) {
         params.push(request.actor_person_id);
     }
     if (filters.status) {where += " AND task.status=?"; params.push(filters.status);}
+    if (filters.created_by) {where += " AND task.created_by=?"; params.push(filters.created_by);}
+    if (filters.priority) {where += " AND task.priority=?"; params.push(filters.priority);}
+    if (filters.ungrouped) where += " AND COALESCE(trim(task.project), '')=''";
     if (filters.project) {where += " AND task.project=?"; params.push(filters.project);}
     if (filters.assignee_person_id) {where += " AND task.assignee_person_id=?"; params.push(filters.assignee_person_id);}
     if (filters.unfinished) where += " AND task.status != 'done'";
     if (filters.overdue) {where += " AND task.due_date < ? AND task.status NOT IN ('done','blocked')"; params.push(request.as_of || await profiletime.dateAsync(request.org_id, request.actor_person_id));}
-    if (filters.due_date) {where += " AND task.due_date=?"; params.push(filters.due_date);}
-    if (filters.q) {where += " AND task.title LIKE ?"; params.push(`%${filters.q}%`);}
+    if (filters.due_date) {_validateDate(filters.due_date); where += " AND task.due_date=?"; params.push(filters.due_date);}
+    if (filters.q) {
+        if (typeof filters.q != "string" || filters.q.length > 200) throw new Error("Search with up to 200 characters.");
+        const text = filters.q.trim(), ref = taskrefs.parse(text);
+        // Literal matching keeps %, _ and other punctuation meaningful.
+        where += " AND (task.task_ref=? OR instr(lower(task.title),lower(?)) OR instr(lower(task.description),lower(?)))";
+        params.push(ref, text, text);
+        if (ref) {
+            order = "task.task_ref=? DESC, " + order;
+            orderParams.push(ref);
+        }
+    }
 
     const total = (await dblayer.getQueryOrThrow(`SELECT COUNT(*) AS c FROM task WHERE ${where}`, params))[0].c;
     const rows = await dblayer.getQueryOrThrow(
@@ -224,12 +246,28 @@ exports.listTasksAsync = async function(request) {
             FROM task
             LEFT JOIN person p ON p.person_id = task.assignee_person_id
             LEFT JOIN person cp ON cp.person_id = task.created_by
-            WHERE ${where} ORDER BY task.created_at DESC, task.task_ref DESC LIMIT ? OFFSET ?`,
-        [...params, pageSize, (page-1)*pageSize]);
+            WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`,
+        [...params, ...orderParams, pageSize, (page-1)*pageSize]);
 
+    if (request.preview) return {rows, total, page, page_size: pageSize};
     return {rows: await _withBlockedOnAsync(request.org_id, rows, scope),
         logged_seconds: await _loggedByTaskRefAsync(request.org_id, rows),
-        total, page, page_size: pageSize};
+        total, page, page_size: pageSize, ...(request.options ? {options: await _filterOptionsAsync(scope)} : {})};
+}
+
+// Filter choices cover accessible work across pages, including former owners
+// and reporters. They must not depend on permission to create or transfer.
+async function _filterOptionsAsync(scope) {
+    const visible = scope.clause("t");
+    const choices = await dblayer.getQueryOrThrow(`
+        WITH visible AS (SELECT project, assignee_person_id, created_by FROM task t WHERE ${visible.sql})
+        SELECT DISTINCT 'projects' AS kind, project AS id, project AS label FROM visible WHERE trim(project)!=''
+        UNION ALL SELECT DISTINCT 'owners', p.person_id, p.display_name FROM visible v JOIN person p ON p.person_id=v.assignee_person_id
+        UNION ALL SELECT DISTINCT 'reporters', p.person_id, p.display_name FROM visible v JOIN person p ON p.person_id=v.created_by
+        ORDER BY label COLLATE NOCASE, id`, visible.params);
+    const options = {projects: [], owners: [], reporters: []};
+    for (const {kind, id, label} of choices) options[kind].push({id, label});
+    return options;
 }
 
 /**

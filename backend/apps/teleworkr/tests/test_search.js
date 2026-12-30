@@ -38,8 +38,11 @@ exports.runTestsAsync = async function(argv) {
         const base = {org_id, actor_person_id: owner.person_id};
         const request = (query, extra={}) => api.doService({query, id: actor.email, org: org_id, ...extra});
         const find = async query => (await request(query)).items;
-        const task = await tasks.createTaskAsync({...base, title: "Atlas design handoff", assignee_person_id: actor.person_id});
-        const hidden = await tasks.createTaskAsync({org_id, actor_person_id: outsider.person_id, title: "Atlas restricted draft"});
+        const task = await tasks.createTaskAsync({...base, title: "Atlas design handoff", description: "Body-only fixture", assignee_person_id: actor.person_id});
+        const hidden = await tasks.createTaskAsync({org_id, actor_person_id: outsider.person_id, title: "Atlas restricted draft", description: "Hidden proposal"});
+        check("body-only matches return the accessible title without snippets",
+            (await find("body-only"))[0]?.id == task.task_ref && !JSON.stringify(await find("fixture")).includes("fixture") &&
+            !(await find("hidden proposal")).length);
         check("an unrelated task is invisible by exact reference and fuzzy title",
             !(await find(hidden.task_ref)).length && !(await find("restrcited draft")).length);
         check("an admin can find another user's work by reference", (await request(hidden.task_ref, {id: owner.email})).items[0]?.id == hidden.task_ref);

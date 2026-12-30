@@ -43,7 +43,8 @@ exports.doService = async jsonReq => {
             }
             case "list": {
                 const list = await tasks.listTasksAsync({org_id, actor_person_id: actor.person_id,
-                    filters: jsonReq.filters, page: jsonReq.page, page_size: jsonReq.page_size});
+                    filters: jsonReq.filters, page: jsonReq.page, page_size: jsonReq.page_size,
+                    sort: jsonReq.sort, direction: jsonReq.direction, options: jsonReq.options === true});
                 return {...CONSTANTS.TRUE_RESULT, ...list};
             }
             case "get": {
