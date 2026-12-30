@@ -1,6 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {taskSubmitter} from "../apps/teleworkr/js/screens/taskcreate.mjs";
+import {draftAssignees, taskSubmitter} from "../apps/teleworkr/js/screens/taskcreate.mjs";
+
+test("a reopened draft keeps the selected person by ID even when names match or the team order changes", () => {
+    const team = [{display_name: "Jay", person_id: "a"}, {display_name: "Jay", person_id: "b"}];
+    for (const group of [undefined, {member: true}, {member: false}]) {
+        for (const people of [team, [...team].reverse()]) {
+            const {options, index} = draftAssignees(group, people, "b");
+            assert.equal(options[index].id, "b");
+        }
+    }
+});
+
+test("an unavailable assignee cannot silently become Me or the first eligible teammate", () => {
+    const team = [{display_name: "Jay", person_id: "a"}];
+    assert.equal(draftAssignees({member: true}, team, "removed").index, -1);
+    assert.equal(draftAssignees(undefined, [], "removed").index, -1);
+    assert.equal(draftAssignees({member: false}, team, "").index, -1);
+    assert.equal(draftAssignees({member: true}, team, "").index, 0);
+    assert.equal(draftAssignees(undefined, [], "").index, 0);
+});
 
 test("a lost create reply and manual retry reuse the key until confirmed", async () => {
     let id = 0;

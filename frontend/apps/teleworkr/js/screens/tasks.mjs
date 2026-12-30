@@ -30,7 +30,7 @@ import {taskRow} from "../../components/task-row/task-row.mjs";
 import {board, bindBoard} from "./taskboard.mjs";
 import {bindSavedViews} from "./taskviews.mjs";
 import {renderProjects} from "./taskprojects.mjs";
-import {taskSubmitter} from "./taskcreate.mjs";
+import {draftAssignees, taskSubmitter} from "./taskcreate.mjs";
 import {initialQuery, listRequest, controls, bindControls, refreshChoices, pager} from "./taskfilters.mjs";
 
 const API_TASKS = "tasks", API_CLOCK = "clock";
@@ -60,9 +60,11 @@ async function _view(item, firstPage) {
             <label class="tw-field grow">${trUI("Task title")}<input required class="inp" id="tk-c-title" placeholder="${trUI("What needs doing?")}"></label>
             <label class="tw-field">${trUI("Project")}<select data-optional class="inp" id="tk-c-project"></select></label>
             <label class="tw-field">${trUI("Due date")}<input data-optional class="inp" id="tk-c-due" type="date"></label>
-            <label class="tw-field">${trUI("Assignee")}<select class="inp" id="tk-c-assignee" disabled></select></label>
+            <label class="tw-field">${trUI("Assignee")}<select class="inp" id="tk-c-assignee" aria-describedby="tk-c-note" disabled></select></label>
+            <button class="btn" type="button" data-tk="retry-team" hidden>${trUI("Retry")}</button>
             <button class="btn" type="button" data-tk="more" aria-expanded="false" aria-controls="tk-more">${trUI("More")}</button>
             <button class="btn pri" data-tk="create">${trUI("Create")}</button>
+            <div id="tk-c-note" class="sm" style="width:100%" role="status" hidden></div>
             <div id="tk-more" class="row wrap" hidden>
                 <label class="tw-field">${trUI("Priority")}<select class="inp" id="tk-c-priority">${_priorityOptions("medium")}</select></label>
                 <label class="tw-field grow">${trUI("Description")}<textarea data-optional class="inp" id="tk-c-description" rows="2"></textarea></label>
@@ -190,25 +192,54 @@ function _bindCreation(form, view) {
     const more = form.querySelector('[data-tk="more"]');
     const project = find("project"), assignee = find("assignee"), title = find("title");
     const button = form.querySelector('[data-tk="create"]');
-    let pending;
+    const retry = form.querySelector('[data-tk="retry-team"]');
+    const note = find("note");
+    const explain = (message="") => {
+        note.hidden = !message;
+        note.textContent = message;
+    };
+    let pending, preferred = "";
     const loadTeam = async () => {
         const request = pending = Symbol();
-        const group = view.options?.managed.find(p => p.id == project.value);
-        const self = !group || group.member;
-        assignee.replaceChildren(new Option(self ? trUI("Me") : trUI("Select"), ""));
+        const group = view.options?.managed.find(p => p.active && p.id == project.value);
+        explain();
+        retry.hidden = true;
         assignee.disabled = true;
-        button.disabled = !self;
-        const response = await _rest("assignees", group ? {project_id: group.id} : {});
-        if (!form.isConnected || pending !== request) return;
-        if (!response) {
-            assignee.options[0].text = self ? trUI("Me · team unavailable") : trUI("Team unavailable");
+        button.disabled = true;
+        if (project.value && !group) {
+            assignee.removeAttribute("aria-busy");
+            assignee.replaceChildren(new Option(trUI("Unavailable")));
+            explain(trUI("Choose an available project."));
             return;
         }
-        for (const person of response.assignees) assignee.add(new Option(person.display_name, person.person_id));
-        if (!self && !response.assignees.length) assignee.options[0].text = trUI("No eligible teammates");
-        assignee.disabled = !response.assignees.length;
-        assignee.onchange = () => {button.disabled = !self && !assignee.value;};
+        if (!preferred || assignee.value !== preferred)
+            assignee.replaceChildren(new Option(trUI("Loading teammates…")));
+        assignee.setAttribute("aria-busy", "true");
+        const response = await _request(API_TASKS, "assignees", group ? {project_id: group.id} : {});
+        if (!form.isConnected || pending !== request) return;
+        assignee.removeAttribute("aria-busy");
+        if (!response?.result) {
+            const self = !preferred && (!group || group.member);
+            assignee.replaceChildren(new Option(self ? trUI("Me · team unavailable") : trUI("Team unavailable"), ""));
+            explain(response?.reason || trUI("The service did not respond."));
+            button.disabled = !self;
+            retry.hidden = false;
+            return;
+        }
+        const {options, index} = draftAssignees(group, response.assignees, preferred);
+        assignee.replaceChildren(...options.map(({id, label}) => new Option(label, id)));
+        if (index < 0) {
+            const prompt = new Option(options.length ? trUI("Select") : trUI("No eligible teammates"));
+            prompt.disabled = true;
+            assignee.prepend(prompt);
+            if (preferred) explain(trUI("That assignee is unavailable. Choose a current team member with task access."));
+        }
+        assignee.selectedIndex = Math.max(index, 0);
+        assignee.disabled = !options.length || (!response.assignees.length && index >= 0);
+        button.disabled = index < 0;
     };
+    assignee.onchange = () => {preferred = assignee.value; button.disabled = false; explain();};
+    retry.onclick = loadTeam;
     project.onchange = loadTeam;
     more.onclick = () => {
         const fields = form.querySelector("#tk-more");
@@ -219,10 +250,17 @@ function _bindCreation(form, view) {
         form.hidden = !form.hidden;
         toggle.setAttribute("aria-expanded", !form.hidden);
         if (form.hidden) return;
+        const chosen = project.options.length ? project.value : view.filter.project_id;
         project.replaceChildren(new Option(trUI("Ungrouped"), ""));
         for (const entry of view.options?.managed || []) if (entry.active) {
             project.add(new Option(entry.label, entry.id));
-            if (entry.id == view.filter.project_id) project.value = entry.id;
+            if (entry.id == chosen) project.value = entry.id;
+        }
+        if (chosen && !project.value) {
+            const unavailable = new Option(trUI("Unavailable project"), chosen);
+            unavailable.disabled = true;
+            project.add(unavailable);
+            project.value = chosen;
         }
         title.focus();
         loadTeam();
@@ -233,18 +271,23 @@ function _bindCreation(form, view) {
         if (!title.value.trim()) {title.focus(); states.toast({message: trUI("A task needs a title.")}); return;}
         const selected = assignee.value, name = assignee.selectedOptions[0].text;
         button.disabled = true;
+        toggle.disabled = true;
         form.inert = true;
         const created = await submit({title: title.value.trim(),
             ...(selected ? {assignee_person_id: selected} : {}), project_id: project.value || null,
             description: find("description").value.trim() || null, priority: find("priority").value,
             due_date: find("due").value || null});
         form.inert = false;
+        toggle.disabled = false;
         button.disabled = false;
         if (!form.isConnected) return;
         if (!created?.result) return states.toast({message: created?.reason || trUI("The service did not respond."), ms: 8000});
         const ref = created.task.task_ref;
         states.toast({message: selected ? trUI`${ref} assigned to ${name}.` : trUI`${ref} created.`});
         form.reset();
+        preferred = "";
+        project.replaceChildren();
+        assignee.replaceChildren();
         if (more.getAttribute("aria-expanded") == "true") more.click();
         toggle.click();
         await Promise.all([_loadList(view.root), _openDetail(view.root, ref, view)]);

@@ -39,6 +39,7 @@
 .tk-create select { max-width: 200px; }
 .tk-create #tk-more { width: 100%; align-items: flex-start; }
 .tk-create textarea { resize: vertical; }
+.tk-create .btn:disabled { opacity: .55; cursor: default; }
 .tk-chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .tk-chip { padding: 5px 10px; font-size: 12px; border-radius: 99px; color: var(--t2);
     border: 1px solid var(--stroke); cursor: pointer; }
