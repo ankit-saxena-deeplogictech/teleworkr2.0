@@ -8,24 +8,15 @@ const transport = require("./identitytransport.js");
 const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 
-function outbound(org) {
-    const {TELEWORKR_IDP_ORG, TELEWORKR_IDP_REVOKE_URL, TELEWORKR_IDP_REVOKE_TOKEN} = process.env;
-    if (!org || org !== TELEWORKR_IDP_ORG || !TELEWORKR_IDP_REVOKE_URL || !TELEWORKR_IDP_REVOKE_TOKEN) return null;
-    try {
-        const url = new URL(TELEWORKR_IDP_REVOKE_URL);
-        if (url.protocol == "https:" && !url.username && !url.password && !url.search && !url.hash)
-            return {url, token: TELEWORKR_IDP_REVOKE_TOKEN};
-    } catch { /* Invalid configuration must never result in a request. */ }
-    return null;
-}
+const settings = require("./identityconfig.js");
+const outbound = org => settings.outbound(org, TELEWORKR_CONSTANTS.CONF.tkmlogin_api);
 
 exports.configured = org => !!outbound(org);
 
 /** A separate server-to-server credential permits only offboarding and logout. */
 exports.authenticated = function(org, authorization) {
-    const token = process.env.TELEWORKR_IDP_EVENTS_TOKEN;
-    if (!org || org !== process.env.TELEWORKR_IDP_ORG || !token || token.length < 32 ||
-        token == process.env.TELEWORKR_IDP_REVOKE_TOKEN || typeof authorization != "string") return false;
+    const token = settings.inbound(org);
+    if (!token || typeof authorization != "string") return false;
     const expected = Buffer.from("Bearer " + token), provided = Buffer.from(authorization);
     return expected.length == provided.length && timingSafeEqual(expected, provided);
 }
