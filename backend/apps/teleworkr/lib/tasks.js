@@ -24,6 +24,7 @@ const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const projects = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskprojects.js`);
 const taskrefs = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskrefs.js`);
+const taskcreation = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskcreation.js`);
 const visibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
@@ -143,16 +144,28 @@ async function _createViaAsync(exec, row) {
  * @param {object} task {org_id, actor_person_id, title, description, project,
  *      status, priority, assignee_person_id, due_date, due_time_minutes,
  *      estimate_minutes, recurring_rule}
+ * @param {object} [options] A validated idempotency key from the v1 adapter
  * @returns The created task
  */
-exports.createTaskAsync = async function(task) {
+exports.createTaskAsync = async function(task, {idempotency_key}={}) {
     const scope = await _readScopeAsync(task);
     if (scope.denied.includes(task.project)) throw _denied();
     await _requireCreateAsync(task);
     const row = _prepareTask(task, {created_by: task.actor_person_id,
         assignee_person_id: task.assignee_person_id || task.actor_person_id});
 
-    const result = await dblayer.runInTransactionAsync(exec => _createViaAsync(exec, row));
+    const result = await dblayer.runInTransactionAsync(async exec => {
+        if (idempotency_key) {
+            const prior = await taskcreation.claimViaAsync(exec, row, idempotency_key);
+            if (prior) {
+                const current = await _taskByRefViaAsync(exec, row.org_id, prior, scope);
+                if (!current) throw _denied();
+                return {...current, replayed: true};
+            }
+        }
+        return _createViaAsync(exec, row);
+    });
+    if (result.replayed) return result;
 
     if (result.assignee_person_id && result.assignee_person_id != result.created_by) try {
         await notifications.notifyAsync({org_id: result.org_id, category: "task_assigned",
