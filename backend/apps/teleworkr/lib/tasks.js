@@ -66,30 +66,42 @@ async function _requireAsync(org_id, actor_person_id, capability) {
 
 // task.read is org-scoped. Check active grants in bulk without recording a
 // permission use for every potential recipient. Recheck on the write connection.
-async function _eligibleAsync(org_id, actor, target, exec) {
+async function _eligibleAsync(org_id, actor, target, exec, project=null) {
     const today = _today();
     const sql = `SELECT p.person_id, p.display_name
         FROM employment e JOIN person p ON p.person_id=e.person_id
         JOIN capability_grant g ON g.org_id=e.org_id AND g.person_id=e.person_id
         WHERE e.org_id=? AND e.valid_from<=? AND (e.valid_to IS NULL OR e.valid_to>?)
           AND e.status IN ('active','probation','notice') AND p.person_id ${target ? "=" : "<>"} ?
+          AND NOT EXISTS (SELECT 1 FROM capability_grant d WHERE d.org_id=e.org_id AND d.person_id=e.person_id
+              AND d.capability='task.read' AND d.effect='deny' AND d.scope_type='project' AND d.scope_ref=?
+              AND d.revoked_at IS NULL AND d.valid_from<=? AND (d.valid_to IS NULL OR d.valid_to>?))
           AND g.capability='task.read' AND g.scope_type='org' AND g.revoked_at IS NULL
           AND g.valid_from<=? AND (g.valid_to IS NULL OR g.valid_to>?)
         GROUP BY p.person_id,p.display_name
         HAVING COUNT(*)=SUM(CASE WHEN g.effect='allow' THEN 1 ELSE 0 END)
         ORDER BY p.display_name,p.person_id`;
-    const params = [org_id, today, today, target || actor, today, today];
+    const params = [org_id, today, today, target || actor || "", project, today, today, today, today];
     return exec ? exec.getQuery(sql, params) : dblayer.getQueryOrThrow(sql, params);
 }
 
-exports.assigneesAsync = async function(org_id, actor_person_id) {
+exports.assigneesAsync = async function(org_id, actor_person_id, task_ref) {
+    const scope = await _readScopeAsync({org_id, actor_person_id});
+    if (task_ref) {
+        // Transferring existing work requires assign, not create. Include the
+        // caller when eligible so a teammate can hand work back to themselves.
+        await _requireAsync(org_id, actor_person_id, "task.assign");
+        const task = await _taskByRefViaAsync(null, org_id, task_ref, scope);
+        if (!task) throw new Error("Task not found.");
+        return _eligibleAsync(org_id, null, null, null, task.project);
+    }
     await _requireAsync(org_id, actor_person_id, "task.create");
     const decision = await permissions.checkAsync({org_id, actor_person_id, capability: "task.assign"});
     return decision.allowed ? _eligibleAsync(org_id, actor_person_id) : [];
 }
 
-async function _checkAssigneeViaAsync(exec, org_id, person_id) {
-    if (typeof person_id != "string" || !person_id || !(await _eligibleAsync(org_id, null, person_id, exec)).length)
+async function _checkAssigneeViaAsync(exec, org_id, person_id, project) {
+    if (typeof person_id != "string" || !person_id || !(await _eligibleAsync(org_id, null, person_id, exec, project)).length)
         throw new Error("That assignee is unavailable. Choose a current team member with task access.");
 }
 
@@ -101,11 +113,11 @@ async function _requireCreateAsync({org_id, actor_person_id, assignee_person_id}
 
 async function _createViaAsync(exec, row) {
     const assigned = row.assignee_person_id !== row.created_by;
-    if (assigned) await _checkAssigneeViaAsync(exec, row.org_id, row.assignee_person_id);
+    await _checkAssigneeViaAsync(exec, row.org_id, row.assignee_person_id, row.project);
     row.task_ref = await taskrefs.reserveViaAsync(exec, row.org_id, row.task_id);
     await _insertTaskViaAsync(exec, row);
     await _appendEventViaAsync(exec, row.org_id, row.task_id, row.created_by,
-        "task.created", {title: row.title, task_ref: row.task_ref});
+        "task.created", {title: row.title, task_ref: row.task_ref, assignee_person_id: row.assignee_person_id});
     if (assigned) await audit.insertEntryViaAsync(exec, {
         org_id: row.org_id, actor_person_id: row.created_by, action: "task.assigned",
         object_type: "task", object_ref: row.task_ref, subject_person_id: row.assignee_person_id,
@@ -124,6 +136,7 @@ async function _createViaAsync(exec, row) {
  * @returns The created task
  */
 exports.createTaskAsync = async function(task) {
+    await _readScopeAsync(task);
     await _requireCreateAsync(task);
     const row = _prepareTask(task, {created_by: task.actor_person_id,
         assignee_person_id: task.assignee_person_id || task.actor_person_id});
@@ -274,7 +287,7 @@ exports.taskDetailAsync = async function(request) {
             WHERE c.task_id=? ORDER BY c.created_at ASC`, [task.task_id]);
     const events = await dblayer.getQueryOrThrow(
         `SELECT e.*, p.display_name FROM task_event e LEFT JOIN person p ON p.person_id=e.actor_person_id
-            WHERE e.task_id=? ORDER BY e.created_at ASC`, [task.task_id]);
+            WHERE e.task_id=? ORDER BY e.created_at ASC, e.rowid ASC`, [task.task_id]);
 
     // Event payloads may retain references to a child or blocker after reassignment.
     if (!scope.all) for (const event of events) {
@@ -287,16 +300,24 @@ exports.taskDetailAsync = async function(request) {
     const timeLog = await time.eventsForTaskAsync(request.org_id, task.task_ref);
 
     // names for the drawer, so a screen never renders a raw person id as a label
+    const ids = new Set([task.assignee_person_id, task.created_by]);
+    for (const event of events) {
+        if (!event.detail || !["task.created", "task.assigned"].includes(event.action)) continue;
+        let data;
+        try {data = JSON.parse(event.detail);} catch {continue;} // unknown historical value
+        if (event.action == "task.created") ids.add(data?.assignee_person_id);
+        else {ids.add(data?.from); ids.add(data?.to);}
+    }
     const names = await dblayer.getQueryOrThrow(
-        "SELECT person_id, display_name FROM person WHERE person_id=? OR person_id=?",
-        [task.assignee_person_id || "", task.created_by || ""]);
+        "SELECT person_id, display_name FROM person WHERE person_id IN (SELECT value FROM json_each(?))",
+        [JSON.stringify([...ids].filter(Boolean))]);
     const nameOf = id => names.find(row => row.person_id == id)?.display_name || null;
 
     return {task: {...task, assignee_name: nameOf(task.assignee_person_id),
             created_by_name: nameOf(task.created_by)},
         blockers: await Promise.all(blockers.map(enrich)), blocks: await Promise.all(blocks.map(enrich)),
         subtasks, watchers, watching: watchers.some(watcher => watcher.person_id == request.actor_person_id),
-        comments, events, time_log: timeLog,
+        comments, events, assignee_names: Object.fromEntries(names.map(p => [p.person_id, p.display_name])), time_log: timeLog,
         logged_seconds: _currentLoggedSeconds(timeLog, _now())};
 }
 
@@ -403,7 +424,7 @@ exports.assignTaskAsync = async function(request) {
             if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
             previousAssignee = task.assignee_person_id; taskId = task.task_id;
             if (request.assignee_person_id != null)
-                await _checkAssigneeViaAsync(exec, request.org_id, request.assignee_person_id);
+                await _checkAssigneeViaAsync(exec, request.org_id, request.assignee_person_id, task.project);
             await exec.runCmd("UPDATE task SET assignee_person_id=?, updated_at=? WHERE task_id=?",
                 [request.assignee_person_id, _now(), task.task_id]);
             await _appendEventViaAsync(exec, request.org_id, task.task_id, request.actor_person_id,

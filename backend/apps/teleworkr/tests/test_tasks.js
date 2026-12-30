@@ -501,6 +501,22 @@ async function _testAssignment(w) {
         audit.length == 1 && audit[0].subject_person_id == w.bob && audit[0].actor_person_id == w.alice);
     await dblayer.runCmdOrThrow("UPDATE employment SET status='suspended' WHERE org_id=? AND person_id=?", [w.org_id, w.bob]);
     _check("a suspended teammate disappears from the picker", !(await call("assignees")).assignees.some(p => p.person_id == w.bob));
+    for (const op of ["create", "assignees", "list", "get", "comment", "assign"]) {
+        const result = await call(op, {id: w.bobEmail, title: "Stale session", task_ref: created.task.task_ref,
+            body: "Stale session", assignee_person_id: w.alice});
+        _check("suspension immediately denies " + op, !result.result && result.code == "forbidden");
+    }
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.dave, capability: "task.create",
+        scope_type: "org", effect: "deny", granted_by: w.dave});
+    const handover = {id: w.daveEmail, task_ref: created.task.task_ref};
+    const pick = await call("assignees", handover);
+    _check("assign without create includes eligible self", pick.assignees?.some(p => p.person_id == w.dave) &&
+        !(await call("assignees", {id: w.daveEmail})).result);
+    const transfer = await call("assign", {...handover, assignee_person_id: w.dave});
+    const after = await call("get", handover);
+    _check("handover from a suspended owner preserves reporter and initial assignee evidence",
+        transfer.result && after.task.created_by == w.alice && after.task.assignee_person_id == w.dave &&
+        after.assignee_names[w.bob] == "bob" && JSON.parse(after.events[0].detail).assignee_person_id == w.bob);
     for (const target of [w.bob, w.erin, "outside-org"]) {
         const refused = await call("create", {title: "Bad assignment", assignee_person_id: target});
         _check("an ineligible assignee is refused on the write", refused.result === false && /unavailable/.test(refused.reason));
