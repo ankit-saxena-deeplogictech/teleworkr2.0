@@ -18,6 +18,9 @@ import {states} from "../../js/states.mjs";
 const _esc = states.esc;
 const _hm = total => total ? `${Math.floor(total/3600)}h ${String(Math.floor((total%3600)/60)).padStart(2,"0")}m` : "";
 
+const priorities = {low: trUI("Low"), medium: trUI("Normal"), high: trUI("High"), urgent: trUI("Urgent")};
+const priorityLabel = key => Object.hasOwn(priorities, key) ? priorities[key] : trUI("Unknown");
+
 const STATUS_LABELS = {to_do: trUI("To do"), in_progress: trUI("In progress"), in_review: trUI("In review"),
     blocked: trUI("Blocked"), done: trUI("Done")};
 
@@ -36,6 +39,7 @@ function render(row, context={}) {
             <div class="tk-row-top">
                 <span class="mono tk-ref">${_esc(row.task_ref)}</span>
                 <span class="tk-status-chip s-${_esc(row.status)}">${_esc(STATUS_LABELS[row.status] || row.status)}</span>
+                <span class="tk-priority p-${_esc(row.priority)}">${_esc(priorityLabel(row.priority))}</span>
                 ${overdue ? `<span class="tk-due late">${trUI`due ${_esc(row.due_date)}`}</span>` :
                     row.due_date ? `<span class="tk-due">${trUI`due ${_esc(row.due_date)}`}</span>` : ""}
             </div>
@@ -43,9 +47,9 @@ function render(row, context={}) {
             <div class="tk-meta t3 sm">${row.assignee_name ? `${_esc(row.assignee_name)} · ` : ""}${
                 logged ? trUI`${_hm(logged)} logged` : trUI("no time logged")}${
                 row.project ? ` · ${_esc(row.project)}` : ""}</div>
-            ${row.blocked_on?.blocker_task_ref ? `<div class="tk-blocked">
-                ${trUI("Blocked on")} <span class="mono">${_esc(row.blocked_on.blocker_task_ref)}</span> — ${
-                    _esc(row.blocked_on.reason || trUI("no reason given"))} · ${_esc(_ago(row.blocked_on.since))}</div>` : ""}
+            ${(row.blocked_on || []).map(link => `<div class="tk-blocked">
+                ${trUI("Blocked on")} <span class="mono">${_esc(link.blocker)}</span> — ${_esc(link.reason)} ·
+                ${_esc(_ago(link.since))}</div>`).join("")}
         </div>
         <button class="btn sm" data-tk="timer" data-task="${_esc(row.task_ref)}">${trUI("Start timer")}</button>
         <button class="btn pri sm" data-tk="open" data-task="${_esc(row.task_ref)}">${trUI("Open")}</button>
@@ -70,4 +74,4 @@ const _ago = epochSeconds => {
     return hours < 24 ? trUI`${hours}h ago` : trUI`${Math.round(hours/24)}d ago`;
 };
 
-export const taskRow = {render, wire};
+export const taskRow = {render, wire, priorities, priorityLabel};

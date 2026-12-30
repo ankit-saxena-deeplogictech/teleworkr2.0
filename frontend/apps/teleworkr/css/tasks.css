@@ -30,6 +30,9 @@
     cursor: pointer; transition: border-color .14s var(--ease); }
 .tk-row:hover { border-color: var(--stroke-2); }
 .tk-row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tk-priority { font-size: 11px; font-weight: 500; color: var(--t2); }
+.tk-priority.p-high { color: var(--dawn); }
+.tk-priority.p-urgent { color: var(--ember); font-weight: 700; }
 .tk-ref { font-size: 10.5px; color: var(--t3); }
 .tk-title { font-size: 13.5px; font-weight: 600; margin-top: 2px; }
 .tk-meta { margin-top: 2px; }
@@ -57,16 +60,31 @@
 .tk-drawer { background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-lg);
     padding: 16px; display: flex; flex-direction: column; gap: 12px;
     position: sticky; top: 12px; max-height: calc(100vh - 150px); overflow: auto; }
+.tk-drawer > * { flex: none; min-width: 0; overflow-wrap: anywhere; }
+.tk-drawer [hidden] { display: none; }
+.tk-drawer p, .tk-facts, .tk-facts dd { margin: 0; }
+.tk-drawer summary { cursor: pointer; }
+.tk-drawer details[open] > summary { margin-bottom: 6px; }
 .tk-drawer-head { display: flex; align-items: flex-start; gap: 10px; }
 .tk-drawer-head h2 { font-size: 16px; margin-top: 2px; }
-.tk-drawer-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.tk-drawer #tk-main:not([hidden]), .tk-drawer .tk-form:not([hidden]) { display: flex; flex-direction: column; gap: 10px; }
+.tk-drawer .tk-form > .tw-field { width: 100%; }
+.tk-drawer textarea { resize: vertical; }
+.tk-drawer form.row, .tk-drawer-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-end; }
+.tk-drawer .btn:disabled { opacity: .55; cursor: default; }
+.tk-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+.tk-facts dd { font-weight: 500; }
+.tk-text { white-space: pre-wrap; display: block; }
 .tk-block-panel { background: var(--ember-w); border-radius: var(--r-md); padding: 10px 12px;
     display: flex; flex-direction: column; gap: 6px; }
-.tk-drawer-section { display: flex; flex-direction: column; gap: 6px;
-    border-top: 1px solid var(--stroke); padding-top: 10px; }
+.tk-drawer-section { border-top: 1px solid var(--stroke); padding-top: 10px; }
+.tk-drawer-section .row + .row { margin-top: 6px; }
+.tk-activity { display: flex; flex-direction: column; gap: 8px; }
+.tk-activity:has(input[type="checkbox"]:checked) .tk-event { display: none; }
+.tk-byline { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; }
+.tk-byline .tk-when[open] > summary { margin-bottom: 0; }
 .tk-comment { background: var(--raise); border-radius: var(--r-sm); padding: 8px 10px; }
-.tk-event { color: var(--t2); }
-.tk-event:first-letter { text-transform: uppercase; }
+.tk-event { color: var(--t2); padding: 4px 8px; border-left: 2px solid var(--stroke-2); }
 
 /* ── the picker overlay (shared with the Day board) ── */
 .picker { width: 440px; max-width: calc(100vw - 40px); }
