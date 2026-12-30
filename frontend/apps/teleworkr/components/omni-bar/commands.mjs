@@ -1,4 +1,5 @@
 /** A3 command grammar. Parsing never executes a write or creates a task. */
+import {sectionLabel} from "../../js/navigation.mjs";
 import {trUI} from "../../js/messages.mjs";
 import {localDate as profileDate, shiftDate} from "../../js/timezone.mjs";
 export const actions = {
@@ -47,7 +48,7 @@ export function matchesTarget(fragment, task) {
     return !ref || task.id.toUpperCase() == "TASK-" + ref[1];
 }
 
-// Match the current shell projection, including translated labels and screen codes.
+// Keep screen codes as search aliases, without showing them in the results.
 export function findSections(query, surfaces) {
     const normalize = value => value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
     const text = normalize(query);
@@ -62,12 +63,13 @@ export function findSections(query, surfaces) {
         return token.slice(i+1) == word.slice(i+1) || (token[i] == word[i+1] && token[i+1] == word[i] &&
             token.slice(i+2) == word.slice(i+2));
     };
-    return surfaces.flatMap(({id, label, screen}) => {
-        const translated = trUI(label);
-        const names = [translated, label, id, screen].map(normalize);
+    return surfaces.flatMap(surface => {
+        const {id, label, screen} = surface;
+        const translated = sectionLabel(surface);
+        const names = [translated, trUI(label), label, id, screen].filter(Boolean).map(normalize);
         const words = names.join(" ").split(" ");
         const rank = names.includes(text) ? 0 : tokens.every(t => words.some(w => w.includes(t))) ? 1 :
             tokens.every(t => words.some(w => w.includes(t) || near(t, w))) ? 2 : 3;
-        return rank == 3 ? [] : [{type: "section", id, label: translated, sub: screen, rank}];
+        return rank == 3 ? [] : [{type: "section", id, label: translated, rank}];
     }).sort((a,b) => a.rank - b.rank).slice(0, 6);
 }

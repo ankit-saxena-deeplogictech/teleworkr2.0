@@ -178,8 +178,7 @@ function _renderClock() {
         ${body}
         ${showOffline ? states.offline({buffered: queuedSeconds ? _hm(queuedSeconds) : (localRunning ? "0m" : null)}) : ""}
         ${(state.queue.conflicts||[]).length ? `<div class="tr-empty" style="color:var(--ember);margin-top:8px">
-            ${trUI`${state.queue.conflicts.length} buffered entr${englishSuffix(state.queue.conflicts.length, "y", "ies")} didn't match
-            the server — review in Timesheet &amp; Friday close on the full site.`}</div>` : ""}
+            ${trUI`${state.queue.conflicts.length} time entr${englishSuffix(state.queue.conflicts.length, "y", "ies")} couldn’t sync. Open Timesheet on the full site to review.`}</div>` : ""}
     </div>`;
 
     card.querySelector('[data-mb="in"]')?.addEventListener("click", _ => _clockIn());

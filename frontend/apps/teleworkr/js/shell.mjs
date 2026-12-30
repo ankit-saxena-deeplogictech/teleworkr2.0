@@ -14,7 +14,7 @@
  */
 
 import {createWorkspace} from "./workspace.mjs";
-import {effectiveTheme} from "./navigation.mjs";
+import {effectiveTheme, sectionLabel} from "./navigation.mjs";
 import {language} from "./language.mjs";
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "./messages.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -60,12 +60,7 @@ import {omniBar} from "../components/omni-bar/omni-bar.mjs";
 
 const API_SHELL = "shell", API_CLOCK = "clock", API_NOTIF = "notifications", API_CHAT = "chat";
 
-/**
- * Screens land one increment at a time. A surface with no entry here still shows
- * — the catalogue and the person's access to it are already decided by A7 — but
- * renders the "not built yet" placeholder instead of a page. Adding a screen is
- * one line here, not a branch in setSurface.
- */
+// Render only destinations granted by the workspace projection.
 const SCREENS = {day: renderDayBoard, training: renderTraining, trainingtrack: renderTraining,
     surveys: renderSurveys, surveybuild: renderSurveys, tasks: renderTasks, timesheet: renderTimesheet,
     team: renderTeam, calendar: renderCalendar, leave: renderLeave, policy: renderPolicy, runs: renderRuns,
@@ -191,7 +186,7 @@ async function refreshProjection() {
         // The shell itself could not load. This is the one error that cannot be
         // rendered inside the shell, so it replaces it.
         const root = document.querySelector("#surface");
-        root.innerHTML = states.error({title: trUI("TeleWorkr could not start"),
+        root.innerHTML = states.error({title: trUI("Teleworkr could not start"),
             what: response?.reason || trUI("The server did not respond."),
             safe: trUI("Nothing you have recorded is affected."),
             reference: `SHELL-${Date.now().toString(36).toUpperCase().slice(-4)}`});
@@ -239,7 +234,7 @@ function _renderOrgBootstrap(loginResponse) {
     const orgName = loginResponse.suborg || loginResponse.org || "";
     root.innerHTML = `<div class="page">
         <div class="orgboot">
-            <div class="up t3">${trUI("TeleWorkr · first sign-in")}</div>
+            <div class="up t3">${trUI("Teleworkr · first sign-in")}</div>
             <h2>${trUI("Set up your organisation")}</h2>
             <p class="t2 sm">${trUI("Your identity is verified.")} <b>${states.esc(orgName)}</b> ${trUI("does not exist\n                here yet — creating it makes you its first admin.")}</p>
             <div class="orgboot-form">
@@ -310,7 +305,7 @@ function _renderWizardStep1() {
 
     root.innerHTML = `<div class="page">
         <div class="orgboot">
-            <div class="up t3">${trUI("TeleWorkr · first sign-in")}</div>
+            <div class="up t3">${trUI("Teleworkr · first sign-in")}</div>
             <h2>${trUI`Welcome, ${states.esc(person.display_name || person.email || "")}`}</h2>
             <p class="t2 sm">${states.esc(person.email || "")}</p>
             <div class="orgboot-form">
@@ -340,7 +335,7 @@ async function _renderWizardStep2() {
     }
 
     root.innerHTML = `<div class="page">
-        <div class="up t3">${trUI("TeleWorkr · first sign-in")}</div>
+        <div class="up t3">${trUI("Teleworkr · first sign-in")}</div>
         <h2 style="margin-top:4px">${trUI("Your working window")}</h2>
         <p class="t2 sm">${trUI("Declaring it is what makes the overlap board, send-later and your own capacity view work.")}</p>
         <div class="row wrap" style="gap:14px;margin-top:14px;align-items:flex-start">
@@ -360,12 +355,12 @@ async function _renderWizardStep2() {
                 <div class="sm" id="wz-preview-result" style="margin-top:6px"></div>
             </div>
             <div class="tr-card" style="flex:1;min-width:280px">
-                <div class="up t3">${trUI("What TeleWorkr records")}</div>
+                <div class="up t3">${trUI("What Teleworkr records")}</div>
                 <div class="sm" style="margin-top:8px">
                     <div class="row" style="gap:8px"><span class="chip">${trUI("Yes")}</span><span class="grow">${trUI("Clock in and out times, and which task the timer is on")}</span></div>
-                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip">${trUI("Yes")}</span><span class="grow">${trUI("Which apps you launch from TeleWorkr, and when")}</span></div>
+                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip">${trUI("Yes")}</span><span class="grow">${trUI("Which apps you launch from Teleworkr, and when")}</span></div>
                     <div class="row" style="gap:8px;margin-top:6px"><span class="chip">${trUI("Yes")}</span><span class="grow">${trUI("Idle periods over 10 minutes — you always get to keep or discard them")}</span></div>
-                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip warn">${trUI("No")}</span><span class="grow">${trUI("Screenshots, keystrokes, your screen, or anything outside TeleWorkr")}</span></div>
+                    <div class="row" style="gap:8px;margin-top:6px"><span class="chip warn">${trUI("No")}</span><span class="grow">${trUI("Screenshots, keystrokes, your screen, or anything outside Teleworkr")}</span></div>
                     <div class="row" style="gap:8px;margin-top:6px"><span class="chip warn">${trUI("No")}</span><span class="grow">${trUI("Your location beyond the timezone you set above")}</span></div>
                 </div>
                 <div class="sm t3" style="margin-top:10px">${trUI("Your manager sees weekly totals and task time — not minute-by-minute activity.")}</div>
@@ -480,16 +475,8 @@ function setSurface(surfaceId, item) {
     if (showCall(root, surfaceId == "telemeet") && surfaceId == "telemeet") return;
     if (screen) return screen(root, item);
 
-    // No screen registered yet. Say so plainly rather than rendering an empty
-    // page that looks like a bug — access to the surface is already decided,
-    // only the screen itself is still pending.
-    root.innerHTML = `<div class="page">
-        <h2 class="disp" style="font-size:19px">${states.esc(trUI(surface.label))}</h2>
-        <p class="t2 sm" style="margin-top:4px">${trUI`Wireframe ${states.esc(surface.screen)} · ${states.esc(surface.classification)} surface`}</p>
-        <div style="margin-top:22px">${states.empty({
-            title: trUI("This screen is not built yet"),
-            body: trUI("The surface is in the catalogue and your access to it is already decided. The screen itself lands in a later increment.")})}</div>
-    </div>`;
+    root.innerHTML = `<div class="page">${states.empty({
+        title: sectionLabel(surface), body: trUI("This section is currently unavailable.")})}</div>`;
 }
 
 const _canReach = surfaceId => Boolean(surfaceId) && Boolean(_surface(surfaceId));

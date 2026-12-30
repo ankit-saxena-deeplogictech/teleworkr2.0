@@ -3,6 +3,10 @@
  */
 import {trUI} from "./messages.mjs";
 
+export function sectionLabel({id, label}) {
+    return id === "timesheet" ? trUI("Timesheet") : trUI(label);
+}
+
 export function navigationFor({tabs=[], consoles=[]}) {
     const remaining = new Map(consoles.flatMap(group => group.surfaces).map(surface => [surface.id, surface]));
     for (const tab of tabs) remaining.delete(tab.id);

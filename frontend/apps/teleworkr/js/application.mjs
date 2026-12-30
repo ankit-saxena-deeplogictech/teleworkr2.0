@@ -35,8 +35,9 @@ const main = async (desiredURL, desiredData) => {
 	await _addPageLoadInterceptors(); await _readConfig(); await _registerComponents();
 	const language = i18n.getSessionLang();
     document.documentElement.lang = language;
-    // Existing sessions may still cache the original sign-in-only bundle.
-    if (!(await i18n.getI18NObject(language)).Sections) await i18n.getI18NObject(language, true);
+    // Refresh sessions that predate the current navigation or sign-in Help.
+    const bundle = await i18n.getI18NObject(language);
+    if (!bundle.Sections || !bundle.Help) await i18n.getI18NObject(language, true);
     const decodedURL = new URL(desiredURL || router.decodeURL(window.location.href)), justURL = util.baseURL(decodedURL);
 
 	if (justURL == APP_CONSTANTS.INDEX_HTML) router.loadPage(APP_CONSTANTS.LOGIN_HTML);

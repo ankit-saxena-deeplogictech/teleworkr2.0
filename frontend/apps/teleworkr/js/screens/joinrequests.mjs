@@ -25,7 +25,7 @@ export function stopJoinRequest() {
 export async function renderJoinRequest(root) {
     stopJoinRequest();
     root.innerHTML = `<div class="page"><div class="orgboot join-request">
-        <div class="up t3">${trUI("TeleWorkr · first sign-in")}</div>
+        <div class="up t3">${trUI("Teleworkr · first sign-in")}</div>
         <section class="col" aria-live="polite">${states.loading({rows: 3})}</section>
         <div class="sm" role="alert"></div>
         <div class="row"><button class="btn" data-refresh>${trUI("Refresh")}</button>

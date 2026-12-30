@@ -2,14 +2,14 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 import {icon} from "./navigationicons.mjs";
-import {navigationFor} from "./navigation.mjs";
+import {navigationFor, sectionLabel} from "./navigation.mjs";
 import {trUI} from "./messages.mjs";
 import {states} from "./states.mjs";
 import {session} from "/framework/js/session.mjs";
 
 const SIDEBAR_KEY = "__teleworkr_sidebar";
 const link = surface => `<button type="button" class="nav-item" data-surface="${states.esc(surface.id)}">
-    ${icon(surface.id === "apps" ? "more" : surface.id)}<span>${states.esc(trUI(surface.label))}</span></button>`;
+    ${icon(surface.id === "apps" ? "more" : surface.id)}<span>${states.esc(sectionLabel(surface))}</span></button>`;
 
 export function createWorkspace({navigate, dismissPopovers, signal}) {
     const byId = id => document.getElementById(id);
@@ -82,7 +82,7 @@ export function createWorkspace({navigate, dismissPopovers, signal}) {
     function activate(surface) {
         dismiss(false);
         active = surface;
-        const name = surface ? trUI(surface.label) : "";
+        const name = surface ? sectionLabel(surface) : "";
         content.setAttribute("aria-label", name);
         byId("surface-name").textContent = name;
         byId("surface-name").title = name;

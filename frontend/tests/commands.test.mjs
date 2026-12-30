@@ -48,7 +48,16 @@ test("Find matches only reachable navigation labels, partial names and screen co
     const surfaces = [{id: "calendar", label: "Calendar", screen: "E1"}, {id: "team", label: "Team", screen: "E3"}];
     for (const query of ["Calendar (E1)", "calen", "Calednar", "e1"])
         assert.equal(findSections(query, surfaces)[0].id, "calendar");
+    const match = findSections("e1", surfaces)[0];
+    assert.equal(match.label, "Calendar");
+    assert.equal(match.sub, undefined);
     assert.equal(findSections("e3", surfaces)[0].id, "team");
     assert.deepEqual(findSections("Settings", surfaces), []);
     assert.deepEqual(findSections("I1", surfaces), []);
+});
+
+test("the shorter Timesheet label keeps the full name searchable", () => {
+    const surfaces = [{id: "timesheet", label: "Timesheet & Friday close", screen: "C5"}];
+    for (const query of ["timesheet", "Friday close", "C5"])
+        assert.equal(findSections(query, surfaces)[0].label, "Timesheet");
 });

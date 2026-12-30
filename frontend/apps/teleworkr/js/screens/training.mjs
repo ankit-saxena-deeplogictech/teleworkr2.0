@@ -393,7 +393,7 @@ function _printCertificate(row) {
         <style>body{font-family:Georgia,serif;max-width:720px;margin:40px auto;padding:0 20px;color:#111}
         h1{font-size:26px}.rule{border-top:1px solid #ccc;margin:24px 0}.mono{font-family:monospace}
         .muted{color:#555}</style></head><body>
-        <h1>${trUI("TeleWorkr — Certificate")}</h1>
+        <h1>${trUI("Teleworkr — Certificate")}</h1>
         <p class="muted">${trUI("This certificate is rendered from the training record, not stored as a file.")}</p>
         <div class="rule"></div>
         <p><b>${trUI("Course:")}</b> ${row.title} (v${row.version})</p>
