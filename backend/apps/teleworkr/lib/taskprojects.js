@@ -68,6 +68,13 @@ exports.requireAccessViaAsync = async function(exec, org_id, project_id, person_
     return project;
 }
 
+/** Use the same employment, grant and erasure rules for legacy and ungrouped
+ * work. The write path passes its transaction and a single recipient. */
+exports.eligibleAssigneesAsync = async function(org_id, {exec, person_id, legacyLabel, exclude}={}) {
+    const readers = await _readersViaAsync(exec || {getQuery: db.getQueryOrThrow}, org_id, person_id);
+    return readers.filter(reader => reader.person_id != exclude && !reader.denied.has(legacyLabel)).map(_publicPerson);
+}
+
 exports.assigneesAsync = async function(org_id, project_id, actor_person_id, legacyLabel) {
     return db.runInTransactionAsync(async exec => {
         const project = await exports.requireAccessViaAsync(exec, org_id, project_id, actor_person_id);

@@ -536,6 +536,11 @@ async function _testAssignment(w) {
     const {assignees} = await call("assignees");
     _check("the picker excludes self and people without task access",
         assignees.map(p => p.display_name).join(",") == "bob,carol,dave");
+    await dblayer.runCmdOrThrow("UPDATE person SET pseudonymised_at=1 WHERE person_id=?", [w.carol]);
+    _check("a retained pseudonym cannot receive work even with an old employment and grant",
+        !(await call("assignees")).assignees.some(p => p.person_id == w.carol) &&
+        !(await call("create", {title: "Bad assignment", assignee_person_id: w.carol})).result);
+    await dblayer.runCmdOrThrow("UPDATE person SET pseudonymised_at=NULL WHERE person_id=?", [w.carol]);
     const created = await call("create", {title: "Assigned at creation", assignee_person_id: w.bob});
     const audit = await dblayer.getQueryOrThrow(
         "SELECT * FROM audit_event WHERE org_id=? AND action='task.assigned' AND object_ref=?",

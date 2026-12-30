@@ -65,27 +65,6 @@ async function _requireAsync(org_id, actor_person_id, capability) {
 // creating
 // ---------------------------------------------------------------------------
 
-// task.read is org-scoped. Check active grants in bulk without recording a
-// permission use for every potential recipient. Recheck on the write connection.
-async function _eligibleAsync(org_id, actor, target, exec, project=null) {
-    const today = _today();
-    const sql = `SELECT p.person_id, p.display_name
-        FROM employment e JOIN person p ON p.person_id=e.person_id
-        JOIN capability_grant g ON g.org_id=e.org_id AND g.person_id=e.person_id
-        WHERE e.org_id=? AND e.valid_from<=? AND (e.valid_to IS NULL OR e.valid_to>?)
-          AND e.status IN ('active','probation','notice') AND p.person_id ${target ? "=" : "<>"} ?
-          AND NOT EXISTS (SELECT 1 FROM capability_grant d WHERE d.org_id=e.org_id AND d.person_id=e.person_id
-              AND d.capability='task.read' AND d.effect='deny' AND d.scope_type='project' AND d.scope_ref=?
-              AND d.revoked_at IS NULL AND d.valid_from<=? AND (d.valid_to IS NULL OR d.valid_to>?))
-          AND g.capability='task.read' AND g.scope_type='org' AND g.revoked_at IS NULL
-          AND g.valid_from<=? AND (g.valid_to IS NULL OR g.valid_to>?)
-        GROUP BY p.person_id,p.display_name
-        HAVING COUNT(*)=SUM(CASE WHEN g.effect='allow' THEN 1 ELSE 0 END)
-        ORDER BY p.display_name,p.person_id`;
-    const params = [org_id, today, today, target || actor || "", project, today, today, today, today];
-    return exec ? exec.getQuery(sql, params) : dblayer.getQueryOrThrow(sql, params);
-}
-
 /** Review unfinished assignments without expanding task or directory access.
  * Keep owners with expired employment so that their work can still be moved. */
 exports.handoverAsync = async function(org_id, actor_person_id) {
@@ -115,18 +94,19 @@ exports.assigneesAsync = async function(org_id, actor_person_id, task_ref, proje
         const task = await _taskByRefViaAsync(null, org_id, task_ref, scope);
         if (!task) throw new Error("Task not found.");
         if (task.project_id) return projects.assigneesAsync(org_id, task.project_id, actor_person_id, task.project);
-        return _eligibleAsync(org_id, null, null, null, task.project);
+        return projects.eligibleAssigneesAsync(org_id, {legacyLabel: task.project});
     }
     await _requireAsync(org_id, actor_person_id, "task.create");
     const decision = await permissions.checkAsync({org_id, actor_person_id, capability: "task.assign"});
     if (!decision.allowed) return [];
     if (project_id) return (await projects.assigneesAsync(org_id, project_id, actor_person_id))
         .filter(p => p.person_id != actor_person_id);
-    return _eligibleAsync(org_id, actor_person_id);
+    return projects.eligibleAssigneesAsync(org_id, {exclude: actor_person_id});
 }
 
 async function _checkAssigneeViaAsync(exec, org_id, person_id, project) {
-    if (typeof person_id != "string" || !person_id || !(await _eligibleAsync(org_id, null, person_id, exec, project)).length)
+    if (typeof person_id != "string" || !person_id ||
+        !(await projects.eligibleAssigneesAsync(org_id, {exec, person_id, legacyLabel: project})).length)
         throw new Error("That assignee is unavailable. Choose a current team member with task access.");
 }
 
