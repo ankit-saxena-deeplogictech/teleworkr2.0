@@ -47,8 +47,8 @@
     color: var(--t1); font-size: 12.5px; font-weight: 500; cursor: pointer; transition: .14s var(--ease); }
 .tmt-ctl:hover { background: var(--raise); }
 .tmt-ctl.off { background: var(--ember-w); border-color: var(--ember); color: var(--ember); }
-.tmt-ctl.on { background: var(--brand-w); border-color: var(--brand); color: var(--brand); }
-.tmt-ctl.leave { background: var(--ember); border-color: var(--ember); color: #fff; }
+.tmt-ctl.on { background: var(--brand-w); border-color: var(--brand); color: var(--brand-text); }
+.tmt-ctl.leave { background: var(--ember); border-color: var(--ember); color: var(--on-ember); }
 .tmt-banner { font-size: 12px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--dawn-w); color: var(--dawn);
     border: 1px solid var(--dawn); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tmt-banner.info { background: var(--iris-w); color: var(--iris); border-color: var(--iris); }
@@ -69,7 +69,7 @@
 .tmt-line .tmt-kind { font-family: var(--f-data); font-size: 9px; letter-spacing: .06em; text-transform: uppercase; flex: none;
     padding: 2px 6px; border-radius: 5px; margin-top: 2px; }
 .tmt-kind.note { color: var(--t2); background: var(--stroke); }
-.tmt-kind.action { color: var(--brand); background: var(--brand-w); }
+.tmt-kind.action { color: var(--brand-text); background: var(--brand-w); }
 .tmt-kind.decision { color: var(--plum); background: var(--plum-w); }
 .tmt-line .tmt-actions { margin-left: auto; display: flex; gap: 6px; flex: none; }
 .tmt-line .tmt-actions button { font-size: 10.5px; color: var(--t3); cursor: pointer; }

@@ -23,7 +23,7 @@
     color: var(--t1); font-size: 12.5px; font-weight: 500; transition: .14s var(--ease); }
 .btn:hover { background: var(--raise); }
 .btn.pri { background: var(--brand); border-color: var(--brand); color: #fff; }
-.btn.danger { background: var(--ember); border-color: var(--ember); color: #fff; }
+.btn.danger { background: var(--ember); border-color: var(--ember); color: var(--on-ember); }
 
 /* loading — skeletons match the real layout, never a full-page spinner */
 .skel { display: flex; flex-direction: column; gap: 10px; padding: 4px 0; }
@@ -79,5 +79,5 @@ label.tw-field > .inp { max-width: 100%; min-width: 0; }
 label.tw-field.grow { min-width: min(160px, 100%); }
 .tw-caption { overflow-wrap: anywhere; }
 .tw-caption small { margin-inline-start: 5px; font-size: 11px; font-weight: 400; color: var(--t2); }
-.tw-caption .tw-required { color: var(--brand); font-weight: 600; }
+.tw-caption .tw-required { color: var(--brand-text); font-weight: 600; }
 .tw-caption .tw-prefilled { color: var(--t2); font-style: italic; }

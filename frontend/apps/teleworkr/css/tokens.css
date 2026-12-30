@@ -19,6 +19,7 @@
     --brand: #1B6FE0;
     --brand-2: #00C2D1;
     --brand-ink: #071A33;
+    --focus: var(--brand-text);
 
     /* status accents — functional, never brand */
     --dawn: #FFB25C;    /* your window · live · now */
@@ -35,9 +36,13 @@
 /* Night is the default surface. Both themes are defined explicitly so nothing
    inherits a colour from the host page. */
 :root, :root[data-theme="night"] {
+    color-scheme: dark;
     --void: #070A11; --canvas: #0C1120; --panel: #131B2E; --raise: #1A2438; --hover: #202B44;
     --stroke: #212C45; --stroke-2: #2E3B59;
-    --t1: #EAEFF9; --t2: #9CAAC4; --t3: #7C8AA8;
+    --t1: #EAEFF9; --t2: #9CAAC4; --t3: #8694B0;
+    --brand-text: #82B9FF; --on-ember: var(--brand-ink);
+    --strong-stroke: #3A4A6E; --strong-stroke-2: #7384A7;
+    --strong-t2: #C2CDE2; --strong-t3: #B2BFD8;
     --dawn-w: rgba(255,178,92,.13); --mint-w: rgba(63,217,180,.12);
     --iris-w: rgba(128,147,255,.13); --ember-w: rgba(255,122,107,.12); --plum-w: rgba(197,139,255,.13);
     --brand-w: rgba(27,111,224,.20);
@@ -47,9 +52,13 @@
 }
 
 :root[data-theme="day"] {
+    color-scheme: light;
     --void: #EEF1F7; --canvas: #F6F8FC; --panel: #FFFFFF; --raise: #F2F5FA; --hover: #E9EEF7;
     --stroke: #DDE3EE; --stroke-2: #C6D0E2;
-    --t1: #111827; --t2: #54617A; --t3: #67748F;
+    --t1: #111827; --t2: #54617A; --t3: #5C6982;
+    --brand-text: #155CB0; --on-ember: #FFFFFF;
+    --strong-stroke: #A9B4C9; --strong-stroke-2: #7A8598;
+    --strong-t2: #35405A; --strong-t3: #3F4D66;
     --dawn: #A2610B; --mint: #0F8469; --iris: #4353CE; --ember: #C0402F; --plum: #7E3AC2;
     --dawn-w: rgba(199,122,21,.10); --mint-w: rgba(18,150,122,.10);
     --iris-w: rgba(67,83,206,.09); --ember-w: rgba(192,64,47,.09); --plum-w: rgba(126,58,194,.09);
@@ -62,9 +71,13 @@
 /* Someone who has expressed no preference in-product gets their system's. */
 @media (prefers-color-scheme: light) {
     :root:not([data-theme="night"]) {
+        color-scheme: light;
         --void: #EEF1F7; --canvas: #F6F8FC; --panel: #FFFFFF; --raise: #F2F5FA; --hover: #E9EEF7;
         --stroke: #DDE3EE; --stroke-2: #C6D0E2;
-        --t1: #111827; --t2: #54617A; --t3: #67748F;
+        --t1: #111827; --t2: #54617A; --t3: #5C6982;
+        --brand-text: #155CB0; --on-ember: #FFFFFF;
+        --strong-stroke: #A9B4C9; --strong-stroke-2: #7A8598;
+        --strong-t2: #35405A; --strong-t3: #3F4D66;
         --dawn: #A2610B; --mint: #0F8469; --iris: #4353CE; --ember: #C0402F; --plum: #7E3AC2;
         --dawn-w: rgba(199,122,21,.10); --mint-w: rgba(18,150,122,.10);
         --iris-w: rgba(67,83,206,.09); --ember-w: rgba(192,64,47,.09); --plum-w: rgba(126,58,194,.09);
@@ -75,19 +88,11 @@
     }
 }
 
-/* I2 slice 1 — increase contrast, a designed adjustment to the tokens WCAG
-   contrast actually turns on (border/text), not a blanket CSS filter.
-   Two mutually-exclusive, higher-specificity selectors (two attributes each,
-   same as [data-theme="x"][data-contrast="high"] would be) so this always
-   wins over the OS-preference media query above regardless of source order,
-   whether or not an explicit in-app theme has been chosen. */
-:root[data-contrast="high"]:not([data-theme="day"]) {
-    --stroke: #3A4A6E; --stroke-2: #4C5E85;
-    --t2: #C2CDE2; --t3: #A7B3CE;
-}
-:root[data-theme="day"][data-contrast="high"] {
-    --stroke: #A9B4C9; --stroke-2: #8A96AE;
-    --t2: #35405A; --t3: #475268;
+/* Derive high contrast from the active palette, including live changes to
+   the system theme when no explicit theme has been selected. */
+:root[data-contrast="high"] {
+    --stroke: var(--strong-stroke); --stroke-2: var(--strong-stroke-2);
+    --t2: var(--strong-t2); --t3: var(--strong-t3);
 }
 
 * { box-sizing: border-box; }
@@ -99,9 +104,9 @@ html { scroll-behavior: smooth; }
    logic the day/night theme blocks above already use. */
 :root[data-reduce-motion="on"] *, :root[data-reduce-motion="on"] *::before, :root[data-reduce-motion="on"] *::after
     { animation: none !important; transition: none !important; }
-:root[data-reduce-motion="on"] html { scroll-behavior: auto; }
+:root[data-reduce-motion="on"] { scroll-behavior: auto; }
 
-:root[data-kbd-mode="on"] :focus-visible { outline-width: 3px; outline-offset: 3px; }
+:root[data-kbd-mode="on"] :focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 
 body {
     margin: 0;
@@ -113,8 +118,8 @@ body {
     -webkit-font-smoothing: antialiased;
 }
 
-::selection { background: var(--iris); color: #fff; }
-:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+::selection { background: var(--t1); color: var(--panel); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
 button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
 a { color: var(--iris); text-decoration: none; }
 h1, h2, h3, h4 { font-family: var(--f-display); margin: 0; font-weight: 600; letter-spacing: -.01em; }
