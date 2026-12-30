@@ -23,6 +23,7 @@ const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const projects = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskprojects.js`);
+const taskfiles = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskfiles.js`);
 const taskrefs = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskrefs.js`);
 const taskcreation = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskcreation.js`);
 const visibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
@@ -723,6 +724,7 @@ exports.deleteTaskAsync = async function(request) {
                 WHERE org_id=? AND from_task_id=? AND relation_type='blocks' AND resolved_at IS NULL LIMIT 1`,
                 [task.org_id, task.task_id]);
             if (active.length) throw new Error("Resolve the tasks this one blocks before deleting it.");
+            await taskfiles.deleteForTaskViaAsync(exec, task);
             for (const table of ["task_relation", "task_watcher", "task_comment", "task_event"])
                 await exec.runCmd(`DELETE FROM ${table} WHERE ${table == "task_relation" ?
                     "(from_task_id=? OR to_task_id=?)" : "task_id=?"}`,

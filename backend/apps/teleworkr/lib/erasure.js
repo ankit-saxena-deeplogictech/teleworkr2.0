@@ -27,6 +27,7 @@ const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
+const taskfiles = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskfiles.js`);
 const entityshapes = require(`${TELEWORKR_CONSTANTS.LIBDIR}/entityshapes.js`);
 
 const _uuid = _ => serverutils.generateUUID(false);
@@ -114,6 +115,7 @@ exports.releaseLegalHoldAsync = async function(request) {
             const released_at = _now();
             await exec.runCmd("UPDATE legal_hold SET released_at=?, released_by=? WHERE org_id=? AND hold_id=?",
                 [released_at, request.actor_person_id, request.org_id, request.hold_id]);
+            await taskfiles.releaseViaAsync(exec, request.org_id);
             return {...hold, released_at, released_by: request.actor_person_id};
         }});
 }
@@ -214,14 +216,16 @@ async function _taskCandidatesAsync(org_id, person_id, exec) {
             "SELECT 1 AS x FROM task_comment WHERE task_id=? AND person_id != ? LIMIT 1", [task.task_id, person_id], exec);
         const otherWatcher = await _query(
             "SELECT 1 AS x FROM task_watcher WHERE task_id=? AND person_id != ? LIMIT 1", [task.task_id, person_id], exec);
-        if (otherComment.length || otherWatcher.length) retained.push(task); else erasable.push(task);
+        const keepFile = await taskfiles.retainsTaskViaAsync(exec || {getQuery: dblayer.getQueryOrThrow}, task, person_id);
+        if (otherComment.length || otherWatcher.length || keepFile) retained.push(task); else erasable.push(task);
     }
     return {erasable, retained};
 }
 
 /** Counts (and, when not dryRun, deletes) every curated entity's matching rows, split by whether a hold blocks them. */
 async function _processCuratedAsync(org_id, person_id, holds, exec, dryRun) {
-    const erased = [], blocked = [];
+    const {erased, blocked} = await taskfiles.eraseViaAsync(exec || {getQuery: dblayer.getQueryOrThrow},
+        org_id, person_id, dryRun);
     for (const {entity, columns} of CURATED_ERASE) {
         const where = columns.map(c => `${c}=?`).join(" OR ");
         const params = [org_id, ...columns.map(_ => person_id)];
@@ -240,7 +244,7 @@ async function _processTaskAsync(org_id, person_id, holds, exec, dryRun) {
     const {erasable, retained} = await _taskCandidatesAsync(org_id, person_id, exec);
     const erased = [], blocked = [];
     if (retained.length) blocked.push({entity: "task", count: retained.length,
-        reason: "Retained — another person has commented on or is watching these tasks."});
+        reason: "Retained because another person participates or a file is under legal hold."});
     if (erasable.length) {
         const hold = _holdBlocking(holds, "task");
         if (hold) blocked.push({entity: "task", count: erasable.length, reason: `Legal hold: ${hold.reason}`});

@@ -25,6 +25,7 @@ const capabilities = require(`${TELEWORKR_CONSTANTS.LIBDIR}/capabilities.js`);
 const entityshapes = require(`${TELEWORKR_CONSTANTS.LIBDIR}/entityshapes.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const taskfiles = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskfiles.js`);
 const taskVisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
@@ -261,6 +262,7 @@ async function _exportBundleAsync(org_id, person_id, viewer=person_id) {
     return {meta: {exported_at: _now(), org_id, person_id}, person, employments,
         working_windows: workingWindows, time_entries: timeEntries, timesheets,
         timesheet_entries: timesheetEntries, audit_entries_about_me: auditEntries,
+        task_files: await taskfiles.exportAsync(org_id, person_id, viewer),
         tasks: myTasks, comments: myComments, leave_requests: leaveRequests, leave_ledger: leaveLedger,
         wellbeing_signals: signalLedger, wiki_pages: wikiPages};
 }

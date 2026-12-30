@@ -133,6 +133,8 @@ const REGISTER = Object.freeze({
         note: "The activity trail: status transitions and field changes, with before and after."},
     page_version: {shape: SHAPES.VERSIONED_POINTER, erasure: ERASURE.PSEUDONYMISE, keep: null, anchor: ANCHORS.NONE,
         note: "Same shape as leave policy. last_reviewed is not updated_at."},
+    task_file: {shape: SHAPES.EDGE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
+        note: "Encrypted task uploads follow the task lifetime and uploader erasure, subject to active holds."},
     attachment: {shape: SHAPES.EDGE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
         note: "One edge for task, page and message. Sharing state lives on the file, never on the edge."},
 
