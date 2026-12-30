@@ -235,7 +235,7 @@
 @media (max-width: 540px) {
     #surface-name { font-size: 14px; }
     .hdr { gap: 2px; padding-inline: 4px; }
-    .clock { flex: 0 1 auto; min-width: 0; padding-left: 5px; gap: 5px; }
+    .clock { flex: none; max-width: calc(100% - 144px); padding-left: 5px; gap: 5px; }
     .clock .live { display: none; }
     .clock .act { min-width: 0; padding-inline: 8px; overflow-wrap: anywhere; letter-spacing: normal; }
     .clock .val { font-size: 12px; flex: none; }

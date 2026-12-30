@@ -21,6 +21,7 @@ import {apiman} from "../apiclient.mjs";
 import {clientEventId} from "../clientevent.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {sectionPicker, bindSectionPicker} from "./sectionpicker.mjs";
 import {courseCard} from "../../components/course-card/course-card.mjs";
 import {certificateRow} from "../../components/certificate-row/certificate-row.mjs";
 import {questionCard} from "../../components/question-card/question-card.mjs";
@@ -55,14 +56,15 @@ async function _view() {
         ...(state.canTrack ? [["track", trUI("Track progress")]] : []),
         ...(state.canPublish ? [["courses", trUI("Manage courses")]] : [])];
     root.innerHTML = `<div class="page tr">
-        <div class="tr-tabs">${tabs.map(([id, label]) =>
-            `<button class="tr-tab${state.tab == id ? " on" : ""}" data-tr="tab" data-tab="${id}" aria-pressed="${state.tab == id}">${label}</button>`).join("")}
-        </div>
+        ${sectionPicker(tabs, state.tab, "tr")}
         <div class="tr-view" id="tr-view"></div>
     </div>`;
-    for (const button of root.querySelectorAll("[data-tr=\"tab\"]"))
-        button.addEventListener("click", _ => {state.tab = button.getAttribute("data-tab");
-            state.course = null; state.player = null; _view();});
+    bindSectionPicker(root, id => {
+        state.tab = id;
+        state.course = null;
+        state.player = null;
+        _view();
+    });
 
     const view = root.querySelector("#tr-view");
     try {
@@ -93,8 +95,8 @@ async function _catalogue(root) {
         throw new Error(trUI("The course catalogue is unavailable. Try again."));
 
     root.innerHTML = `
-        <div class="row wrap" style="gap:8px">
-            <h2 class="grow">${trUI("Training catalogue")}</h2>
+        <h2>${trUI("Training catalogue")}</h2>
+        <div class="row wrap tr-catalogue-tools">
             <div role="group" aria-label="${trUI("Course filter")}" class="row wrap">
                 ${["All", "Required", "Recommended"].map(label =>
                     `<button class="btn sm" data-filter="${label.toLowerCase()}">${trUI(label)}</button>`).join("")}

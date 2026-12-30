@@ -120,8 +120,8 @@ async function _lobby() {
             <div id="tmt-planner" hidden></div>
             <div id="tmt-instant">
                 <div class="row wrap" style="gap:8px">
-                    <label class="tw-field">${trUI("Call title")}<input aria-required="true" class="inp" id="tmt-title" placeholder="${trUI("What's it about?")}" maxlength="120" style="width:260px"></label>
-                    <label class="tw-field">${trUI("Task ID")}<input data-optional class="inp" id="tmt-task" placeholder="TASK-1042" style="width:230px"></label>
+                    <label class="tw-field">${trUI("Call title")}<input aria-required="true" class="inp" id="tmt-title" placeholder="${trUI("What's it about?")}" maxlength="120"></label>
+                    <label class="tw-field">${trUI("Task ID")}<input data-optional class="inp" id="tmt-task" placeholder="TASK-1042"></label>
                 </div>
                 <div class="up t3">${trUI("Invite 1 to 5 other participants")}</div>
                 <div class="tmt-pick">${state.roster.filter(p => p.person_id != state.myId).map(p => `

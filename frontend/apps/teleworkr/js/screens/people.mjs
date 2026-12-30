@@ -17,6 +17,7 @@ import {apiman} from "../apiclient.mjs";
 import {apimanager} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
+import {sectionPicker, bindSectionPicker} from "./sectionpicker.mjs";
 import {render as renderImport} from "./peopleimport.mjs";
 import {render as renderInvitations} from "./invitations.mjs";
 
@@ -47,13 +48,10 @@ async function _view() {
     if (["task.read", "task.assign", "capability.grant", "people.import"].every(key => state.caps.includes(key)))
         tabs.push(["handover", trUI("Task handover")]);
     root.innerHTML = `<div class="page pe">
-        <div class="tr-tabs">${tabs.map(([id, label]) =>
-            `<button class="tr-tab${state.tab == id ? " on" : ""}" data-pe="tab" data-tab="${id}">${label}</button>`).join("")}
-        </div>
+        ${sectionPicker(tabs, state.tab, "pe")}
         <div class="pe-view" id="pe-view">${states.loading({rows: 5})}</div>
     </div>`;
-    for (const button of root.querySelectorAll('[data-pe="tab"]'))
-        button.addEventListener("click", _ => _navigate(button.dataset.tab));
+    bindSectionPicker(root, id => _navigate(id));
 
     const view = root.querySelector("#pe-view");
     try {
