@@ -32,10 +32,13 @@ function _open(options) {
     if (previous) {previous.focus(); return;}
     const back = document.createElement("div");
     back.className = "confirm-back";
-    back.innerHTML = `<div class="omnibar" role="dialog" aria-label="${trUI("Search and commands")}" aria-modal="true">
-        <label class="sm t2" for="omni-query">${trUI("Search and commands")}</label>
+    back.innerHTML = `<div class="omnibar" role="dialog" aria-labelledby="omni-heading" aria-modal="true">
+        <div class="row">
+            <label id="omni-heading" class="sm t2 grow" for="omni-query">${trUI("Search and commands")}</label>
+            <button type="button" class="btn sm" data-omni-close>${trUI("Close")}</button>
+        </div>
         <input id="omni-query" class="inp omni-input" placeholder="${trUI("Find something or type a command")}" autocomplete="off"
-            role="combobox" aria-label="${trUI("Search and commands")}" aria-expanded="true" aria-controls="omni-list" maxlength="200">
+            role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="omni-list" maxlength="200">
         <div class="omni-status sm" role="status"></div>
         <div class="omni-results" id="omni-list" role="listbox" aria-label="${trUI("Suggestions")}"></div>
         <div class="omni-hint t3 xs">${trUI("↑ ↓ Select &nbsp; · &nbsp; Enter Run &nbsp; · &nbsp; Ctrl/⌘ Enter Open &nbsp; · &nbsp; Esc Close")}</div>
@@ -57,20 +60,15 @@ function _open(options) {
     const close = () => {
         revision++;
         clearTimeout(timer);
+        // A command that opened a task or editor may have already focused it.
+        release(back.contains(document.activeElement) || document.activeElement === document.body);
         back.remove();
-        document.removeEventListener("keydown", keys);
-        if (document.activeElement == document.body) document.querySelector("#omni")?.focus();
     };
-    const keys = event => {
-        if (event.key == "Escape") close();
-        if (event.key == "Tab" && back.isConnected) {
-            const controls = [...back.querySelectorAll("input,button")];
-            const index = controls.indexOf(document.activeElement);
-            event.preventDefault();
-            controls[(index + (event.shiftKey ? -1 : 1) + controls.length) % controls.length].focus();
-        }
-    };
-    document.addEventListener("keydown", keys);
+    const release = states.trapFocus(back.querySelector(".omnibar"), {
+        initial: input, onEscape: close,
+        opener: document.activeElement === document.body ? document.querySelector("#omni") : document.activeElement
+    });
+    back.querySelector("[data-omni-close]").onclick = close;
     back.onclick = event => {if (event.target == back) close();};
 
     function message(text, retry) {
@@ -124,7 +122,7 @@ function _open(options) {
             if (!matches.length) continue;
             heading(name);
             for (const item of matches) add({key: type + item.id + (item.file_index ?? ""), item,
-                label: item.label, sub: type == "meeting" ? new Date(item.starts_at*1000).toLocaleString(uiLanguage,
+                label: item.label, sub: type == "section" ? "" : type == "meeting" ? new Date(item.starts_at*1000).toLocaleString(uiLanguage,
                     {timeZone: userZone(), dateStyle: "medium", timeStyle: "short"}) + " " + userZone() : item.sub, hint: "↗"});
         }
         list.innerHTML = html;
@@ -222,7 +220,6 @@ function _open(options) {
         if (target) run(rows[+target.dataset.i], event.ctrlKey || event.metaKey);
     };
     update();
-    input.focus();
 }
 
 async function _execute(command, options) {

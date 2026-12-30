@@ -927,6 +927,7 @@ function _wireChrome() {
     notifPanel.addEventListener("click", event => event.stopPropagation());
 
     document.addEventListener("keydown", event => {      // A2: cmd-K opens the command bar
+        if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() == "k") {
             event.preventDefault(); document.querySelector("#omni").click();
         }
@@ -935,7 +936,8 @@ function _wireChrome() {
     // I2 slice 1: "?" opens the shortcut sheet — guarded so a literal "?"
     // typed into a field (unlike cmd-K, a bare key needs this) never fires it.
     document.addEventListener("keydown", event => {
-        if (event.key != "?" || event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.key != "?" || event.metaKey || event.ctrlKey || event.altKey ||
+            document.querySelector('[aria-modal="true"]:not([hidden])')) return;
         const target = document.activeElement;
         if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
         event.preventDefault(); _showShortcutSheet();
@@ -1002,14 +1004,12 @@ function _showShortcutSheet() {
         <div class="actions" style="margin-top:14px"><button class="btn pri" data-x="close">${trUI("Close")}</button></div>
     </div>`;
 
-    const done = _ => {back.remove(); document.removeEventListener("keydown", onKey);};
-    const onKey = event => {if (event.key == "Escape") done();};
+    const done = () => {release(); back.remove();};
     back.addEventListener("click", event => {
         if (event.target.getAttribute?.("data-x") == "close" || event.target == back) done();
     });
-    document.addEventListener("keydown", onKey);
     document.body.appendChild(back);
-    back.querySelector('[data-x="close"]').focus();
+    const release = states.trapFocus(back.querySelector(".confirm"), {onEscape: done});
 }
 
 /** Stops the timers, so a signed-out shell does not keep polling. */

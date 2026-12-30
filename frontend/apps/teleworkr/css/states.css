@@ -53,14 +53,15 @@
 .confirm-back { position: fixed; inset: 0; background: rgba(4,8,18,.62); z-index: 200;
     display: grid; place-items: center; animation: fade .16s var(--ease) both; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
-.confirm { width: min(430px, 92vw); background: var(--panel); border: 1px solid var(--stroke-2);
+.confirm { max-height: 90vh; max-height: 90dvh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+    width: min(430px, 92vw); background: var(--panel); border: 1px solid var(--stroke-2);
     border-radius: var(--r-lg); box-shadow: var(--drop); padding: 20px; animation: pop .18s var(--ease) both; }
 .confirm h3 { font-size: 15px; margin-bottom: 8px; }
 .confirm .collateral { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
 .confirm .collateral li { font-size: 12.5px; color: var(--t2); display: flex; align-items: center; gap: 8px; }
 .confirm .collateral li::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--ember); flex: none; }
 .confirm .irreversible { margin-top: 12px; font-size: 12px; color: var(--ember); }
-.confirm .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.confirm .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 
 /* conflict — two versions side by side, nothing discarded silently */
 .conflict { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; text-align: left; }

@@ -120,6 +120,47 @@ const conflict = (options={}) => `<div class="state" role="alert">
     </div>
     ${_actions([{id: "mine", label: trUI("Keep mine")}, {id: "theirs", label: trUI("Keep theirs")}])}</div>`;
 
+// Each new layer owns Tab and Escape until it closes. Re-read available
+// controls on each Tab because a search response can add a Retry button.
+const focusLayers = [];
+function trapFocus(container, {initial, onEscape, opener=document.activeElement}={}) {
+    const controls = () => [...container.querySelectorAll(
+        "a[href], button, input, select, textarea, summary, [tabindex], [contenteditable=true]"
+    )].filter(el => el.tabIndex >= 0 && !el.matches(":disabled") &&
+        !el.closest("[hidden], [inert]") && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+    const focus = target => {
+        if (!target && !container.hasAttribute("tabindex")) container.tabIndex = -1;
+        (target || container).focus();
+    };
+    const keys = event => {
+        // A route change may have removed a dialog before its normal close.
+        if (!container.isConnected) return release(false);
+        if (focusLayers.at(-1) !== keys || event.isComposing || event.defaultPrevented) return;
+        if (event.key === "Escape" && onEscape) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            onEscape();
+        } else if (event.key === "Tab") {
+            const items = controls(), from = items.indexOf(document.activeElement);
+            if (from < 0 || from === (event.shiftKey ? 0 : items.length - 1)) {
+                event.preventDefault();
+                focus(event.shiftKey ? items.at(-1) : items[0]);
+            }
+        }
+    };
+    const release = (restore=true) => {
+        const index = focusLayers.indexOf(keys);
+        if (index < 0) return;
+        focusLayers.splice(index, 1);
+        document.removeEventListener("keydown", keys, true);
+        if (restore && index === focusLayers.length && opener?.isConnected) opener.focus({preventScroll: true});
+    };
+    focusLayers.push(keys);
+    document.addEventListener("keydown", keys, true);
+    focus(initial || controls()[0]);
+    return release;
+}
+
 /**
  * A confirm that states its consequences before it offers the verb.
  *
@@ -135,8 +176,9 @@ function confirmAction(options={}) {
     return new Promise(resolve => {
         const back = document.createElement("div");
         back.className = "confirm-back";
-        back.innerHTML = `<div class="confirm" role="dialog" aria-modal="true">
-            <h3>${esc(options.title)}</h3>
+        const title = esc(options.title || options.confirmLabel || trUI("Confirm"));
+        back.innerHTML = `<div class="confirm" role="dialog" aria-modal="true" aria-label="${title}">
+            <h3>${title}</h3>
             ${options.body ? `<p class="t2 sm" style="margin-top:6px">${esc(options.body)}</p>` : ""}
             ${(options.collateral||[]).length ? `<ul class="collateral">${
                 options.collateral.map(c => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
@@ -146,16 +188,16 @@ function confirmAction(options={}) {
                 <button class="btn ${options.danger?"danger":"pri"}" data-x="confirm">${esc(options.confirmLabel||trUI("Confirm"))}</button>
             </div></div>`;
 
-        const done = answer => {back.remove(); document.removeEventListener("keydown", onKey); resolve(answer);};
-        const onKey = event => {if (event.key == "Escape") done(false);};
+        const done = answer => {release(); back.remove(); resolve(answer);};
         back.addEventListener("click", event => {
             const choice = event.target.getAttribute?.("data-x");
             if (choice) done(choice == "confirm");
             else if (event.target == back) done(false);     // clicking the backdrop cancels, never confirms
         });
-        document.addEventListener("keydown", onKey);
         document.body.appendChild(back);
-        back.querySelector('[data-x="cancel"]').focus();
+        const release = trapFocus(back.querySelector(".confirm"), {
+            initial: back.querySelector('[data-x="cancel"]'), onEscape: () => done(false)
+        });
     });
 }
 
@@ -201,4 +243,4 @@ const confirmDestructive = (options={}) => confirmAction({...options, danger: tr
     irreversible: options.irreversible !== false, confirmLabel: options.confirmLabel||trUI("Delete")});
 
 export const states = {loading, empty, filteredEmpty, error, offline, denied, degraded, conflict,
-    confirmAction, confirmDestructive, toast, bind, esc};
+    confirmAction, confirmDestructive, trapFocus, toast, bind, esc};
