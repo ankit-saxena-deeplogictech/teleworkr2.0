@@ -71,6 +71,8 @@ const REGISTER = Object.freeze({
         note: "A named bundle over capability x scope. Not versioned — H4 pins the evaluated set instead."},
     role_capability: {shape: SHAPES.EDGE, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
         note: "The same capability appears in several roles at different scopes; that difference is the model."},
+    identity_event: {shape: SHAPES.MUTABLE, erasure: ERASURE.PSEUDONYMISE, keep: null, anchor: ANCHORS.NONE,
+        note: "Session cutoff and provider delivery evidence. Retains the pseudonymous subject after erasure."},
     identity_mfa_policy: {shape: SHAPES.MUTABLE, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
         note: "A declared policy record, not personal data — same treatment as signal_definition. This app doesn't enforce MFA itself (the IdP does); this is the governance record of what's expected per role tier."},
 
