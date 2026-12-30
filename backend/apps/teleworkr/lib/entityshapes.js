@@ -109,6 +109,10 @@ const REGISTER = Object.freeze({
         note: "The recipient's own read watermark — a cursor, not a per-row flag, since notification itself stays append-only."},
 
     // --- work and knowledge ---
+    task_project: {shape: SHAPES.MUTABLE, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
+        note: "Organization project metadata. Inactivation retains the project and its task links."},
+    task_project_member: {shape: SHAPES.EFFECTIVE_DATED, erasure: ERASURE.PSEUDONYMISE, keep: null, anchor: ANCHORS.NONE,
+        note: "Membership periods remain attributable to the person record after removal."},
     task_ref_reservation: {shape: SHAPES.APPEND_ONLY, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
         note: "Permanent public numbers per organization. No people or task content."},
     task: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
