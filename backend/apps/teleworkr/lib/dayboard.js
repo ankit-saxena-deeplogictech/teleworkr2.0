@@ -21,6 +21,8 @@ const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const clock = require(`${TELEWORKR_CONSTANTS.LIBDIR}/clock.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
+const taskVisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
+const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const calendar = require(`${TELEWORKR_CONSTANTS.LIBDIR}/calendar.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
@@ -40,10 +42,10 @@ exports.boardAsync = async function(request) {
     const {org_id, person_id} = request;
     const day = request.date || await profiletime.dateAsync(org_id, person_id);
 
-    const [work, dueToday, brief_, presence, week] = await Promise.all([
+    const [work, taskOverview, brief_, presence, week] = await Promise.all([
         // Keep the running session on the same ledger date as the clock API, even after a zone change.
         exports.workAsync(org_id, person_id, request.date),
-        _dueTodayAsync(org_id, person_id, day),
+        _taskOverviewAsync(org_id, person_id, day),
         brief.briefAsync({org_id, person_id}),
         exports.presenceAsync(org_id, person_id),
         _weekAsync(org_id, person_id, day)
@@ -52,7 +54,7 @@ exports.boardAsync = async function(request) {
     return {
         date: day,
         ...work,
-        due_today: dueToday,
+        ...taskOverview,
         // honest zero — no calendar-event entity exists yet (see module note)
         meetings: {count: 0, next: null, reason: "not_tracked"},
         focus: {minutes: null, reason: "not_tracked"},
@@ -101,19 +103,38 @@ exports.workAsync = async function(org_id, person_id, date) {
     return result;
 };
 
-/**
- * Tasks assigned to this person due today, not yet done. Capped the way D1 caps —
- * an exact count first, a handful of rows to name.
- */
-async function _dueTodayAsync(org_id, person_id, day) {
-    const request = {org_id, actor_person_id: person_id, as_of: day};
-    const result = await tasks.listTasksAsync({...request,
-        filters: {view: "assigned", due_date: day, unfinished: true}, page_size: 6});
-    const overdue = await tasks.listTasksAsync({...request,
-        filters: {view: "assigned", overdue: true}, page_size: 1});
-    return {count: result.total, overdue_count: overdue.total,
-        rows: result.rows.map(row =>
-            ({task_ref: row.task_ref, title: row.title, status: row.status, priority: row.priority}))};
+/** Count both scopes in one pass over exactly the rows D1 can show. Keep
+ * the owner queue separate from watched work in the overnight brief. */
+async function _taskOverviewAsync(org_id, person_id, day) {
+    const scope = await taskVisibility.scopeAsync(org_id, person_id);
+    if (!scope.allowed) return {due_today: null, task_summary: null};
+    const visible = scope.clause("t");
+    const counts = await dblayer.getQueryOrThrow(
+        `SELECT t.status, COUNT(*) AS total, COUNT(CASE WHEN t.assignee_person_id=? THEN 1 END) AS assigned
+         FROM task t WHERE ${visible.sql} GROUP BY t.status`, [person_id, ...visible.params]);
+    const list = (filters, options) => tasks.listTasksAsync({org_id, actor_person_id: person_id,
+        as_of: day, preview: true, filters, page_size: 3, ...options});
+    const mine = {view: "assigned"};
+    const recent = {sort: "updated", direction: "desc"};
+    const [due, overdue, queue, recentMine, recentAll] = await Promise.all([
+        list({...mine, due_date: day, unfinished: true}, {page_size: 6}),
+        list({...mine, overdue: true}, {page_size: 1}),
+        list({...mine, unfinished: true}, {sort: "due_date", direction: "asc"}),
+        list(mine, recent),
+        list({}, recent)]);
+    const preview = result => result.rows.map(({task_ref, title, status, due_date, updated_at}) =>
+        ({task_ref, title, status, due_date, updated_at}));
+    const summary = (column, recent) => {
+        const statuses = Object.fromEntries(Object.values(tasks.STATUS).map(key => [key, 0]));
+        for (const row of counts) statuses[row.status] = row[column];
+        return {total: counts.reduce((sum, row) => sum + row[column], 0), statuses, recent: preview(recent)};
+    };
+    return {
+        due_today: {count: due.total, overdue_count: overdue.total,
+            rows: due.rows.map(({task_ref, title, status, priority}) => ({task_ref, title, status, priority}))},
+        task_summary: {assigned: summary("assigned", recentMine), all: summary("total", recentAll),
+            queue: {total: queue.total, rows: preview(queue)}}
+    };
 }
 
 /**

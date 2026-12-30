@@ -16,7 +16,7 @@
  * License: See enclosed LICENSE file.
  */
 
-import {localClock} from "../timezone.mjs";
+import {localClock, localDate} from "../timezone.mjs";
 import {trUI, englishSuffix, statusLabel, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -29,6 +29,8 @@ const API_DAYBOARD = "dayboard", API_CLOCK = "clock", API_TASKS = "tasks", API_W
 
 const BUCKET_ORDER = ["blocks_you", "needs_reply", "moved", "decided"];
 const BUCKET_LABELS = {blocks_you: trUI("Blocks you"), needs_reply: trUI("Needs a reply"), moved: trUI("Moved"), decided: trUI("Decided")};
+const TASK_STATUSES = {to_do: trUI("To do"), in_progress: trUI("In progress"), in_review: trUI("In review"),
+    blocked: trUI("Blocked"), done: trUI("Done")};
 
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
@@ -65,11 +67,14 @@ async function _load(root, owner, background=false) {
         _briefSectionHtml(board), _reconstructCardHtml(board), import("../shell.mjs")]);
     if (!owner.isConnected) return;
 
+    const scope = owner.querySelector('[data-db-scope][aria-pressed="true"]')?.dataset.dbScope || "assigned";
     root.innerHTML = `<div class="page day-board">
         ${briefHtml}
         ${_workingOn(board, shell.projection?.capabilities?.includes("task.edit"))}
         ${_todayStrip(board)}
         ${reconstructHtml}
+        ${board.task_summary ? `<section class="db-card db-tasks" aria-label="${trUI("Tasks")}">
+            ${_tasksHtml(board.task_summary, scope)}</section>` : ""}
         <div class="db-grid">
             ${_needsYou(board)}
             <div class="db-card" data-db-presence aria-live="polite">${_presence(board.presence)}</div>
@@ -80,6 +85,7 @@ async function _load(root, owner, background=false) {
     _wire(root, board);
     const card = root.querySelector("[data-db-presence]");
     const day = root.firstElementChild;
+    _wireTasks(day, board, shell, scope);
     let poll = 0, saving = false;
     day.querySelector('[data-db="complete"]')?.addEventListener("click", async event => {
         if (saving) return;
@@ -179,11 +185,71 @@ function _todayStrip(board) {
         <span>${states.esc(board.meetings.reason=="not_tracked" ? trUI("Meetings not tracked yet") : trUI`${board.meetings.count} meetings`)}</span>
         <span class="dot"></span>
         <span>${states.esc(board.focus.reason=="not_tracked" ? trUI("Focus time not tracked yet") : trUI`${board.focus.minutes}m focus`)}</span>
-        <span class="dot"></span>
-        <span>${trUI("Assigned to me")} · ${trUI`due ${date}`} · <b>${board.due_today.count}</b>
-            · ${trUI`${board.due_today.overdue_count} overdue`}
-            <span class="t3 xs">${trUI("Due includes blocked tasks. Overdue excludes them.")}</span></span>
+        ${board.due_today ? `<span class="dot"></span>
+            <span>${trUI("Assigned to me")} ·
+                <button class="db-link" data-db-tasks="due">${trUI`due ${date}`} · <b>${board.due_today.count}</b></button>
+                · <button class="db-link" data-db-tasks="overdue">${trUI`${board.due_today.overdue_count} overdue`}</button>
+            </span>
+            <span class="t3 xs">${trUI("Due includes blocked tasks. Overdue excludes them.")}</span>` : ""}
     </div>`;
+}
+
+function _tasksHtml(summary, scope) {
+    const {total, statuses, recent} = summary[scope];
+    const views = {assigned: trUI("Assigned to me"), all: trUI("All accessible")};
+    return `<div class="row wrap">
+        <h3 class="grow">${trUI("Tasks")}</h3>
+        <div class="tk-chips" role="group" aria-label="${trUI("View")}">
+            ${Object.entries(views).map(([key, label]) => `<button class="tk-chip${key == scope ? " on" : ""}"
+                data-db-scope="${key}" aria-pressed="${key == scope}">${label}</button>`).join("")}
+        </div>
+    </div>
+    <div class="db-task-counts">${Object.entries({all: trUI("Total"), ...TASK_STATUSES}).map(([key, label]) =>
+        `<button data-db-tasks="status" data-status="${key}">
+            <span class="sm t2">${label}</span><b>${key == "all" ? total : statuses[key]}</b>
+        </button>`).join("")}</div>
+    <div class="db-grid">
+        <div><button class="db-link sm" data-db-tasks="queue">${trUI("My open tasks")} · ${summary.queue.total} →</button>
+            ${summary.queue.rows.map(task => _taskRowHtml(task, false)).join("") ||
+                `<p class="sm t3">${trUI("No unfinished assignments.")}</p>`}
+        </div>
+        <div><button class="db-link sm" data-db-tasks="recent">${trUI("Recently updated")} →</button>
+            ${recent.map(task => _taskRowHtml(task, true)).join("") || `<p class="sm t3">${trUI("No tasks yet")}</p>`}
+        </div>
+    </div>`;
+}
+
+function _taskRowHtml(task, recent) {
+    const when = recent ? `${localDate(task.updated_at)} · ${locale.formatTime(task.updated_at)}` :
+        task.due_date ? trUI`due ${task.due_date}` : trUI("No deadline");
+    return `<button class="db-task-line" data-db-tasks="task" data-ref="${states.esc(task.task_ref)}">
+        <span class="mono t3 xs">${states.esc(task.task_ref)}</span>
+        <span class="sm">${states.esc(task.title)}</span>
+        <span class="t2 xs">${states.esc(TASK_STATUSES[task.status])} · ${states.esc(when)}</span>
+    </button>`;
+}
+
+function _wireTasks(day, board, shell, scope) {
+    const list = (filters, sort, direction) => shell.setSurface("tasks", {type: "filters", filters, sort, direction});
+    day.addEventListener("click", event => {
+        const button = event.target.closest("[data-db-scope], [data-db-tasks]");
+        if (!button) return;
+        const {dbScope, dbTasks, status, ref} = button.dataset;
+        if (dbScope && dbScope != scope) {
+            scope = dbScope;
+            const card = day.querySelector(".db-tasks");
+            card.innerHTML = _tasksHtml(board.task_summary, scope);
+            card.querySelector('[aria-pressed="true"]').focus({preventScroll: true});
+        }
+        switch (dbTasks) {
+            case "task": return shell.setSurface("tasks", {type: "task", id: ref});
+            case "due": return list({view: "assigned", due_date: board.date, unfinished: true});
+            case "overdue": return list({view: "assigned", overdue: true});
+            case "status": return list({view: scope, status});
+            case "queue": return list({view: "assigned", unfinished: true}, "due_date", "asc");
+            case "recent": return list({view: scope}, "updated", "desc");
+        }
+    });
 }
 
 /**
@@ -324,12 +390,12 @@ function _briefRowHtml(item) {
 }
 
 function _glanceLine(board) {
-    const summary = board.brief.summary;
     const parts = [board.meetings.reason=="not_tracked" ? trUI("Meetings not tracked yet") : trUI`${board.meetings.count} meetings`];
-    if (summary.blocked_tasks) parts.push(trUI`${summary.blocked_tasks} of your tasks blocked`);
     // The brief also tracks watched tasks. Use the owner's Day counts here.
-    parts.push(trUI`${board.due_today.count} due today`);
-    if (board.due_today.overdue_count) parts.push(trUI`${board.due_today.overdue_count} overdue`);
+    const blocked = board.task_summary?.assigned.statuses.blocked;
+    if (blocked) parts.push(trUI`${blocked} of your tasks blocked`);
+    if (board.due_today) parts.push(trUI`${board.due_today.count} due today`);
+    if (board.due_today?.overdue_count) parts.push(trUI`${board.due_today.overdue_count} overdue`);
     return parts.join(" · ");
 }
 

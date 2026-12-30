@@ -42,6 +42,7 @@ exports.runTestsAsync = async function(argv) {
         w = await _buildWorld();
         await _testNowNext(w);
         await _testDueToday(w);
+        await _testTaskOverview(w);
         await _testMeetingsAndFocusAreHonest(w);
         await _testNeedsYou(w);
         await _testPresence(w);
@@ -192,6 +193,40 @@ async function _testDueToday(w) {
     const blocked = await refresh();
     _check("blocked tasks stay due on the date and are excluded from overdue",
         blocked.count == 1 && blocked.rows[0]?.status == "blocked" && blocked.overdue_count == 0);
+}
+
+async function _testTaskOverview(w) {
+    const actor = {org_id: w.org_id, actor_person_id: w.carol};
+    const undated = await tasks.createTaskAsync({...actor, title: "Review without a date", status: "in_review"});
+    const hidden = await tasks.createTaskAsync({...actor, title: "Hidden by project deny", project: "Restricted", due_date: DAY});
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.carol, capability: "task.read",
+        scope_type: "project", scope_ref: "Restricted", effect: "deny", granted_by: w.dave});
+    const board = await dayboard.boardAsync({org_id: w.org_id, person_id: w.carol, date: DAY});
+    const summary = board.task_summary;
+    _check("an explicit denial removes a task from every preview and the due count",
+        !JSON.stringify(summary).includes(hidden.title) && board.due_today.count == 1);
+    _check("watching alone adds nothing to my total", summary.all.total == summary.assigned.total + 1);
+    for (const view of ["assigned", "all"]) {
+        const rows = await tasks.listTasksAsync({...actor, filters: {view}, sort: "updated", direction: "desc", page_size: 3});
+        _check(`${view} total and recent updates match the list`, rows.total == summary[view].total &&
+            rows.rows.every((task, i) => summary[view].recent[i].task_ref == task.task_ref &&
+                summary[view].recent[i].updated_at == task.updated_at));
+        for (const status of Object.values(tasks.STATUS)) {
+            const list = await tasks.listTasksAsync({...actor, filters: {view, status}});
+            _check(`${view} · ${status} matches the exact list`, list.total == summary[view].statuses[status]);
+        }
+    }
+    const open = await tasks.listTasksAsync({...actor, filters: {view: "assigned", unfinished: true},
+        sort: "due_date", direction: "asc", page_size: 3});
+    _check("assigned queue matches the ordered list of unfinished tasks", open.total == summary.queue.total &&
+        open.rows.every((task, i) => task.task_ref == summary.queue.rows[i].task_ref));
+    _check("the queue includes undated work beyond the preview", open.total == 4 && open.rows.length == 3 &&
+        !open.rows.some(task => task.task_ref == undated.task_ref));
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.carol, capability: "task.read",
+        scope_type: "org", effect: "deny", granted_by: w.dave});
+    const denied = await dayboard.boardAsync({org_id: w.org_id, person_id: w.carol, date: DAY});
+    _check("revoking task access leaves the clock available without task summaries",
+        denied.clock && !denied.task_summary && !denied.due_today);
 }
 
 async function _testMeetingsAndFocusAreHonest(w) {
