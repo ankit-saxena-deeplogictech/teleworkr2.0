@@ -9,7 +9,7 @@
  */
 
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
-const httpClient = require(`${CONSTANTS.LIBDIR}/httpClient.js`);
+const httpClient = require(`${TELEWORKR_CONSTANTS.LIBDIR}/identitytransport.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const sessions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/sessions.js`);
 
@@ -64,7 +64,9 @@ function _getOTK(_jsonReq) {
 
 async function _verifyJWT(jsonReq, servObject) {
     let tokenValidationResult; try {
-        tokenValidationResult = await httpClient.fetch(`${TELEWORKR_CONSTANTS.CONF.tkmlogin_api}?jwt=${encodeURIComponent(jsonReq.jwt)}`);
+        const url = new URL(TELEWORKR_CONSTANTS.CONF.tkmlogin_api);
+        url.searchParams.set("jwt", jsonReq.jwt);
+        tokenValidationResult = await httpClient.fetch(url);
     } catch (err) {
         LOG.error("Network error validating sign-in.");
         // A8: the IdP is an external dependency and this is its Degraded level —

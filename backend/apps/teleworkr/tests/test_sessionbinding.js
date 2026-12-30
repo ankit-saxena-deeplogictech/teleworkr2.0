@@ -4,7 +4,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 const assert = require("node:assert/strict");
-const http = require(`${CONSTANTS.LIBDIR}/httpClient.js`);
+const http = require(`${TELEWORKR_CONSTANTS.LIBDIR}/identitytransport.js`);
 const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const sessions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/sessions.js`);
 const login = require(`${TELEWORKR_CONSTANTS.APIDIR}/login.js`);

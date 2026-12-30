@@ -26,9 +26,11 @@ async function run() {
     const env = {PATH: process.env.PATH, HOME: work, TMPDIR: work, ___TESTING_: "1"};
     const server = global.CONSTANTS?.ROOTDIR || path.resolve(app, "../../../../monkshu/backend/server");
     try {
-        await execFile("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-            "-subj", "/CN=Teleworkr ephemeral loopback", "-addext", "subjectAltName=IP:" + host,
-            "-keyout", "loopback.key", "-out", "loopback.crt"], {cwd: work, env});
+        for (const name of ["loopback", "untrusted"]) {
+            await execFile("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=Teleworkr " + name, "-addext", "subjectAltName=IP:" + host,
+                "-keyout", name + ".key", "-out", name + ".crt"], {cwd: work, env});
+        }
         // Node reads this additional trust anchor once, at process start.
         env.NODE_EXTRA_CA_CERTS = path.join(work, "loopback.crt");
         await execFile(process.execPath, [__filename, "--fixture", server], {env, cwd: work, timeout: 45000});
@@ -105,10 +107,10 @@ async function fixture(server) {
         for await (const chunk of req) body += chunk;
         return body;
     };
-    // The real verifier client uses HTTP/2. The outbound revocation client
-    // uses fetch over HTTPS. Both must authenticate the ephemeral certificate.
+    // Both provider calls must authenticate the ephemeral certificate.
     const provider = http2.createSecureServer(tls, async (req, res) => {
         const url = new URL(req.url, providerURL);
+        if (url.pathname == "/redirect") return reply(res, 302, {}, {location: "/validatejwt"});
         if (url.pathname == "/validatejwt" && req.method == "GET") {
             const jwt = url.searchParams.get("jwt");
             return reply(res, 200, {jwt, result: providerSessions.has(jwt)});
@@ -139,6 +141,19 @@ async function fixture(server) {
         https.get(providerURL + "/validatejwt", {servername: "wrong-name.invalid", agent: false}, resolve)
             .once("error", reject);
     }), {code: "ERR_TLS_CERT_ALTNAME_INVALID"});
+    const transport = require(app + "/lib/identitytransport.js");
+    const untrusted = https.createServer({key: fs.readFileSync("untrusted.key"), cert: fs.readFileSync("untrusted.crt")},
+        () => assert.fail("No HTTP request should cross an untrusted TLS connection."));
+    untrusted.listen(0, host);
+    await once(untrusted, "listening");
+    try {
+        await assert.rejects(transport.fetch("https://" + host + ":" + untrusted.address().port + "/revoke"),
+            error => error.cause?.code === "DEPTH_ZERO_SELF_SIGNED_CERT" || error.cause?.code === "CERT_SIGNATURE_FAILURE");
+    } finally {untrusted.close();}
+    await assert.rejects(transport.fetch("http://127.0.0.1/login"), /HTTPS/);
+    await assert.rejects(transport.fetch(providerURL + "/redirect"));
+    const check = await transport.fetch(providerURL + "/validatejwt");
+    assert.deepEqual(await check.json(), {result: false, jwt: null});
     TELEWORKR_CONSTANTS.CONF.tkmlogin_api = providerURL + "/validatejwt";
     Object.assign(process.env, {TELEWORKR_IDP_ORG: org, TELEWORKR_IDP_REVOKE_URL: providerURL + "/revoke",
         TELEWORKR_IDP_REVOKE_TOKEN: outbound, TELEWORKR_IDP_EVENTS_TOKEN: inbound});

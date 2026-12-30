@@ -4,6 +4,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 const {timingSafeEqual} = require("node:crypto");
+const transport = require("./identitytransport.js");
 const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 
@@ -36,7 +37,7 @@ exports.deliverAsync = async function({org_id, event_id, person_id}) {
     if (!config) return "local";
     let confirmed = false;
     try {
-        const response = await fetch(config.url, {method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
+        const response = await transport.fetch(config.url, {method: "POST",
             headers: {Authorization: "Bearer " + config.token, "Content-Type": "application/json", "Idempotency-Key": event_id},
             body: JSON.stringify({op: "revoke_sessions", org: org_id, person_id, event_id})});
         if (response.ok) {

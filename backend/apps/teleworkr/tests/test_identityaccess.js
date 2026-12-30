@@ -26,16 +26,15 @@ exports.runTestsAsync = async function(args) {
     const fields = {TELEWORKR_IDP_ORG: org, TELEWORKR_IDP_REVOKE_URL: "https://provider.invalid/revoke",
         TELEWORKR_IDP_REVOKE_TOKEN: "outbound-only", TELEWORKR_IDP_EVENTS_TOKEN: "isolated-incoming-credential-for-test"};
     const original = Object.fromEntries(Object.keys(fields).map(k => [k, process.env[k]]));
-    const transport = global.fetch, calls = [];
+    const transport = require("../lib/identitytransport.js"), originalFetch = transport.fetch, calls = [];
     const manager = APIREGISTRY.getExtension("jwttokenmanager"), tokens = [];
     const url = "http://localhost:9090/apps/teleworkr/tasks";
     const k = APIREGISTRY.getAPIConf(url).keys;
     try {
         delete process.env.TELEWORKR_IDP_ORG;
-        global.fetch = async (url, options) => {
+        transport.fetch = async (url, options) => {
             assert.equal(url.href, fields.TELEWORKR_IDP_REVOKE_URL);
             assert.equal(options.headers.Authorization, "Bearer " + fields.TELEWORKR_IDP_REVOKE_TOKEN);
-            assert.equal(options.redirect, "error");
             const payload = JSON.parse(options.body);
             assert.equal(options.headers["Idempotency-Key"], payload.event_id);
             calls.push(payload);
@@ -135,7 +134,7 @@ exports.runTestsAsync = async function(args) {
         LOG.console("Identity access, session revocation, provider delivery and restoration passed.");
         return true;
     } finally {
-        global.fetch = transport;
+        transport.fetch = originalFetch;
         for (const [key, value] of Object.entries(original)) {
             if (value == null) delete process.env[key]; else process.env[key] = value;
         }
