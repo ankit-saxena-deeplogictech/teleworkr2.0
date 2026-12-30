@@ -11,6 +11,7 @@
     padding: 16px 18px; }
 
 .db-clockcard h3 { font-size: 17px; }
+.db-mobile-clock { display: none; }
 .db-clockcard .btn.db-completed:disabled { color: var(--mint); background: var(--mint-w);
     border-color: currentColor; opacity: 1; cursor: default; }
 .db-stopped { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--stroke); gap: 10px; }
@@ -53,3 +54,27 @@
 
 .db-week { display: flex; align-items: center; gap: 10px; font-size: 12.5px; }
 .db-week .mono { font-variant-numeric: tabular-nums; }
+
+@media (max-width: 900px) {
+    .db-desktop-clock { display: none; }
+    .db-mobile-clock { display: grid; gap: 10px; margin-top: 10px; }
+    .db-mobile-clock [data-db-time] { font-size: 22px; font-variant-numeric: tabular-nums; }
+    .db-mobile-clock .btn { font-size: 15px; }
+    .day-board .btn { min-height: 44px; height: auto; padding-block: 8px; }
+    .day-board .up, .day-board .xs { font-size: 12px; }
+    .day-board .sm { font-size: 14px; }
+    .day-board .tk-chip, .db-task-counts button, .db-task-line, .db-link { min-height: 44px; }
+    .day-board .row, .db-week { flex-wrap: wrap; }
+    .db-card { min-width: 0; overflow-wrap: anywhere; }
+    .db-tasks h3.grow { flex-basis: max-content; }
+    .db-task-line span:nth-child(2) { white-space: normal; }
+    .db-task-counts .sm { min-width: 0; }
+}
+@media (max-width: 500px) {
+    .page.day-board { padding-inline: 12px; gap: 12px; }
+    .db-card { padding: 14px; }
+    .db-strip { gap: 4px 10px; }
+    .db-strip .dot { display: none; }
+    .db-strip > span { width: 100%; }
+    .db-clockcard .row .btn { flex: 1 1 auto; }
+}

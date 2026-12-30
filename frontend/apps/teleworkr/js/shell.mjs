@@ -590,7 +590,10 @@ function _paintClock() {
     }
 
     element.classList.toggle("idle", !running);
-    document.querySelector("#clock-val").textContent = _hms(seconds);
+    const elapsed = _hms(seconds);
+    document.querySelector("#clock-val").textContent = elapsed;
+    const dayTime = document.querySelector(".day-board [data-db-time]");
+    if (dayTime) dayTime.textContent = elapsed;
     document.querySelector("#clock-task").textContent = running ?
         (running.task_ref ? trUI`on ${running.task_ref}` : trUI("no task bound")) : trUI("not clocked in");
     document.querySelector("#clock-act").textContent = running ? trUI("Clock out") : trUI("Clock in");
@@ -635,10 +638,15 @@ const _hms = total => {
  * of a dialog is how the first ten minutes of a day go unrecorded. Clocking out
  * confirms, because it states a total that is about to become the record.
  */
-async function toggleClock() {
+async function toggleClock(expectedRunning) {
     const button = document.querySelector("#clock-act");
-    if (button.disabled) return;
-    button.disabled = true;
+    if (button.disabled || button.hasAttribute("aria-busy")) return;
+    // A Day card may still be refreshing after a change in the header.
+    if (typeof expectedRunning === "boolean" && expectedRunning !== Boolean(clockState?.running))
+        return _refreshClock();
+    // Keep the opener focusable during the clock-out confirmation.
+    button.setAttribute("aria-disabled", "true");
+    button.setAttribute("aria-busy", "true");
 
     try {
         if (!clockState?.running) {
@@ -667,8 +675,11 @@ async function toggleClock() {
         const stopped = await _clockOp("out");
         if (stopped) states.toast({message: trUI`Clocked out. ${locale.formatDuration(stopped.recorded_seconds)} recorded.`});
     } finally {
-        button.disabled = false;
-        await _refreshClock();
+        try {await _refreshClock();}
+        finally {
+            button.removeAttribute("aria-disabled");
+            button.removeAttribute("aria-busy");
+        }
     }
 }
 

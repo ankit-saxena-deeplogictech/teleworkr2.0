@@ -3,10 +3,7 @@
  * to the dayboard API, which already assembled the clock, what it is bound to,
  * what is due, who needs you, presence, and the week.
  *
- * The header's clock (shell.mjs) is the one instrument — clocking in and out
- * happens there. This screen's own Pause and Mark complete buttons call the same
- * backend directly rather than duplicating clock state locally, so the two can
- * never disagree about whether the timer is running.
+ * Clock in and out use the shell's shared action, confirmation and live timer.
  *
  * States this screen designs, per C1's spec panel: not clocked in, running,
  * break, no meetings today, nothing needs you (said warmly, nothing invented),
@@ -46,14 +43,14 @@ export async function render(root) {
 }
 
 // The shell reuses #surface. A late Day response must not replace another screen.
-async function _load(root, owner, background=false) {
+async function _load(root, owner, background=false, isCurrent=() => true) {
     let board; try {
         const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_DAYBOARD}`, "GET",
             {op: "board", ..._me()}, true);
         if (!response?.result) throw new Error(response?.reason || trUI("The server did not respond."));
         board = response;
     } catch (err) {
-        if (!owner.isConnected) return;
+        if (!owner.isConnected || !isCurrent()) return;
         if (background) {states.toast({message: err.message}); return;}
         root.innerHTML = `<div class="page">${states.error({title: trUI("Couldn't load your day"),
             what: err.message, safe: trUI("Nothing you have recorded is affected."),
@@ -62,12 +59,13 @@ async function _load(root, owner, background=false) {
         return;
     }
 
-    if (!owner.isConnected) return;
+    if (!owner.isConnected || !isCurrent()) return;
     const [briefHtml, reconstructHtml, {shell}] = await Promise.all([
         _briefSectionHtml(board), _reconstructCardHtml(board), import("../shell.mjs")]);
-    if (!owner.isConnected) return;
+    if (!owner.isConnected || !isCurrent()) return;
 
     const scope = owner.querySelector('[data-db-scope][aria-pressed="true"]')?.dataset.dbScope || "assigned";
+    const focused = owner.contains(document.activeElement) && document.activeElement.dataset.db;
     root.innerHTML = `<div class="page day-board">
         ${briefHtml}
         ${_workingOn(board, shell.projection?.capabilities?.includes("task.edit"))}
@@ -85,6 +83,24 @@ async function _load(root, owner, background=false) {
     _wire(root, board);
     const card = root.querySelector("[data-db-presence]");
     const day = root.firstElementChild;
+    // Keep keyboard focus after a confirmed clock change. Never take it back
+    // from a dialog or someone who moved on while Day was loading.
+    if (["clock", "pause", "resume"].includes(focused)) {
+        const next = board.clock.state == "break" ? "resume" :
+            (board.clock.running && focused != "clock" ? "pause" : "clock");
+        day.querySelector(`[data-db="${next}"]`)?.focus();
+    }
+    day.querySelector('[data-db="clock"]')?.addEventListener("click", async event => {
+        const button = event.currentTarget;
+        if (button.getAttribute("aria-busy") == "true") return;
+        button.setAttribute("aria-busy", "true");
+        button.setAttribute("aria-disabled", "true");
+        try {await shell.toggleClock(Boolean(board.clock.running));}
+        finally {
+            button.removeAttribute("aria-busy");
+            button.removeAttribute("aria-disabled");
+        }
+    });
     _wireTasks(day, board, shell, scope);
     let poll = 0, saving = false;
     day.querySelector('[data-db="complete"]')?.addEventListener("click", async event => {
@@ -104,7 +120,8 @@ async function _load(root, owner, background=false) {
         } catch { /* The rest of Day remains usable while live presence is down. */ }
         if (!day.isConnected || request != poll) return;
         card.innerHTML = _presence(response?.result && response.presence);
-        if (response?.result && response.clock && _workChanged(board, response)) render(root);
+        if (response?.result && response.clock && _workChanged(board, response))
+            await _load(root, day, true, () => request == poll);
     });
     root.querySelector('[data-db="reconstruct"]')?.addEventListener("click", async _ => {
         const changed = await gapFiller.open({date: board.clock.date || board.date});
@@ -131,6 +148,16 @@ function _completionButton(task, canEdit) {
     return canEdit ? `<button class="btn pri" data-db="complete">${trUI("Mark complete")}</button>` : "";
 }
 
+function _mobileClock(clock) {
+    return `<div class="db-mobile-clock">
+        <div class="row wrap"><span class="sm t2">${trUI("Today")}</span>
+            <span class="mono" role="timer" aria-label="${trUI("Today")}" data-db-time>${_hms(clock.today_total_seconds)}</span>
+        </div>
+        <button type="button" class="btn ${clock.running ? "" : "pri"}" data-db="clock">${clock.running ?
+            trUI("Clock out") : trUI("Clock in")}</button>
+    </div>`;
+}
+
 function _workingOn(board, canEdit) {
     const clock = board.clock;
     const last = board.last_task;
@@ -140,7 +167,8 @@ function _workingOn(board, canEdit) {
     if (clock.state == "not_clocked_in") return `<div class="db-card db-clockcard">
         <div class="up t3">${trUI("Not clocked in")}</div>
         <h3 style="margin-top:6px">${trUI("Ready when you are")}</h3>
-        <p class="t2 sm">${trUI("Use the clock in the header to start the day.")}</p>
+        <p class="t2 sm db-desktop-clock">${trUI("Use the clock in the header to start the day.")}</p>
+        ${_mobileClock(clock)}
         ${stopped}
     </div>`;
 
@@ -154,9 +182,10 @@ function _workingOn(board, canEdit) {
     const working = board.working_on;
     if (!working) return `<div class="db-card db-clockcard">
         <div class="up t3">${trUI("Working — no task bound")}</div>
-        <h3 style="margin-top:6px">${trUI`${states.esc(_hms(clock.today_total_seconds))} today`}</h3>
+        <h3 class="db-desktop-clock" style="margin-top:6px">${trUI`${states.esc(_hms(clock.today_total_seconds))} today`}</h3>
+        ${_mobileClock(clock)}
         <p class="t2 sm">${trUI("Bind the timer to a task from Tasks so it lands in the right place.")}</p>
-        <div class="row" style="gap:8px;margin-top:10px">
+        <div class="row wrap" style="gap:8px;margin-top:10px">
             <button class="btn" data-db="pause">${trUI("☕ Break")}</button>
         </div>
     </div>`;
@@ -169,7 +198,8 @@ function _workingOn(board, canEdit) {
         <p class="sm" style="margin-top:6px">${trUI`Timer running · ${states.esc(locale.formatDuration(working.session_seconds))} this session
             ${working.estimate_minutes ? trUI` · ${states.esc(locale.formatDuration(working.logged_seconds))} / ${
                 states.esc(locale.formatDuration(working.estimate_minutes*60))} est` : ""}`}</p>
-        <div class="row" style="gap:8px;margin-top:10px">
+        ${_mobileClock(clock)}
+        <div class="row wrap" style="gap:8px;margin-top:10px">
             <button class="btn" data-db="pause">${trUI("☕ Break")}</button>
             <button class="btn" data-db="switch">${trUI("Switch task")}</button>
             ${_completionButton(working, canEdit)}
@@ -340,7 +370,7 @@ async function _briefSectionHtml(board) {
                 <div class="up t3">${states.esc(_greeting(myName))}</div>
                 <p class="t2 sm" style="margin-top:4px">${trUI`${brief.items.length} thing${englishSuffix(brief.items.length)} while you were away, in time order —
                     your working hours aren't declared, so ranking by who's awake isn't available.`}
-                    <a data-b4="declare-window" style="cursor:pointer">${trUI("Declare them")}</a>.</p>
+                    <button type="button" data-b4="declare-window" class="db-link">${trUI("Declare them")}</button>.</p>
             </div>
             <button class="btn sm" data-b4="dismiss">${trUI("Dismiss")}</button>
         </div>
