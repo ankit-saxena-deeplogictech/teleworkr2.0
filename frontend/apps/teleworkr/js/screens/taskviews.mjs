@@ -50,7 +50,7 @@ export function bindSavedViews(view, request, apply) {
         }
         if (!panel.isConnected) return;
         if (!data?.result) {
-            if (op == "list" || data?.code == "forbidden") items.replaceChildren();
+            if (op == "list" || ["session_expired", "forbidden"].includes(data?.code)) items.replaceChildren();
             states.toast({message: data?.reason || trUI("The service did not respond.")});
             if (panel.contains(focused)) focused.focus();
             return;
