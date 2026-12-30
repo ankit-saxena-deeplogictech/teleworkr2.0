@@ -114,7 +114,7 @@ async function _testBrief(w) {
         title: "DS integration", assignee_person_id: w.bob});
     const t3 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.bob,
         title: "Fold work", assignee_person_id: w.alice});
-    const t4 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.dave,
+    const t4 = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
         title: "Schema migration", assignee_person_id: w.bob});
 
     await tasks.addCommentAsync({org_id: w.org_id, actor_person_id: w.bob,
@@ -165,6 +165,12 @@ async function _testBrief(w) {
             why("blocks_you") == "the schema migration failed" && why("needs_reply") == "Is the pricing strip shipping without the annual toggle?");
     }
     await languages.setOwnAsync(w.org_id, w.alice, "en");
+    await tasks.updateTaskAsync({org_id: w.org_id, actor_person_id: w.bob, task_ref: t4.task_ref, changes: {project: "Denied"}});
+    await permissions.grantAsync({org_id: w.org_id, person_id: w.alice, capability: "task.read",
+        scope_type: "project", scope_ref: "Denied", effect: "deny", granted_by: w.dave});
+    const denied = await brief.briefAsync({org_id: w.org_id, person_id: w.alice});
+    _check("a hidden blocker leaves only the generic explanation",
+        denied.items.some(item => item.bucket == "blocks_you") && !JSON.stringify(denied).includes("schema migration failed"));
     // task_assigned now fires for real on both t1 and t3 (dave assigned each to
     // alice, A10-era notification wiring) and comment_mention fires for real on
     // bob's comment on t1 (alice is t1's assignee, not the commenter) — this

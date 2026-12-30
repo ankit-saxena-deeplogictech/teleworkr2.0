@@ -50,12 +50,13 @@ exports.briefAsync = async function(request) {
     const now = _now();
     const since = request.since || await _lastClockInAsync(org_id, person_id) || now - 24*3600;
 
-    const mine = await _myTasksAsync(org_id, person_id);
+    const scope = await taskVisibility.scopeAsync(org_id, person_id);
+    const mine = await _myTasksAsync(org_id, person_id, scope);
     const language = await languages.preferenceAsync(org_id, person_id) || "en";
     const copy = COPY[language];
 
     const items = [
-        ...await _blockEventsAsync(org_id, person_id, mine, since, copy),
+        ...await _blockEventsAsync(org_id, person_id, mine, since, copy, scope),
         ...await _commentItemsAsync(org_id, person_id, mine, since, copy),
         ...await _statusItemsAsync(org_id, person_id, mine, since, copy),
         ...await _assignedItemsAsync(org_id, person_id, mine, since, copy)];
@@ -104,8 +105,7 @@ async function _lastClockInAsync(org_id, person_id) {
     return rows[0].last || null;
 }
 
-async function _myTasksAsync(org_id, person_id) {
-    const scope = await taskVisibility.scopeAsync(org_id, person_id);
+async function _myTasksAsync(org_id, person_id, scope) {
     const visible = scope.clause("t");
     return await dblayer.getQueryOrThrow(
         `SELECT t.* FROM task t WHERE ${visible.sql} AND (t.assignee_person_id=? OR t.task_id IN
@@ -114,25 +114,30 @@ async function _myTasksAsync(org_id, person_id) {
 }
 
 /** "Blocks you": a task of mine moved to blocked, or a block was added to it, overnight. */
-async function _blockEventsAsync(org_id, person_id, mine, since, copy) {
+async function _blockEventsAsync(org_id, person_id, mine, since, copy, scope) {
     const mineIds = mine.map(task => task.task_id);
     if (!mineIds.length) return [];
     const placeholders = mineIds.map(_ => "?").join(",");
+    const visible = scope.clause("blocker");
     const rows = await dblayer.getQueryOrThrow(
-        `SELECT e.*, t.task_ref, t.title, p.display_name AS by_name FROM task_event e
+        `SELECT e.*, t.task_ref, t.title, p.display_name AS by_name, EXISTS (
+                SELECT 1 FROM task_relation r JOIN task blocker ON blocker.task_id=r.from_task_id
+                WHERE r.org_id=e.org_id AND r.to_task_id=e.task_id AND r.relation_type='blocks'
+                  AND r.task_relation_id=json_extract(e.detail, '$.relation_id') AND ${visible.sql}
+            ) AS visible_blocker FROM task_event e
             JOIN task t ON t.task_id=e.task_id
             LEFT JOIN person p ON p.person_id=e.actor_person_id
             WHERE e.org_id=? AND e.task_id IN (${placeholders}) AND e.created_at >= ?
                 AND e.action='task.status_changed' AND e.actor_person_id != ?
             ORDER BY e.created_at ASC`,
-        [org_id, ...mineIds, since, person_id]);
+        [...visible.params, org_id, ...mineIds, since, person_id]);
     const items = [];
     for (const row of rows) {
         const detail = JSON.parse(row.detail || "{}");
         if (detail.to != "blocked") continue;
         if (!mine.some(task => task.task_id == row.task_id && task.assignee_person_id == person_id)) continue;
         items.push(await _itemAsync(org_id, row, copy, BUCKETS.BLOCKS_YOU,
-            detail.reason || copy.blocked(row.by_name || copy.someone)));
+            (row.visible_blocker && detail.reason) || copy.blocked(row.by_name || copy.someone)));
     }
     return items;
 }

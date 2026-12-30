@@ -341,11 +341,25 @@ exports.taskDetailAsync = async function(request) {
             WHERE e.task_id=? ORDER BY e.created_at ASC, e.rowid ASC`, [task.task_id]);
 
     // Event payloads may retain references to a child or blocker after reassignment.
-    if (!scope.all) for (const event of events) {
+    for (const event of events) {
+        if (event.action == "task.updated" && event.detail) {
+            const data = JSON.parse(event.detail);
+            // A move must not expose names or IDs of prior restricted projects.
+            if (data.changed?.includes("project_id")) {
+                for (const part of [data.from, data.to]) if (part?.project_id) {
+                    const group = scope.projects.get(part.project_id);
+                    if (group) part.project_id = group.label;
+                    else delete part.project_id;
+                }
+                event.detail = JSON.stringify(data);
+            }
+        }
+        if (scope.all) continue;
         if (["task.subtask_added", "task.unblocked"].includes(event.action)) event.detail = null;
         if (event.action == "task.status_changed" && event.detail) {
-            const {from, to} = JSON.parse(event.detail);
-            event.detail = JSON.stringify({from, to});
+            const {from, to, relation_id, reason} = JSON.parse(event.detail);
+            const visible = relation_id && relations.some(r => r.task_relation_id == relation_id);
+            event.detail = JSON.stringify({from, to, ...(visible ? {reason} : {})});
         }
     }
     const timeLog = await time.eventsForTaskAsync(request.org_id, task.task_ref);
@@ -551,7 +565,7 @@ exports.addBlockAsync = async function(request) {
             await exec.runCmd("UPDATE task SET status='blocked', updated_at=? WHERE task_id=?",
                 [_now(), blocked.task_id]);
             await _appendEventViaAsync(exec, request.org_id, blocked.task_id, request.actor_person_id,
-                "task.status_changed", {from: blocked.status, to: STATUS.BLOCKED, reason: relation.reason});
+                "task.status_changed", {from: blocked.status, to: STATUS.BLOCKED, relation_id: relation.task_relation_id, reason: relation.reason});
             blockedTask = blocked;
             newlyBlockedTaskId = blocked.task_id;
             blockerAssigneeId = blocker.assignee_person_id; blockerTaskId = blocker.task_id;

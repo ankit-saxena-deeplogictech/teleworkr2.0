@@ -7,7 +7,7 @@ import {states} from "../states.mjs";
 import {userZone} from "../timezone.mjs";
 
 const {esc} = states;
-const fields = {title: trUI("Title"), description: trUI("Description"), project: trUI("Project"),
+const fields = {title: trUI("Title"), description: trUI("Description"), project: trUI("Project"), project_id: trUI("Project"),
     due_date: trUI("Due date"), priority: trUI("Priority"), estimate_minutes: trUI("Estimate (minutes)"),
     due_time_minutes: trUI("Due time"), recurring_rule: trUI("Recurrence")};
 
