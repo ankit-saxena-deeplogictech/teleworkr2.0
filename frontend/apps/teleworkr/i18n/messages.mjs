@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "See your schedule and plan your next meeting.": ["अपना कैलेंडर देखें और अगली मीटिंग तय करें।","予定を確認して、次の会議を設定できます。"],
+    "Open Calendar": ["कैलेंडर खोलें","カレンダーを開く"],
     "Add subtask": ["उपकार्य जोड़ें","サブタスクを追加"],
     "Stopped watching": ["निगरानी बंद की गई","ウォッチを解除しました"],
     "End break": ["विराम समाप्त करें","休憩を終了"],
@@ -1919,7 +1921,6 @@ export const messages = {
     "Not applicable": ["लागू नहीं","対象外"],
     "Not assigned": ["सौंपा नहीं गया","未割り当て"],
     "Not available": ["उपलब्ध नहीं","利用不可"],
-    "Not built yet — no meeting or calendar-event entity exists in this product (Telemeet, F5, is still unbuilt). This card will show your next meeting and a one-tap Join once that exists.": ["यह सुविधा अभी तैयार नहीं है। ऐप में अभी मीटिंग या कैलेंडर ईवेंट की व्यवस्था नहीं है और Telemeet (F5) बनना बाकी है। इसके उपलब्ध होते ही इस कार्ड पर अगली मीटिंग दिखेगी और आप एक टैप में जुड़ सकेंगे।","この機能はまだ開発中です。会議やカレンダーの予定を管理する機能とTelemeet（F5）は未実装です。利用可能になると、このカードに次の会議が表示され、ワンタップで参加できます。"],
     "Not clocked in": ["काम शुरू नहीं किया","未出勤"],
     "Not configured": ["कॉन्फ़िगर नहीं किया गया","未設定"],
     "Not enough history yet — this needs at least 4 weeks of employment before it shows anything.": ["अभी पर्याप्त रिकॉर्ड नहीं हैं। जानकारी दिखने के लिए कम से कम 4 हफ़्ते की नौकरी पूरी होनी चाहिए।","まだ記録が不足しています。入社から4週間以上経過すると表示されます。"],

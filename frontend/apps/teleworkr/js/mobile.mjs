@@ -14,14 +14,7 @@
  * apis/clock.js's `sync` op were fully wired and had zero frontend callers
  * until this file.
  *
- * Narrowed, deliberately:
- *  - "Next" (upcoming meeting) has no data to stand on — no meeting/
- *    calendar-event entity exists anywhere (dayboard.js's own desktop card
- *    already reports the identical honest "not_tracked" zero). Named, not
- *    silently dropped, same as the wireframe's own excluded-features card.
- *  - Push notifications: no delivery mechanism exists anywhere (no service
- *    worker, no manifest, no push-subscription table) — nothing to
- *    "reserve for 3 categories," so not built.
+ *  - Next links to the full Calendar for people who can reach it.
  *  - Web, not native: no lock-screen widget, no watch complication, no
  *    background timing.
  *  - A flagged (reconstructed) timesheet row's "Open" shows the same
@@ -43,9 +36,11 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {icon} from "./navigationicons.mjs";
 import {localDate, setUserZone} from "./timezone.mjs";
 import {trUI, englishSuffix} from "./messages.mjs";
 import {apiman} from "./apiclient.mjs";
+import {router} from "/framework/js/router.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "./states.mjs";
 import {taskPicker} from "../components/task-picker/task-picker.mjs";
@@ -69,8 +64,12 @@ let state = null, tickTimer = null;
 
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
+    // Keep the framework's encoded main route so the same signed-in tab
+    // boots the shell. index.mjs preserves the selected surface fragment.
     state = {root, tab: "clock", board: null, capabilities: [], roster: [],
+        site: router.encodeURL(APP_CONSTANTS.MAIN_HTML),
         timesheetQueue: [], leaveQueue: [], decliningLeaveId: null, queue: _loadQueue()};
+    document.querySelector("#mob-site").href = state.site;
     _view();
     window.addEventListener("online", async _ => {
         await _flushQueue();
@@ -84,6 +83,7 @@ async function _bootstrap() {
         const proj = await _call(API_SHELL, "bootstrap", {});
         setUserZone(proj?.person?.home_timezone || proj?.window_timezone || "UTC");
         state.capabilities = proj?.capabilities || [];
+        state.root.querySelector('[data-tab="next"]').hidden = !proj?.tabs?.some(tab => tab.id === "calendar");
     } catch (err) {/* degrades to no capabilities — Who-needs-me just stays empty-gated */}
     if (state.queue.queued.length || state.queue.running) await _flushQueue();
     if (state.tab == "who") await _loadWho();
@@ -97,10 +97,10 @@ async function _bootstrap() {
 function _view() {
     const root = state.root;
     root.innerHTML = `<div id="mob-card">${states.loading({rows: 4})}</div>
-        <nav class="mob-tabs">
-            <button data-tab="clock" class="on"><span>⏱</span><span>${trUI("Clock")}</span></button>
-            <button data-tab="next"><span>📅</span><span>${trUI("Next")}</span></button>
-            <button data-tab="who"><span>✅</span><span>${trUI("Who needs me")}</span></button>
+        <nav class="mob-tabs" aria-label="${trUI("Sections")}">
+            <button data-tab="clock" aria-pressed="true">${icon("timesheet")}<span>${trUI("Clock")}</span></button>
+            <button data-tab="next" aria-pressed="false" hidden>${icon("calendar")}<span>${trUI("Next")}</span></button>
+            <button data-tab="who" aria-pressed="false">${icon("approvals")}<span>${trUI("Who needs me")}</span></button>
         </nav>`;
     for (const button of root.querySelectorAll("[data-tab]"))
         button.addEventListener("click", _ => _switchTab(button.getAttribute("data-tab")));
@@ -110,7 +110,7 @@ async function _switchTab(tab) {
     if (state.tab == tab) return;
     state.tab = tab;
     for (const button of state.root.querySelectorAll("[data-tab]"))
-        button.classList.toggle("on", button.getAttribute("data-tab") == tab);
+        button.setAttribute("aria-pressed", String(button.dataset.tab === tab));
     if (tickTimer) {clearInterval(tickTimer); tickTimer = null;}
 
     if (tab == "clock") await _loadClock();
@@ -161,7 +161,7 @@ function _renderClock() {
     } else if (clockState == "break") {
         body = `<div class="up t3">${trUI("On a break")}</div>
             <div class="sm" style="margin:10px 0">${trUI`${states.esc(_hm(todayTotal))} logged today`}</div>
-            <button class="btn pri" data-mb="resume" style="width:100%;min-height:44px">${trUI("Resume")}</button>`;
+            <button class="btn pri" data-mb="resume" style="width:100%;min-height:44px">${workingOn?.task_ref ? trUI("Resume working") : trUI("End break")}</button>`;
     } else {
         body = `<div class="up t3">${workingOn?.task_ref ? trUI("Working on") : trUI("Running")}</div>
             <div class="sm t3">${workingOn?.task_ref ? states.esc(`${workingOn.task_ref}${workingOn.project?` · ${workingOn.project}`:""}`) : trUI("No task bound")}</div>
@@ -277,7 +277,7 @@ async function _resume() {
     const resumeTask = state.board?.working_on?.task_ref || null;
     const response = await _call(API_CLOCK, "break_end", {resume_task_ref: resumeTask});
     if (!response) return;
-    states.toast({message: trUI("Back to work.")});
+    states.toast({message: response.resumed ? trUI("Back to work.") : trUI("Break ended. Clock in to start tracking time.")});
     await _loadClock();
 }
 
@@ -356,15 +356,17 @@ async function _flushQueue() {
 }
 
 // ---------------------------------------------------------------------------
-// Card 2 — Next (narrowed — see module header)
+// Card 2 — Next
 // ---------------------------------------------------------------------------
 
 function _renderNext() {
     const card = state.root.querySelector("#mob-card");
-    card.innerHTML = `<div class="tr-card">
-        <div class="up t3">${trUI("Next meeting")}</div>
-        <div class="tr-empty" style="margin-top:8px">${trUI("Not built yet — no meeting or calendar-event entity\n            exists in this product (Telemeet, F5, is still unbuilt). This card will show your next\n            meeting and a one-tap Join once that exists.")}</div>
-    </div>`;
+    card.innerHTML = `<section class="tr-card" aria-labelledby="mob-next">
+        <h2 id="mob-next">${trUI("Next up")}</h2>
+        <p class="t2">${trUI("See your schedule and plan your next meeting.")}</p>
+        <a id="mob-calendar" class="btn pri" href="${states.esc(state.site)}#calendar">${trUI("Open Calendar")}</a>
+    </section>`;
+    card.querySelector("#mob-calendar").focus({preventScroll: true});
 }
 
 // ---------------------------------------------------------------------------
@@ -504,7 +506,7 @@ function _notOnMobile(featureName) {
     card.innerHTML = `<div class="tr-card">
         <div class="up t3">${states.esc(featureName)}</div>
         <div class="tr-empty" style="margin-top:8px">${trUI("This needs a bigger screen.")}</div>
-        <a href="./main.html" class="btn pri" style="display:block;text-align:center;margin-top:10px;min-height:44px;line-height:44px">${trUI("Open full site")}</a>
+        <a href="${states.esc(state.site)}" class="btn pri" style="display:grid;place-items:center;margin-top:10px">${trUI("Open full site")}</a>
     </div>`;
 }
 
