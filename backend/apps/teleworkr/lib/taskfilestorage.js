@@ -4,52 +4,21 @@
 const crypto = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const net = require("node:net");
+const clamd = require("./clamd.js");
 const types = {txt: "text/plain", pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg"};
 const max = 2 * 1024 * 1024;
 const socketPath = () => process.env.TELEWORKR_CLAMD_SOCKET || TELEWORKR_CONSTANTS.CONF.task_files?.clamd_socket;
-exports.policy = () => ({max_bytes: max, extensions: socketPath() ? Object.keys(types) : ["txt"]});
+const required = () => process.env.NODE_ENV === "production" ||
+    ![undefined, "0"].includes(process.env.TELEWORKR_REQUIRE_CLAMD);
+exports.policy = () => ({max_bytes: max, extensions: socketPath() ? Object.keys(types) : required() ? [] : ["txt"]});
 const refuse = code => {throw Object.assign(new Error(code), {code});};
-
-// No external scan service receives employee data. Only a clean, complete
-// clamd INSTREAM response from the configured local socket permits storage.
-function scanAsync(bytes, path) {
-    return new Promise((resolve, reject) => {
-        const socket = net.createConnection({path});
-        let answer = "";
-        function finish(code) {
-            clearTimeout(timeout);
-            socket.destroy();
-            if (code) reject(Object.assign(new Error(code), {code}));
-            else resolve();
-        }
-        const timeout = setTimeout(() => finish("scanner_unavailable"), 8000);
-        socket.on("error", () => finish("scanner_unavailable"));
-        socket.on("end", () => finish("scanner_unavailable"));
-        socket.on("connect", () => {
-            socket.write("zINSTREAM\0");
-            for (let i = 0; i < bytes.length; i += 65536) {
-                const block = bytes.subarray(i, i+65536), length = Buffer.alloc(4);
-                length.writeUInt32BE(block.length);
-                socket.write(length);
-                socket.write(block);
-            }
-            socket.write(Buffer.alloc(4));
-        });
-        socket.on("data", chunk => {
-            answer += chunk.toString("utf8");
-            if (answer.length > 2048) return finish("scanner_unavailable");
-            if (answer.includes("\0")) finish(answer === "stream: OK\0" ? null :
-                answer.endsWith(" FOUND\0") ? "unsafe_file" : "scanner_unavailable");
-        });
-    });
-}
 
 exports.verifyAsync = async function({name, data}) {
     if (typeof name != "string" || name.length > 128 || name !== name.trim() ||
         !/^[\p{L}\p{N}][\p{L}\p{N}\p{M} _()-]*\.[a-zA-Z]+$/u.test(name) ||
         /^(?:con|prn|aux|nul|com\d|lpt\d)\./i.test(name)) refuse("invalid_name");
     const ext = name.split(".").pop().toLowerCase(), socket = socketPath();
+    if (required() && !socket) refuse("scanner_unavailable");
     if (!Object.hasOwn(types, ext) || (!socket && ext !== "txt")) refuse("invalid_type");
     if (typeof data != "string" || !data || data.length > Math.ceil(max/3)*4) refuse("invalid_size");
     const bytes = Buffer.from(data, "base64");
@@ -73,7 +42,8 @@ exports.verifyAsync = async function({name, data}) {
             bytes.readUInt32BE(16)*bytes.readUInt32BE(20) > 40000000) refuse("invalid_file");
     } else if (bytes.length < 32 || bytes.subarray(0,3).toString("hex") !== "ffd8ff" ||
         !bytes.includes(Buffer.from([255,218])) || bytes.subarray(-2).toString("hex") !== "ffd9") refuse("invalid_file");
-    if (socket) await scanAsync(bytes, socket);
+    if (required()) await clamd.versionAsync(socket);
+    if (socket) await clamd.scanAsync(bytes, socket);
     return {bytes, media_type: types[ext], verification: socket ? "clamd" : "text"};
 };
 

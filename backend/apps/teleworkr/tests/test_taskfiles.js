@@ -22,10 +22,14 @@ exports.runTestsAsync = async function(argv) {
     const {org_id} = await spine.createOrgAsync({name: "Private uploads " + Date.now()});
     const people = {}, saved = {TELEWORKR_TASK_FILE_KEY: process.env.TELEWORKR_TASK_FILE_KEY,
         TELEWORKR_CLAMD_SOCKET: process.env.TELEWORKR_CLAMD_SOCKET};
+    saved.NODE_ENV = process.env.NODE_ENV;
+    saved.TELEWORKR_REQUIRE_CLAMD = process.env.TELEWORKR_REQUIRE_CLAMD;
     const originalConnect = net.createConnection;
     try {
         process.env.TELEWORKR_TASK_FILE_KEY = randomBytes(32).toString("hex");
         delete process.env.TELEWORKR_CLAMD_SOCKET;
+        delete process.env.TELEWORKR_REQUIRE_CLAMD;
+        process.env.NODE_ENV = "test";
         await permissions.ensureBuiltinRolesAsync(org_id);
         for (const [name, role] of Object.entries({member: "employee", admin: "admin", peer: "employee"})) {
             const person = people[name] = await spine.createPersonAsync({display_name: name, email: `${name}.${org_id}@example.invalid`});
@@ -43,6 +47,9 @@ exports.runTestsAsync = async function(argv) {
         const call = (op, args={}, actor=member) => files.runAsync(actor, {op, task_ref, ...args});
         const data = encode("Confidential notes for the next release");
         const draft = {name: "Private launch.txt", data};
+        process.env.NODE_ENV = "production";
+        await assert.rejects(call("upload", draft), {code: "scanner_unavailable"});
+        process.env.NODE_ENV = "test";
         const events = async () => (await tasks.taskDetailAsync({...admin, task_ref})).events.filter(e => e.action.startsWith("task.file"));
         for (const invalid of [{name: "run.exe"}, {name: "x.exe.txt"}, {name: "../x.txt"}, {name: "bad\u202e.txt"},
             {data: "%%%"}, {data: encode("<script>alert(1)</script>")}, {data: encode("abc\0def")},

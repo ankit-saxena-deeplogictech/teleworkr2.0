@@ -69,13 +69,14 @@ export async function bindTaskFiles(root, {task, refresh, active}) {
         root.querySelector("button").onclick = () => bindTaskFiles(root, {task, refresh, active});
         return;
     }
-    const {files, can_upload, policy} = result;
+    const {files, policy} = result;
+    const can_upload = result.can_upload && policy.extensions.length;
     const types = policy.extensions.map(key => "." + key).join(", ");
     root.innerHTML = `<div class="row wrap"><h3 class="grow">${trUI("Files")} · ${files.length}</h3>
         ${can_upload ? `<button class="btn sm" data-attach>${trUI("Attach file")}</button>
             <input type="file" hidden accept="${esc(types)}">` : ""}</div>
         ${can_upload ? `<div class="xs t3">${esc(types)} · ${trUI("Up to 2 MB each")}</div>` : ""}
-        <div class="sm" role="status"></div>
+        <div class="sm" role="status">${result.can_upload && !can_upload ? reasons.scanner_unavailable : ""}</div>
         ${files.map(row).join("")}`;
     const status = root.querySelector('[role="status"]');
     let busy = false;
