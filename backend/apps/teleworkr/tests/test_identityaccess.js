@@ -11,7 +11,7 @@ const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const sessions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/sessions.js`);
 const setup = require(`${TELEWORKR_CONSTANTS.LIBDIR}/setup.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
-const hook = require(`${TELEWORKR_CONSTANTS.APIDIR}/identityevents.js`);
+const {doService} = require(`${CONSTANTS.ROOTDIR}/server.js`);
 const control = require(`${TELEWORKR_CONSTANTS.APIDIR}/identitypost.js`);
 
 exports.runTestsAsync = async function(args) {
@@ -101,8 +101,13 @@ exports.runTestsAsync = async function(args) {
         }
         const person_id = viaIdp.person_id;
         const incoming = {org, person_id, event_id: "provider-event-1", issued_at: Math.floor(Date.now()/1000), action: "suspend"};
-        const send = (fields={}, key=process.env.TELEWORKR_IDP_EVENTS_TOKEN) =>
-            hook.doService({...incoming, ...fields}, {}, {authorization: "Bearer " + key});
+        const send = async (fields={}, key=process.env.TELEWORKR_IDP_EVENTS_TOKEN, method="POST") => {
+            const endpoint = "http://localhost:9090/apps/teleworkr/identityevents";
+            const {respObj} = await doService(JSON.stringify({...incoming, ...fields}), {env: {}, req: {method}},
+                {"content-type": "application/json", authorization: "Bearer " + key}, endpoint);
+            return respObj;
+        };
+        assert.equal((await send({}, undefined, "GET")).result, false);
         assert.equal((await send({}, "untrusted")).result, false);
         assert.equal((await send({org: "foreign"})).result, false);
         assert.equal((await send({issued_at: 1})).result, false);

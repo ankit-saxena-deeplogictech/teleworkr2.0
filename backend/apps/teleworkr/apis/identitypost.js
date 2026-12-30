@@ -3,7 +3,8 @@
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const access = require(`${TELEWORKR_CONSTANTS.LIBDIR}/identityaccess.js`);
 
-exports.doService = async request => {
+exports.doService = async (request, service) => {
+    if (service?.req?.method && service.req.method != "POST") return CONSTANTS.FALSE_RESULT;
     if (!request?.org || !request.id) return CONSTANTS.FALSE_RESULT;
     try {
         const actor = await spine.getPersonByEmailAsync(request.id.toLowerCase());

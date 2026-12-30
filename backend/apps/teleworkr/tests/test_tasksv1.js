@@ -56,6 +56,11 @@ async function transport(org, {person_id, email: id}) {
         for (const response of [await send({}, {authorization: ""}), await send({}, {"x-api-key": ""}),
             await send({id: "different@example.invalid"}), await send({org: "other"})]) assert.equal(response.code, 403);
         assert.equal((await send({}, {}, "GET")).respObj.code, "invalid_request");
+        await sessions.signOutSessionAsync({org_id: org, actor_person_id: person_id, session_id});
+        assert.equal((await send()).code, 403);
+        const stale = await send({op: "create", idempotency_key: "stale", task: {title: "Old session"}});
+        assert.equal(stale.code, 403);
+        assert.equal((await db.getQueryOrThrow("SELECT * FROM task_creation WHERE org_id=?", [org])).length, 0);
     } finally {manager.releaseToken(token);}
 }
 
