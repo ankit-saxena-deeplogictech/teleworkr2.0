@@ -2,6 +2,7 @@
  * Run with node backend/apps/teleworkr/tests/test_identitybridge.js or the
  * identitybridge selector. Requires OpenSSL and a linked Monkshu checkout.
  * All HTTPS endpoints, identities, secrets and data are local to this test.
+ * Optional --official /absolute/clamd.sock exercises private files as well.
  * (C) 2026 TekMonks. All rights reserved.
  */
 const assert = require("node:assert/strict");
@@ -19,7 +20,8 @@ const app = path.resolve(__dirname, "..");
 const host = "127.0.0.1";
 const secret = () => crypto.randomBytes(32).toString("hex");
 
-async function run() {
+async function run(socket) {
+    if (socket !== undefined) await require("../ops/check-production.cjs").probeScanner(socket);
     const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "tw-idp-")));
     // Whitelist the child environment. No inherited provider, proxy, TLS
     // overrides, startup hooks, or application credentials reach the test.
@@ -33,6 +35,8 @@ async function run() {
         }
         // Node reads this additional trust anchor once, at process start.
         env.NODE_EXTRA_CA_CERTS = path.join(work, "loopback.crt");
+        if (socket) Object.assign(env, {NODE_ENV: "production", TELEWORKR_CLAMD_SOCKET: socket,
+            TELEWORKR_TASK_FILE_KEY: secret()});
         await execFile(process.execPath, [__filename, "--fixture", server], {env, cwd: work, timeout: 45000});
     } finally {
         fs.rmSync(work, {recursive: true, force: true});
@@ -128,7 +132,7 @@ async function fixture(server) {
             for (const [jwt, email] of providerSessions) if (email == user) providerSessions.delete(jwt);
             // The upstream operation completed, but its first acknowledgement
             // was lost. Local enforcement must not depend on this response.
-            return reply(res, 503, {result: false});
+            if (completed.size === 1) return reply(res, 503, {result: false});
         }
         return reply(res, 200, {org, person_id, event_id, revoked: true});
     });
@@ -171,7 +175,7 @@ async function fixture(server) {
     api.listen(0, host);
     await once(api, "listening");
     const base = "https://" + host + ":" + api.address().port + "/apps/teleworkr/";
-    for (const route of ["login", "loginpost", "tasks", "identitypost"]) {
+    for (const route of ["login", "loginpost", "tasks", "taskfiles", "identitypost"]) {
         const endpoint = new URL(route, base);
         const config = {...registry.getAPIConf(endpoint), keys: clientKey};
         const handler = path.relative(app, registry.getAPI(endpoint));
@@ -223,7 +227,37 @@ async function fixture(server) {
     assert.equal(restored.data.result, true);
     assert.equal((await list(account.token)).status, 403);
     // iat is in seconds. Wait until the assertion is newer than the cutoff.
-    await new Promise(resolve => setTimeout(resolve, 1010 - Date.now()%1000));
+    const nextSecond = () => new Promise(resolve => setTimeout(resolve, 1010 - Date.now()%1000));
+    await nextSecond();
+    const firstJWT = assertion(user), secondJWT = assertion(user);
+    const firstSession = await login(firstJWT), secondSession = await login(secondJWT);
+    assert.ok(firstSession.token && secondSession.token);
+    assert.notEqual(firstSession.token, secondSession.token);
+    let download;
+    if (process.env.TELEWORKR_CLAMD_SOCKET) {
+        const created = await request("tasks", firstSession.token, {op: "create", id: user, org, title: "Scanner check"});
+        const task_ref = created.data.task.task_ref;
+        const file = (op, args) => request("taskfiles", firstSession.token, {op, id: user, org, task_ref, ...args}, true);
+        const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        const uploaded = await file("upload", {name: "sample.png", data});
+        const file_id = uploaded.data.file_id;
+        assert.ok(file_id, uploaded.data.code);
+        assert.equal((await db.getQueryOrThrow("SELECT verification FROM task_file WHERE file_id=?", [file_id]))[0].verification, "clamd");
+        const {ticket} = (await file("authorize", {file_id})).data;
+        download = () => file("download", {file_id, ticket});
+        assert.equal((await download()).data.data, data);
+    }
+    // Standard account sign-out ends both sessions without suspending the user.
+    const restoredOwner = (await control("directory")).data.people.find(p => p.person_id == person_id);
+    const revoked = await control("manage", {...requestFields, action: "revoke", employment_id: restoredOwner.employment_id});
+    assert.equal(revoked.data.provider_state, "confirmed");
+    assert.equal(revoked.data.revoked_count, 2);
+    assert.equal(completed.size, 2);
+    assert.deepEqual(attempts, [event_id, event_id, revoked.data.event_id]);
+    for (const session of [firstSession, secondSession]) assert.equal((await list(session.token)).status, 403);
+    for (const jwt of [firstJWT, secondJWT]) assert.equal((await login(jwt)).data.degraded, "idp_rejected");
+    if (download) assert.equal((await download()).status, 403);
+    await nextSecond();
     const fresh = await login(assertion(user));
     assert.ok(fresh.token);
     assert.equal((await list(fresh.token)).data.result, true);
@@ -242,8 +276,11 @@ async function fixture(server) {
 
 if (require.main === module) {
     const child = process.argv[2] == "--fixture";
-    (child ? fixture(process.argv[3]) : run()).then(() => {
+    const official = process.argv[2] === "--official" && process.argv.length === 4;
+    if (!child && process.argv.length !== 2 && !official) throw new Error("Expected --official /path/to/clamd.sock");
+    (child ? fixture(process.argv[3]) : run(official ? process.argv[3] : undefined)).then(() => {
         if (!child) console.log("Identity bridge HTTPS checks passed.");
+        if (official) console.log("A scanned private download succeeded before sign-out and returned 403 afterwards.");
         process.exit(0);
     }, err => {
         console.error(err);
