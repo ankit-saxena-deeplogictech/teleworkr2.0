@@ -5,6 +5,7 @@
 import {trUI, uiLanguage} from "../messages.mjs";
 import {states} from "../states.mjs";
 import {userZone} from "../timezone.mjs";
+import {fullDate} from "../displaydate.mjs";
 
 const {esc} = states;
 const fields = {title: trUI("Title"), description: trUI("Description"), project: trUI("Project"), project_id: trUI("Project"),
@@ -40,6 +41,7 @@ function describe(event, names, statuses, priorityLabel) {
         if (value === undefined) return trUI("Unknown");
         if (value === null || value === "") return trUI("Not set");
         if (key == "priority") return esc(priorityLabel(value));
+        if (key == "due_date") return fullDate(value) || trUI("Unknown");
         if (key == "due_time_minutes" && Number.isInteger(value))
             return [Math.floor(value/60), value%60].map(part => String(part).padStart(2, "0")).join(":");
         return esc(value);

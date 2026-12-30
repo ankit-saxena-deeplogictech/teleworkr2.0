@@ -17,6 +17,7 @@ import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
 import {taskDue} from "../taskdue.mjs";
+import {shortDate, weekdayDate, weekRange} from "../displaydate.mjs";
 import {localDate, localClock, localEpoch, shiftDate as _dateFor, userZone} from "../timezone.mjs";
 import {wireMeetingPlan, meetingStart, selectMeetingStart} from "./meetingplan.mjs";
 
@@ -53,7 +54,7 @@ export async function render(root, item) {
 
 function _period() {
     const {view, selected, weekStart} = state;
-    if (view == "day") return {from_date: selected, to_date: selected, label: _longDate(selected)};
+    if (view == "day") return {from_date: selected, to_date: selected, label: weekdayDate(selected)};
     if (view == "week") return {from_date: weekStart, to_date: _dateFor(weekStart, 6), label: _weekLabel(weekStart)};
     const first = selected.slice(0, 7) + "-01";
     const next = new Date(first);
@@ -90,7 +91,7 @@ async function _view(focus) {
         <div class="cal-head">
             <button class="btn cal-arrow" data-cal="prev" aria-label="${trUI`Previous ${statusLabel(view)}`}">‹</button>
             <div class="grow cal-week">
-                <h2>${states.esc(view == "week" ? _dateRange(from_date) : label)}</h2>
+                <h2>${states.esc(view == "week" ? weekRange(from_date) : label)}</h2>
                 ${view == "week" ? `<div class="sm t2"><span>${states.esc(label)} · </span>${target ?
                     trUI("Target") + " " + locale.formatDuration(target.target_seconds) : trUI("target unavailable")}</div>` : ""}
             </div>
@@ -222,7 +223,7 @@ function _meetingRows(date) {
     const rows = state.meetings.filter(m => m.date == date).map(m => {
         const endDate = m.ends_at && localDate(m.ends_at);
         const owner = m.is_owner ? state.owner : state.roster.find(p => p.person_id == m.owner_person_id)?.display_name;
-        const time = m.ends_at ? `${locale.formatTime(m.starts_at)}–${endDate == date ? "" : _shortDate(endDate) + " "}${locale.formatTime(m.ends_at)} ·
+        const time = m.ends_at ? `${locale.formatTime(m.starts_at)}–${endDate == date ? "" : shortDate(endDate) + " "}${locale.formatTime(m.ends_at)} ·
             ${m.attendees.length} ${m.attendees.length == 1 ? trUI("Person") : trUI("People")}` :
             trUI`Started by ${states.esc(m.room.owner_name)} · ${locale.formatTime(m.starts_at)}`;
         const canJoin = state.canJoin && (m.room || (m.attendees.length >= 2 && m.attendees.length <= 6));
@@ -348,13 +349,13 @@ async function _paintDay(root, focus) {
     panel.innerHTML = `
         <div class="cal-agenda-head">
             <div class="grow">
-                <h2 id="cal-heading" aria-live="polite"><span>${_longDate(date)}</span><span class="cal-brief">${_shortDate(date)}</span></h2>
+                <h2 id="cal-heading" aria-live="polite" title="${_longDate(date)}"><span>${weekdayDate(date)}</span><span class="cal-brief">${shortDate(date)}</span></h2>
                 <div class="cal-meta">${states.esc(userZone())}${target ? ` · ${states.esc(target)}` : ""}</div>
             </div>
             ${focus ? "" : `<button class="btn pri" data-meet="schedule" aria-controls="cal-compose" aria-expanded="false">${trUI("Schedule")}</button>`}
         </div>
         ${!facts ? `<p class="sm">${trUI("Day information unavailable.")}</p>` : facts.leave ? `<p class="sm"><span class="tm-chip leave">${trUI("on leave")}</span>
-            ${states.esc(facts.leave[0].leave_type)} · ${_shortDate(facts.leave[0].from_date)}–${_shortDate(facts.leave[0].to_date)}</p>` : ""}
+            ${states.esc(facts.leave[0].leave_type)} · ${shortDate(facts.leave[0].from_date)}–${shortDate(facts.leave[0].to_date)}</p>` : ""}
         ${facts?.public_holiday ? `<p class="sm">${trUI`Public holiday · ${states.esc(facts.public_holiday)}`}</p>` : ""}
         <div id="cal-compose" ${focus ? "" : "hidden"}></div>
         <div class="cal-agenda">
@@ -586,11 +587,5 @@ const _weekLabel = weekStart => {
     const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
     return trUI`Week ${Math.ceil((((d - yearStart)/86400000) + yearStart.getUTCDay() + 1) / 7)}`;
 };
-const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {day: "numeric", month: "short", timeZone: "UTC"});
-    return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 6))}`;
-};
-const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
-    {weekday: "short", month: "short", day: "numeric", timeZone: "UTC"});
 const _longDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
-    {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"});
+    {weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC"});

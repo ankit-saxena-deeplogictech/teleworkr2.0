@@ -10,9 +10,9 @@ import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
 import {localDate, localClock, localEpoch, localTime, shiftDate, userZone} from "../timezone.mjs";
+import {weekdayDate} from "../displaydate.mjs";
 
-const slotLabel = epoch => new Date(epoch*1000).toLocaleDateString(uiLanguage,
-    {timeZone: userZone(), weekday: "short", day: "numeric", month: "short"}) + " · " + locale.formatTime(epoch) + " " + localTime(epoch).offset;
+const slotLabel = epoch => weekdayDate(localDate(epoch)) + " · " + locale.formatTime(epoch) + " " + localTime(epoch).offset;
 
 // Keep a selected slot's exact instant, including during a repeated DST hour.
 export function selectMeetingStart(start, seconds) {

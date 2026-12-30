@@ -2,6 +2,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 import {trUI} from "../messages.mjs";
+import {shortDate} from "../displaydate.mjs";
 import {states} from "../states.mjs";
 import {taskRow} from "../../components/task-row/task-row.mjs";
 
@@ -182,7 +183,7 @@ export function refreshChoices({root, filter}, {owners, reporters, projects, man
         if (filter[key]) remove(key, labels[key] + " · " + (select.selectedOptions[0]?.text || trUI("Unavailable")));
     }
     for (const key of ["due_date", "overdue", "unfinished"]) if (filter[key])
-        remove(key, labels[key] + (key == "due_date" ? " · " + filter[key] : ""));
+        remove(key, labels[key] + (key == "due_date" ? " · " + shortDate(filter[key]) : ""));
     active.hidden = !active.children.length;
 }
 

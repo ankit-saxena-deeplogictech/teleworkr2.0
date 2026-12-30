@@ -98,7 +98,8 @@
 @media (max-width: 680px) {
     .page.cal { padding: 8px 10px 30px; gap: 8px; }
     .cal-head { flex-wrap: wrap; gap: 6px; }
-    .cal-head h2 { font-size: 16px; }
+    .cal-head h2 { font-size: 16px; text-wrap: balance; }
+    .cal[data-period="week"] .cal-head h2 { font-size: 15px; }
     .cal-views { width: 100%; }
     .cal-views button { padding: 0 4px; }
     .cal-grid { padding: 6px 3px; gap: 0; }

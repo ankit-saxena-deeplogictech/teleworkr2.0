@@ -19,6 +19,7 @@
  */
 
 import {userZone} from "../../js/timezone.mjs";
+import {shortDate} from "../../js/displaydate.mjs";
 import {trUI, uiLanguage} from "../../js/messages.mjs";
 import {apimanager as apiman} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -41,7 +42,7 @@ function open(options={}) {
         const back = document.createElement("div");
         back.className = "confirm-back";
         back.innerHTML = `<div class="confirm gap-filler" role="dialog" aria-modal="true">
-            <h3>${trUI`Reconstruct ${states.esc(date)}`}</h3>
+            <h3>${trUI`Reconstruct ${shortDate(date)}`}</h3>
             <div class="gap-filler-body">${states.loading({rows: 3})}</div>
             <div class="actions"><button class="btn" data-x="close">${trUI("Close")}</button></div>
         </div>`;

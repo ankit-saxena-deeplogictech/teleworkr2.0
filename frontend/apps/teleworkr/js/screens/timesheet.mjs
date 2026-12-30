@@ -18,7 +18,8 @@
  */
 
 import {localDate} from "../timezone.mjs";
-import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
+import {trUI, englishSuffix} from "../messages.mjs";
+import {shortDate, fullDate, weekdayDate, weekRange} from "../displaydate.mjs";
 import {apiman} from "../apiclient.mjs";
 import {clientEventId} from "../clientevent.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -30,7 +31,6 @@ const API_TIME = "time", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 
-const WEEKDAYS = [trUI("Mon"), trUI("Tue"), trUI("Wed"), trUI("Thu"), trUI("Fri"), trUI("Sat"), trUI("Sun")];
 const STATUS_LABELS = {open: trUI("Open"), submitted: trUI("Submitted"), returned: trUI("Returned"),
     approved: trUI("Approved"), locked: trUI("Locked")};
 
@@ -64,13 +64,15 @@ async function _view(log) {
 
     root.innerHTML = `<div class="page ts">
         <div class="ts-head">
-            <button class="btn sm" data-ts="prev">‹</button>
-            <div class="grow ts-week">
-                <div class="up t3">${_weekLabel(state.weekStart)}</div>
-                <div class="sm t2">${_dateRange(state.weekStart)}</div>
+            <div class="ts-period">
+                <button class="btn sm" data-ts="prev" aria-label="${trUI("Previous week")}">‹</button>
+                <div class="grow ts-week">
+                    <div class="up t3">${_weekLabel(state.weekStart)}</div>
+                    <div class="ts-range">${weekRange(state.weekStart)}</div>
+                </div>
+                <button class="btn sm" data-ts="next" aria-label="${trUI("Next week")}">›</button>
             </div>
             <span class="ts-status s-${status}">${STATUS_LABELS[status] || status}</span>
-            <button class="btn sm" data-ts="next">›</button>
             ${(status == "open" || status == "returned") ?
                 `<button class="btn pri sm" data-ts="submit">${trUI("Submit week")}</button>` : ""}
         </div>
@@ -89,12 +91,11 @@ async function _view(log) {
         ${status == "returned" ? `<div class="ts-returned">
             <b>${trUI("Returned by your manager.")}</b> ${states.esc(sheet.return_reason || "")}
             <span class="t2 sm">${trUI`Only these dates are unlocked: ${
-                unlocked.length ? unlocked.join(", ") : "none"}.`}</span></div>` : ""}
+                unlocked.length ? unlocked.map(date => shortDate(date)).join(", ") : trUI("none")}.`}</span></div>` : ""}
         ${status == "submitted" ? `<div class="ts-submitted">${trUI("Submitted — the entry events are pinned as they stood.\n            A later edit cannot silently change this week; a manager returns it first.")}</div>` : ""}
         ${status == "approved" ? `<div class="ts-approved">${trUI("Approved. The snapshot this week was built from is the record.")}</div>` : ""}
 
-        ${WEEKDAYS.map((label, i) => _daySection(label, _dateFor(state.weekStart, i),
-            events, editable)).join("")}
+        ${Array.from({length: 7}, (_, i) => _daySection(_dateFor(state.weekStart, i), events, editable)).join("")}
 
         <div class="ts-card">
             <div class="up t3">${trUI("By task")}</div>
@@ -171,13 +172,11 @@ function _logForm(root, draft, editable) {
     minutes.focus();
 }
 
-function _daySection(label, date, events, editable) {
+function _daySection(date, events, editable) {
     const dayEvents = events.filter(event => event.entry_date == date);
     return `<div class="ts-day">
         <div class="ts-day-head">
-            <span class="up t3">${label}</span>
-            <span class="t3 xs">${states.esc(date)}</span>
-            <span class="push"></span>
+            <time datetime="${states.esc(date)}" title="${fullDate(date)}">${weekdayDate(date)}</time>
             ${editable(date) ? `<button class="btn sm" data-ts="reconstruct" data-date="${states.esc(date)}">${trUI("Reconstruct")}</button>` : ""}
             <span class="mono sm">${locale.formatDuration(dayEvents.reduce((sum, e) => sum + _liveSeconds(e), 0))}</span>
         </div>
@@ -311,9 +310,4 @@ const _weekLabel = weekStart => {
     const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
     const week = Math.ceil((((d - yearStart)/86400000) + yearStart.getUTCDay() + 1) / 7);
     return trUI`Week ${week}`;
-};
-
-const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {timeZone: "UTC", day: "numeric", month: "short"});
-    return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 6))}`;
 };

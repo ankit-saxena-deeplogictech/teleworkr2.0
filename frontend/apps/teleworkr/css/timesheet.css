@@ -8,9 +8,14 @@
 
 .page.ts { display: flex; flex-direction: column; gap: 12px; }
 
-.ts-head { display: flex; align-items: center; gap: 10px; }
+.ts-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ts-period { display: flex; align-items: center; gap: 10px; flex: 1; }
 .ts-week { display: flex; flex-direction: column; }
-.ts-status { font-family: var(--f-data); font-size: 10px; letter-spacing: .08em;
+.ts-week .up { font-size: 12px; }
+.ts-range, .ts-day-head time { font-size: 14px; font-weight: 600; }
+.ts-head [data-ts="prev"], .ts-head [data-ts="next"] { width: 44px; font-size: 22px; }
+.ts-head .btn, .ts-day-head .btn { height: auto; min-height: 44px; }
+.ts-status { font-family: var(--f-data); font-size: 12px; letter-spacing: .08em;
     text-transform: uppercase; padding: 4px 9px; border-radius: 6px; }
 .ts-status.s-open { color: var(--t2); background: var(--raise); }
 .ts-status.s-submitted { color: var(--iris); background: var(--iris-w); }
@@ -34,7 +39,16 @@
 /* ── the days ── */
 .ts-day { background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-md);
     padding: 10px 14px; display: flex; flex-direction: column; gap: 7px; }
-.ts-day-head { display: flex; align-items: center; gap: 8px; }
+.ts-day-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ts-day-head time { margin-right: auto; }
+@media (max-width: 680px) {
+    .page.ts { padding: 12px; }
+    .ts-period { flex-basis: 100%; }
+    .ts-week { text-align: center; text-wrap: balance; }
+    .ts-head [data-ts="submit"] { margin-inline-start: auto; }
+    .ts-day-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
+    .ts-day-head .btn { grid-row: 1 / 3; grid-column: 2; padding-inline: 10px; }
+}
 .ts-noentries { padding: 2px 0; }
 .ts-entry { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--stroke);
     padding-top: 7px; }

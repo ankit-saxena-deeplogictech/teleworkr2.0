@@ -19,7 +19,7 @@ test("drawer history shows actual owners, status, priority, clearing and escaped
     assert.match(html, /Assignee · &lt;A&gt; → Bee/);
     assert.match(html, /Done → To do/);
     assert.match(html, /Normal → Urgent/);
-    assert.match(html, /2027-04-04 → Not set/);
+    assert.match(html, /Due date · Apr 4, 2027 → Not set/);
     assert.match(html, /<summary>Description<\/summary>/);
     assert.match(html, /After · &lt;img src=x&gt;/);
     assert.doesNotMatch(html, /<img/);
