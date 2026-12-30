@@ -10,6 +10,8 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
+const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
@@ -81,8 +83,9 @@ async function _testFeedAndRead(w) {
     _check("a digest-channel category lands as digest with no declared window",
         digestOne.status == "digest", digestOne.status);
 
+    const task = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice, title: "Alert fixture"});
     const briefOne = await notifications.notifyAsync({org_id: w.org_id, category: "task_assigned",
-        recipient_person_id: w.alice, actor_person_id: w.bob, payload: {task_ref: "T-1"}, object_ref: "task-1"});
+        recipient_person_id: w.alice, actor_person_id: w.bob, payload: {task_ref: task.task_ref}, object_ref: task.task_id});
     _check("a brief-only category never reaches delivered or digest — B4's own bucket",
         briefOne.status == "brief", briefOne.status);
 
@@ -94,15 +97,13 @@ async function _testFeedAndRead(w) {
     const feed1 = await notifications.feedAsync(w.org_id, w.alice);
     _check("the default notification label is English",
         feed1.notifications.some(n => n.language == "en" && n.label == "Security incident affecting you"));
-    await spine.recordEmploymentAsync({org_id: w.org_id, person_id: w.alice, status: "active",
-        jurisdiction: "GB", contract_type: "employee", valid_from: "2024-01-01", source: "manual"});
     await languages.setOwnAsync(w.org_id, w.alice, "hi");
     const translated = await notifications.feedAsync(w.org_id, w.alice);
     const [brief] = await notifications.briefQueueAsync(w.org_id, w.alice);
     _check("the latest preference changes existing labels and brief text without changing read state",
         translated.unread_count == feed1.unread_count && translated.read_cursor == feed1.read_cursor &&
         translated.notifications.some(n => n.language == "hi" && n.label.includes("सुरक्षा")) &&
-        brief.label.includes("काम") && brief.body == "काम T-1");
+        brief.label.includes("काम") && brief.body == "काम " + task.task_ref && brief.task_ref == task.task_ref);
     _check("Japanese interview updates localize the system title",
         notifications.presentation({category: "meeting_scheduled", payload: {interview_event: "moved",
             title: "Interview rescheduled"}}, "ja").body.includes("面接"));
@@ -196,7 +197,7 @@ async function _testAPI(w) {
 
     const invalid = await notificationsapi.doService({op: "frobnicate", id: w.aliceEmail, org: w.org_id});
     _check("an unknown op is refused", invalid.result === false);
-    for (const category of ["meeting_scheduled", "meeting_starting", "meeting_started"]) {
+    for (const category of ["meeting_scheduled", "meeting_starting", "meeting_started", "task_assigned", "became_blocker", "comment_mention"]) {
         const forged = await notificationsapi.doService({op: "notify", id: w.aliceEmail, org: w.org_id,
             category, recipient_person_id: w.bob, object_ref: "untrusted"});
         _check(`users cannot fabricate ${category} alerts`, forged.result === false);
@@ -211,7 +212,7 @@ async function _testBellSnapshots(w) {
     const empty = await api("summary");
     _check("summary starts empty and omits the payloads", empty.result && empty.unread_count === 0 &&
         empty.read_cursor === 0 && empty.read_until === 0 && !("notifications" in empty));
-    const brief = await notifications.notifyAsync({...recipient, category: "task_assigned"});
+    const brief = await notifications.notifyAsync({...recipient, category: "comment_mention", payload: {title: "Wiki update"}});
     _check("queued briefs do not move the bell cursor", (await api("summary")).read_cursor === 0);
 
     const at = Math.floor(Date.now()/1000) - 30;
@@ -271,12 +272,18 @@ async function _buildWorld() {
     const org = await spine.createOrgAsync({name: `Notifications test ${stamp}`, home_jurisdiction: "GB"});
     const alice = await spine.createPersonAsync({display_name: "alice", email: `alice.${stamp}@example.invalid`});
     const bob = await spine.createPersonAsync({display_name: "bob", email: `bob.${stamp}@example.invalid`});
+    await spine.recordEmploymentAsync({org_id: org.org_id, person_id: alice.person_id, status: "active",
+        jurisdiction: "GB", contract_type: "employee", valid_from: "2024-01-01", source: "manual"});
+    await permissions.ensureBuiltinRolesAsync(org.org_id);
+    await permissions.assignRoleAsync(org.org_id, alice.person_id, "employee", {granted_by: "system"});
     return {org_id: org.org_id, stamp, alice: alice.person_id, bob: bob.person_id,
         aliceEmail: `alice.${stamp}@example.invalid`, bobEmail: `bob.${stamp}@example.invalid`};
 }
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
+    for (const table of ["task_event","task","task_ref_reservation","capability_grant","role_capability","role"])
+        await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification_setting WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM notification_read WHERE org_id=?", [w.org_id]);

@@ -665,16 +665,8 @@ exports.addCommentAsync = async function(request) {
         `INSERT INTO task_comment (task_comment_id, org_id, task_id, person_id, body, created_at) VALUES (?,?,?,?,?,?)`,
         [row.task_comment_id, row.org_id, row.task_id, row.person_id, row.body, row.created_at]);
 
-    const watchers = await dblayer.getQueryOrThrow("SELECT person_id FROM task_watcher WHERE task_id=?", [task.task_id]);
-    const recipients = new Set(watchers.map(w => w.person_id));
-    if (task.assignee_person_id) recipients.add(task.assignee_person_id);
-    recipients.delete(request.actor_person_id);
-    for (const recipient_person_id of recipients) try {
-        if (!(await visibility.scopeAsync(request.org_id, recipient_person_id)).includes(task)) continue;
-        await notifications.notifyAsync({org_id: request.org_id, category: "comment_mention",
-            recipient_person_id, actor_person_id: request.actor_person_id,
-            payload: {task_ref: task.task_ref}, object_ref: task.task_id});
-    } catch (err) {LOG.error(`Could not raise comment_mention for ${task.task_ref}: ${err}`);}
+    try {await notifications.taskCommentAsync(task, row);}
+    catch (err) {LOG.error(`Could not raise task comment for ${task.task_ref}: ${err}`);}
 
     return row;
 }

@@ -818,12 +818,16 @@ function _renderNotifFeed(body, feed) {
         return `
         <div class="notif-item${row.unread ? " unread" : ""}">
             <div class="sm">${states.esc(row.label || trUI(CATEGORY_META[row.category]?.label) || statusLabel(row.category))}</div>
+            ${row.task_ref && _canReach("tasks") ?
+                `<button class="btn sm" data-notif="task" data-ref="${states.esc(row.task_ref)}">${states.esc(row.task_ref)}</button>` : ""}
             ${meeting ? `<button class="btn sm" data-notif="meeting">${states.esc(meeting.body)}</button>` : ""}
             ${row.category == "access_requested" && _canReach("permissions") ?
                 `<button class="btn sm" data-notif="join">${trUI("Access requests")}</button>` : ""}
             <div class="sm t3">${_relativeTime(row.raised_at)} · ${localDate(row.raised_at)} ${locale.formatTime(row.raised_at)} ${states.esc(userZone())}</div>
         </div>`;
     }).join("") : `<div class="tr-empty">${trUI("Nothing yet.")}</div>`;
+    for (const button of body.querySelectorAll("[data-notif=task]"))
+        button.onclick = () => setSurface("tasks", {type: "task", id: button.dataset.ref});
     for (const button of body.querySelectorAll("[data-notif=meeting]")) button.onclick = _openMeetings;
     for (const button of body.querySelectorAll("[data-notif=join]"))
         button.onclick = () => setSurface("permissions", {type: "requests"});

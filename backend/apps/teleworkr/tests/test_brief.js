@@ -72,8 +72,11 @@ async function _testSendWindow(w) {
 
     const blocker = await notifications.notifyAsync({org_id: w.org_id,
         category: "became_blocker", recipient_person_id: w.bob});
+    _check("a blocker alert without a real task is suppressed", blocker.notification_id === null);
+    const signal = await notifications.notifyAsync({org_id: w.org_id,
+        category: "wellbeing_signal", recipient_person_id: w.bob});
     _check("an in-app-only event outside the window waits in the brief",
-        blocker.status == "brief");
+        signal.status == "brief");
 
     const security = await notifications.notifyAsync({org_id: w.org_id,
         category: "security_incident", recipient_person_id: w.bob, payload: {why: "test"}});

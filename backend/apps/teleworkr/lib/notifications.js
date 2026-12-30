@@ -21,6 +21,10 @@ const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
 
+const taskalerts = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskalerts.js`);
+
+exports.taskCommentAsync = (task, comment) => taskalerts.commentAsync(task, comment, exports.notifyAsync);
+
 const _now = () => Math.floor(Date.now()/1000);
 
 const LEVELS = Object.freeze({LIVE: "live", DIGEST: "digest", OFF: "off"});
@@ -150,6 +154,8 @@ exports.notifyAsync = async function(request) {
     if (!category) throw new Error(
         `${request.category} is not in the notification catalogue. An event not on the list does not notify (A9).`);
 
+    if (["task_assigned","became_blocker"].includes(request.category) &&
+        !await taskalerts.canNotifyOwnerAsync(request)) return {notification_id: null};
     const level = await exports.volumeOfAsync(request.org_id, request.recipient_person_id, request.category);
     if (level == LEVELS.OFF && category.mutable !== false) {
         const row = await _insertAsync(request, STATUS.MUTED);
@@ -212,6 +218,15 @@ async function _insertAsync(request, status) {
     const delivery = status == STATUS.DELIVERED || status == STATUS.DIGEST ? NEXT_DELIVERY : "NULL";
     const values = [row.notification_id, row.org_id, row.recipient_person_id, row.category, row.status,
         row.payload, row.object_ref, row.actor_person_id, row.raised_at, row.delivered_at];
+    if (row.category == "comment_mention" && request.payload?.task_comment_id) {
+        // Claim the comment once per recipient, even on a concurrent replay.
+        const [claim] = await dblayer.getQueryOrThrow(`${insert} SELECT ?,?,?,?,?,?,?,?,?,?,${delivery}
+            WHERE NOT EXISTS (SELECT 1 FROM notification WHERE org_id=? AND recipient_person_id=?
+                AND category=? AND object_ref=? AND json_extract(CASE WHEN json_valid(payload) THEN payload END,
+                    '$.task_comment_id')=?) RETURNING notification_id`,
+            [...values, row.org_id, row.recipient_person_id, row.category, row.object_ref, request.payload.task_comment_id]);
+        return claim || {notification_id: null};
+    }
     if (!CATALOGUE[row.category].meeting) {
         await dblayer.runCmdOrThrow(`${insert} VALUES (?,?,?,?,?,?,?,?,?,?,${delivery})`, values);
         return row;
@@ -242,12 +257,13 @@ async function _insertAsync(request, status) {
 
 /** The rows waiting in the person's brief bucket (B4 merges these). */
 exports.briefQueueAsync = async function(org_id, person_id, language) {
+    const filter = await taskalerts.filterAsync(org_id, person_id);
     const rows = await dblayer.getQueryOrThrow(
-        `SELECT * FROM notification WHERE org_id=? AND recipient_person_id=? AND status='brief'
-            ORDER BY raised_at ASC`,
-        [org_id, person_id]);
+        `SELECT n.* FROM notification n WHERE n.org_id=? AND n.recipient_person_id=? AND n.status='brief'
+            AND ${filter.sql} ORDER BY n.raised_at ASC, n.rowid ASC`,
+        [org_id, person_id, ...filter.params]);
     language ||= await languages.preferenceAsync(org_id, person_id);
-    return rows.map(row => ({...row, ...exports.presentation(row, language)}));
+    return rows.map(row => taskalerts.present({...row, ...exports.presentation(row, language)}, language));
 }
 
 /** Marks the person's brief rows as delivered — the brief was shown. */
@@ -271,35 +287,38 @@ const VISIBLE = `n.status IN ('delivered','digest')
 
 // The cursor describes this snapshot. The stored read_seq describes what the
 // recipient has already seen. Count only newer deliveries, regardless of page size.
-async function _summaryAsync(org_id, person_id, query, limit) {
+async function _summaryAsync(org_id, person_id, query, filter, limit) {
     const [state] = await query(
         `SELECT COALESCE(r.read_until, 0) AS read_until, COALESCE(r.read_seq, 0) AS read_seq,
             MAX(COALESCE(r.read_seq, 0), COALESCE((SELECT MAX(n.delivery_seq) FROM notification n
-                WHERE n.org_id=a.org_id AND n.recipient_person_id=a.person_id), 0)) AS read_cursor,
+                WHERE n.org_id=a.org_id AND n.recipient_person_id=a.person_id AND ${filter.sql}), 0)) AS read_cursor,
             (SELECT COUNT(*) FROM notification n
                 WHERE n.org_id=a.org_id AND n.recipient_person_id=a.person_id
-                    AND n.delivery_seq>COALESCE(r.read_seq, 0) AND ${VISIBLE}) AS unread_count
+                    AND n.delivery_seq>COALESCE(r.read_seq, 0) AND ${VISIBLE} AND ${filter.sql}) AS unread_count
         FROM (SELECT ? AS org_id, ? AS person_id) a
         LEFT JOIN notification_read r ON r.org_id=a.org_id AND r.person_id=a.person_id`,
-        [org_id, person_id]);
+        [...filter.params, ...filter.params, org_id, person_id]);
     const {read_seq, ...summary} = state;
     if (limit !== undefined) {
         const rows = await query(
-            `SELECT n.* FROM notification n WHERE n.org_id=? AND n.recipient_person_id=? AND ${VISIBLE}
-                ORDER BY n.delivery_seq DESC LIMIT ?`, [org_id, person_id, limit]);
+            `SELECT n.* FROM notification n WHERE n.org_id=? AND n.recipient_person_id=? AND ${VISIBLE} AND ${filter.sql}
+                ORDER BY n.delivery_seq DESC LIMIT ?`, [org_id, person_id, ...filter.params, limit]);
         const language = await languages.preferenceAsync(org_id, person_id, query);
-        summary.notifications = rows.map(row => ({...row, unread: row.delivery_seq > read_seq,
-            ...exports.presentation(row, language)}));
+        summary.notifications = rows.map(row => taskalerts.present({...row, unread: row.delivery_seq > read_seq,
+            ...exports.presentation(row, language)}, language));
     }
     return summary;
 }
 
 /** Lightweight poll, without reading payloads or raising meeting reminders. */
-exports.summaryAsync = (org_id, person_id) => _summaryAsync(org_id, person_id, dblayer.getQueryOrThrow);
+exports.summaryAsync = async (org_id, person_id) => _summaryAsync(org_id, person_id, dblayer.getQueryOrThrow,
+    await taskalerts.filterAsync(org_id, person_id));
 
 /** One SQLite snapshot for the page and totals, including other workers' writes. */
-exports.feedAsync = (org_id, person_id, options={}) => dblayer.runInTransactionAsync(
-    exec => _summaryAsync(org_id, person_id, exec.getQuery, options.limit || 50));
+exports.feedAsync = async function(org_id, person_id, options={}) {
+    const filter = await taskalerts.filterAsync(org_id, person_id);
+    return dblayer.runInTransactionAsync(exec => _summaryAsync(org_id, person_id, exec.getQuery, filter, options.limit || 50));
+}
 
 const ADVANCE = `ON CONFLICT(org_id, person_id) DO UPDATE SET
     read_until=MAX(read_until, excluded.read_until), read_seq=MAX(read_seq, excluded.read_seq)`;
@@ -314,24 +333,25 @@ function _nonnegativeInteger(value) {
 exports.markAndSummarizeAsync = async function(org_id, person_id, {read_cursor, at}={}) {
     const cursor = read_cursor === undefined ? undefined : _nonnegativeInteger(read_cursor);
     if (cursor === 0) return exports.summaryAsync(org_id, person_id);
+    const filter = await taskalerts.filterAsync(org_id, person_id);
     return dblayer.runInTransactionAsync(async exec => {
         if (cursor !== undefined) {
             await exec.runCmd(
                 `INSERT INTO notification_read (org_id, person_id, read_until, read_seq)
                     SELECT org_id, recipient_person_id, COALESCE(delivered_at, raised_at), delivery_seq
-                    FROM notification WHERE org_id=? AND recipient_person_id=? AND delivery_seq=?
-                    ${ADVANCE}`, [org_id, person_id, cursor]);
+                    FROM notification n WHERE org_id=? AND recipient_person_id=? AND delivery_seq=? AND ${filter.sql}
+                    ${ADVANCE}`, [org_id, person_id, cursor, ...filter.params]);
             if (!(await exec.getQuery("SELECT changes() AS updated"))[0].updated)
                 throw new Error("Invalid notification watermark.");
         } else {
             const until = _nonnegativeInteger(at ?? _now());
             await exec.runCmd(
                 `INSERT INTO notification_read (org_id, person_id, read_until, read_seq)
-                    SELECT ?, ?, ?, COALESCE(MAX(delivery_seq), 0) FROM notification
-                    WHERE org_id=? AND recipient_person_id=? AND COALESCE(delivered_at, raised_at)<=?
-                    ${ADVANCE}`, [org_id, person_id, until, org_id, person_id, until]);
+                    SELECT ?, ?, ?, COALESCE(MAX(delivery_seq), 0) FROM notification n
+                    WHERE org_id=? AND recipient_person_id=? AND COALESCE(delivered_at, raised_at)<=? AND ${filter.sql}
+                    ${ADVANCE}`, [org_id, person_id, until, org_id, person_id, until, ...filter.params]);
         }
-        return _summaryAsync(org_id, person_id, exec.getQuery);
+        return _summaryAsync(org_id, person_id, exec.getQuery, filter);
     });
 }
 

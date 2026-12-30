@@ -302,6 +302,19 @@ function _needsYou(board) {
 
 const _briefDismissKey = board => `teleworkr_brief_dismissed_${board.date}`;
 
+function _taskAlertsHtml(brief) {
+    const alerts = (brief.notifications || []).filter(n => n.task_ref).reverse();
+    if (!alerts.length) return "";
+    return `<details class="grow" ${alerts.length <= 3 ? "open" : ""}>
+        <summary class="sm">${trUI("Notifications")} · ${alerts.length}</summary>
+        ${alerts.map(n => `<button class="db-task-line" data-db-tasks="task" data-ref="${states.esc(n.task_ref)}">
+            <span class="mono t3 xs">${states.esc(n.task_ref)}</span>
+            <span class="sm">${states.esc(n.label)}</span>
+            <span class="t2 xs">${states.esc(_ago(n.raised_at))}</span>
+        </button>`).join("")}
+    </details>`;
+}
+
 async function _briefSectionHtml(board) {
     if (board.clock.state == "not_clocked_in") return "";
 
@@ -314,9 +327,10 @@ async function _briefSectionHtml(board) {
     const {shell} = await import("../shell.mjs");
     const myName = shell.projection?.person?.display_name;
     const brief = board.brief;
+    const alerts = _taskAlertsHtml(brief);
 
     if (brief.state == "quiet") return `<div class="row" style="justify-content:space-between;align-items:center">
-        <span class="t2 sm">${trUI("Quiet night — nothing came in while you were away.")}</span>
+        ${alerts || `<span class="t2 sm">${trUI("Quiet night — nothing came in while you were away.")}</span>`}
         <button class="btn sm" data-b4="dismiss">${trUI("Dismiss")}</button>
     </div>`;
 
@@ -330,6 +344,7 @@ async function _briefSectionHtml(board) {
             </div>
             <button class="btn sm" data-b4="dismiss">${trUI("Dismiss")}</button>
         </div>
+        ${alerts}
         <div class="db-list" style="margin-top:12px">${brief.items.map(_briefRowHtml).join("")}</div>
     </div>`;
 
@@ -351,7 +366,7 @@ async function _briefSectionHtml(board) {
             </div>
         </div>
         <div class="db-grid db-grid-brief" style="margin-top:14px">
-            <div>${BUCKET_ORDER.map(bucket => _bucketSectionHtml(brief, bucket)).join("")}</div>
+            <div>${BUCKET_ORDER.map(bucket => _bucketSectionHtml(brief, bucket)).join("")}${alerts}</div>
             <div>
                 <div class="db-card" style="padding:12px">
                     <div class="up t3">${trUI("Today at a glance")}</div>
