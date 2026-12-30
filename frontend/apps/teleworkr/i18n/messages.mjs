@@ -1,5 +1,11 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Cancel meeting": ["मीटिंग रद्द करें","会議をキャンセル"],
+    "Keep meeting": ["मीटिंग रखें","会議を残す"],
+    "Cancel “{0}”?": ["“{0}” रद्द करें?","「{0}」をキャンセルしますか？"],
+    "Cancelling…": ["रद्द कर रहे हैं…","キャンセル中…"],
+    "Meeting cancelled.": ["मीटिंग रद्द कर दी गई।","会議をキャンセルしました。"],
+    "Cancellation not confirmed. Refresh meetings to check.": ["रद्द करने की पुष्टि नहीं हुई। जाँचने के लिए मीटिंग सूची रीफ़्रेश करें।","キャンセルを確認できませんでした。会議一覧を更新して確認してください。"],
     "Creating…": ["मीटिंग बनाई जा रही है…","作成中…"],
     "Save not confirmed. Refresh meetings before trying again.": ["मीटिंग सहेजने की पुष्टि नहीं हुई। फिर से कोशिश करने से पहले मीटिंग सूची रीफ़्रेश करें।","保存を確認できませんでした。再試行する前に会議一覧を更新してください。"],
     "{0} time entr{1} couldn’t sync. Open Timesheet on the full site to review.": ["समय की {0} प्रविष्टियाँ{1} सिंक नहीं हो सकीं। जाँच के लिए पूरी साइट पर टाइमशीट खोलें।","{0}件{1}の勤務記録を同期できませんでした。通常版サイトでタイムシートを開いて確認してください。"],

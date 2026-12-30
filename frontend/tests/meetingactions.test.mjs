@@ -49,3 +49,15 @@ test("a detached or disabled meeting control never starts an action", async () =
     button.isConnected = false;
     await runMeetingAction(button, "Creating…", assert.fail);
 });
+
+test("an agenda row keeps cancellation disabled until the refreshed list arrives", async () => {
+    const button = { ...createButton(), form: null, textContent: "Cancel meeting" };
+    let refresh;
+    const pending = runMeetingAction(button, "Cancelling…", () => new Promise(resolve => {refresh = resolve;}));
+    assert.equal(button.textContent, "Cancelling…");
+    await runMeetingAction(button, "Cancelling…", assert.fail);
+    refresh();
+    await pending;
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, "Cancel meeting");
+});

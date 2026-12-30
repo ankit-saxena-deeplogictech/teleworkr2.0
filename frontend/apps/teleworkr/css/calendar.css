@@ -111,6 +111,7 @@
     .cal-due { padding-inline: 0; }
     .cal-agenda-head { gap: 6px; }
     .cal-agenda-head button { max-width: 42%; }
+    .cal-meet-row .cal-meet-info { flex-basis: 100%; }
     #cal-compose .tw-field:first-child { flex-basis: 100%; }
     #cal-compose .row.wrap { gap: 6px; }
 }

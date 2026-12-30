@@ -17,7 +17,7 @@ import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
 import {taskDue} from "../taskdue.mjs";
-import {shortDate, weekdayDate, weekRange} from "../displaydate.mjs";
+import {fullDate, shortDate, weekdayDate, weekRange} from "../displaydate.mjs";
 import {localDate, localClock, localEpoch, shiftDate as _dateFor, userZone} from "../timezone.mjs";
 import {runMeetingAction} from "./meetingactions.mjs";
 import {wireMeetingPlan, meetingStart, selectMeetingStart} from "./meetingplan.mjs";
@@ -146,7 +146,7 @@ async function _view(focus) {
         const button = event.target.closest("[data-meet]");
         if (!button) return;
         if (button.dataset.meet == "refresh") refresh();
-        if (button.dataset.meet == "cancel") _cancelMeeting(root, button.dataset.id);
+        if (button.dataset.meet == "cancel") _cancelMeeting(page, button);
         if (button.dataset.meet == "join") _joinCall(button);
     });
     const timer = setInterval(() => {
@@ -170,8 +170,10 @@ function _revealAgenda(card) {
     if (delta > 0) scroll.scrollTop += delta;
 }
 
-async function _loadMeetings(page, from_date, to_date) {
-    if (page.getAttribute("aria-busy") == "true") return;
+async function _loadMeetings(page, from_date, to_date, force=false) {
+    if (!force && page.getAttribute("aria-busy") == "true") return;
+    // A confirmed cancellation supersedes any poll started before the change.
+    const request = state.meetingLoad = Symbol();
     page.setAttribute("aria-busy", "true");
     const today = localDate();
     const includeRooms = state.canJoin && from_date <= today && today <= to_date;
@@ -179,7 +181,7 @@ async function _loadMeetings(page, from_date, to_date) {
         _restMeetings("for_range", {from_date: _dateFor(from_date, -1), to_date: _dateFor(to_date, 1)}, {silent: true}),
         includeRooms ? apiman.rest(`${APP_CONSTANTS.API_PATH}/telemeet`, "GET", {op: "my_rooms", ..._me()}, true)
             .catch(err => {LOG.error(`Open calls failed: ${err}`); return null;}) : null]);
-    if (!page.isConnected) return;
+    if (!page.isConnected || request !== state.meetingLoad) return;
     page.removeAttribute("aria-busy");
 
     const rooms = calls?.rooms || [];
@@ -236,7 +238,7 @@ function _meetingRows(date) {
             ${m.meeting_url ? `<a class="btn sm" href="${states.esc(m.meeting_url)}" target="_blank" rel="noopener noreferrer">${trUI("Join interview")}</a>` :
                 canJoin ? `<button class="btn sm" data-meet="join" ${m.room ? `data-room="${states.esc(m.room.room_id)}"` :
                 `data-id="${states.esc(m.meeting_id)}"`}>${trUI("Join call")}</button>` : ""}
-            ${m.is_owner && !m.meeting_url ? `<button class="btn sm" data-meet="cancel" data-id="${states.esc(m.meeting_id)}">${trUI("Cancel")}</button>` : ""}
+            ${m.is_owner && !m.meeting_url ? `<button type="button" class="btn sm" data-meet="cancel" aria-haspopup="dialog" data-id="${states.esc(m.meeting_id)}">${trUI("Cancel meeting")}</button>` : ""}
         </div>`;
     }).join("");
     return error + rows || `<div class="sm t3">${trUI("No meetings scheduled.")}</div>`;
@@ -510,7 +512,7 @@ async function _createMeeting(panel) {
         return;
     }
     const calendar = state;
-    states.toast({message: trUI("Meeting scheduled.")});
+    states.toast({message: trUI("Meeting scheduled."), ms: 2500});
     await _view();
     if (restoreFocus && state === calendar)
         calendar.root.querySelector('[data-meet="schedule"]')?.focus({preventScroll: true});
@@ -543,10 +545,26 @@ function _applyDraft(panel, draft) {
         if (draft.attendeeIds.includes(box.getAttribute("data-meet-person"))) box.checked = true;
 }
 
-async function _cancelMeeting(root, meeting_id) {
-    const page = root.querySelector(".cal");
-    const response = await _restMeetings("cancel", {meeting_id});
-    if (response && page.isConnected) await _view();
+async function _cancelMeeting(page, button) {
+    const meeting_id = button.dataset.id;
+    const meeting = state.meetings.find(item => item.meeting_id === meeting_id);
+    if (!meeting?.is_owner || meeting.meeting_url || button.disabled) return;
+    const confirmed = await states.confirmDestructive({
+        title: trUI`Cancel “${meeting.title}”?`,
+        body: `${fullDate(meeting.date)} · ${locale.formatTime(meeting.starts_at)} · ${userZone()}`,
+        cancelLabel: trUI("Keep meeting"), confirmLabel: trUI("Cancel meeting")
+    });
+    if (!confirmed || !button.isConnected) return;
+    await runMeetingAction(button, trUI("Cancelling…"), async () => {
+        const response = await _restMeetings("cancel", {meeting_id});
+        if (!response || !page.isConnected) return;
+        states.toast({message: trUI("Meeting cancelled."), ms: 2500});
+        // Keep any open scheduler and its unsent changes intact.
+        const {from_date, to_date} = _period();
+        await _loadMeetings(page, from_date, to_date, true);
+    });
+    if (page.isConnected && document.activeElement === document.body)
+        (button.isConnected ? button : page.querySelector('[data-meet="refresh"]'))?.focus({preventScroll: true});
 }
 
 function _shift(direction) {
@@ -576,7 +594,8 @@ async function _restMeetings(op, extra={}, {silent=false, error}={}) {
     } catch (err) {response = null; LOG.error(`Meetings op ${op} failed: ${err}`);}
     if (!response?.result) {
         if (error) error.textContent = response?.reason || trUI("Save not confirmed. Refresh meetings before trying again.");
-        else if (!silent) states.toast({message: response?.reason || trUI("The meeting did not save."), ms: 8000});
+        else if (!silent) states.toast({message: response?.reason || (op == "cancel" ?
+            trUI("Cancellation not confirmed. Refresh meetings to check.") : trUI("The meeting did not save.")), ms: 8000});
         return null;
     }
     return response;
