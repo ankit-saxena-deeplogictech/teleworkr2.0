@@ -54,8 +54,10 @@ const VIEWS = Object.freeze([
         render: async (org_id, viewer_person_id, subject_person_id) => {
             const list = await tasks.listTasksAsync({org_id, actor_person_id: viewer_person_id,
                 filters: {assignee_person_id: subject_person_id}});
-            return list.rows.map(row => ({task_ref: row.task_ref, title: row.title,
-                status: row.status, due_date: row.due_date, project: row.project}));
+            const subject = await taskVisibility.scopeAsync(org_id, subject_person_id);
+            return list.rows.filter(row => !row.project_id || subject.includes(row))
+                .map(row => ({task_ref: row.task_ref, title: row.title, status: row.status,
+                    due_date: row.due_date, project: row.project_name || row.project}));
         }},
     {key: "leave_dates", capability: "timesheet.read",
         label: "Leave dates",
@@ -235,8 +237,9 @@ async function _exportBundleAsync(org_id, person_id, viewer=person_id) {
         [org_id, person_id, person_id]);
     // Keep personal export rights for ungrouped work. Managed task content
     // requires both the subject and the exporting viewer to retain access.
-    const subject = (await taskVisibility.scopeAsync(org_id, person_id)).clause("t");
-    const reader = viewer == person_id ? subject : (await taskVisibility.scopeAsync(org_id, viewer)).clause("t");
+    const subjectAccess = await taskVisibility.scopeAsync(org_id, person_id);
+    const readerAccess = viewer == person_id ? subjectAccess : await taskVisibility.scopeAsync(org_id, viewer);
+    const subject = subjectAccess.clause("t"), reader = readerAccess.clause("t");
     const scope = `(t.project_id IS NULL OR ((${subject.sql}) AND (${reader.sql})))`;
     const params = [...subject.params, ...reader.params];
     const myTasks = await dblayer.getQueryOrThrow(
@@ -254,11 +257,53 @@ async function _exportBundleAsync(org_id, person_id, viewer=person_id) {
     const wikiPages = await dblayer.getQueryOrThrow(
         "SELECT * FROM wiki_page WHERE org_id=? AND owner_person_id=? ORDER BY created_at ASC", [org_id, person_id]);
 
+    await _maskTaskLinksAsync(org_id, subjectAccess, readerAccess, [...timeEntries, ...timesheetEntries], auditEntries);
     return {meta: {exported_at: _now(), org_id, person_id}, person, employments,
         working_windows: workingWindows, time_entries: timeEntries, timesheets,
         timesheet_entries: timesheetEntries, audit_entries_about_me: auditEntries,
         tasks: myTasks, comments: myComments, leave_requests: leaveRequests, leave_ledger: leaveLedger,
         wellbeing_signals: signalLedger, wiki_pages: wikiPages};
+}
+
+/** Redact only the query results. Historical corrections and approval signatures
+ * can carry their own copies of task references, even after a handover. */
+async function _maskTaskLinksAsync(org_id, subject, reader, entries, auditEntries) {
+    const refs = entries.map(row => row.task_ref);
+    const details = new Map();
+    for (const row of auditEntries) {
+        if (row.object_type == "task") refs.push(row.object_ref);
+        if (!row.detail || !["time_entry", "timesheet"].includes(row.object_type)) continue;
+        let detail;
+        try {detail = JSON.parse(row.detail);}
+        catch {row.detail = null; row.redacted = true; continue;}
+        if (!detail) continue;
+        const links = [detail.from?.task_ref, detail.to?.task_ref];
+        if (Array.isArray(detail.by_task)) links.push(...detail.by_task.map(item => item.task_ref));
+        refs.push(...links);
+        details.set(row, {detail, links});
+    }
+    const hidden = await time.hiddenTimeRefsAsync(org_id, subject.person_id, reader.person_id, refs);
+    const hiddenEvents = new Set();
+    for (const row of entries) if (hidden.has(row.task_ref)) {
+        hiddenEvents.add(row.entry_event_id);
+        for (const key of ["task_ref", "project", "note", "client_code", "category", "signal", "reason", "client_event_id"])
+            if (Object.hasOwn(row, key)) row[key] = null;
+    }
+    for (const row of auditEntries) {
+        const linked = details.get(row);
+        const hideObject = (row.object_type == "task" && hidden.has(row.object_ref)) ||
+            (row.object_type == "task_project" && (!subject.projects.has(row.object_ref) || !reader.projects.has(row.object_ref)));
+        if (!hideObject && !(row.object_type == "time_entry" && hiddenEvents.has(row.object_ref)) &&
+            !linked?.links.some(ref => hidden.has(ref))) continue;
+        if (hideObject) row.object_ref = null;
+        row.reason = null;
+        row.redacted = true;
+        if (row.object_type == "timesheet" && linked) {
+            // Keep the signed week's date and totals, omit its per-task breakdown.
+            delete linked.detail.by_task;
+            row.detail = JSON.stringify(linked.detail);
+        } else row.detail = null;
+    }
 }
 
 /**

@@ -33,6 +33,7 @@ const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const events = require(`${TELEWORKR_CONSTANTS.LIBDIR}/events.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
+const tasklinks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasklinks.js`);
 
 const SOURCES = Object.freeze(["timer", "manual", "reconstructed", "calendar"]);
 const TIMESHEET_ESCALATION_DAYS = 3;   // approval_sla: no existing timesheet-side SLA concept — a stated new default, matching leave's own DEFAULT_ESCALATION_DAYS
@@ -410,9 +411,20 @@ exports.timesheetForOwnerAsync = async function(org_id, person_id, week_start) {
     return {timesheet, events, totals: _summarise(events, _now())};
 }
 
+/** A shared projection must not reveal a managed task to either party.
+ * Resolve access outside the approval/export write transaction. */
+exports.hiddenTimeRefsAsync = async function(org_id, subject, viewer, refs) {
+    const hidden = await tasklinks.hiddenRefsAsync(org_id, subject, refs);
+    if (viewer != subject) {
+        const restricted = await tasklinks.hiddenRefsAsync(org_id, viewer, refs);
+        for (const ref of restricted) hidden.add(ref);
+    }
+    return hidden;
+}
+
 /**
  * The approver's view — what C5's mirror says a manager sees, and nothing more:
- * per-task totals, the billable split, the reconstructed count, and the note.
+ * readable per-task totals, the billable split and the reconstructed count.
  * Per-entry start times are absent from this shape by construction.
  *
  * @param {string} org_id The org
@@ -431,7 +443,9 @@ exports.timesheetForApproverAsync = async function(org_id, actor_person_id, subj
     const weekStart = exports.weekStartOf(week_start);
     const timesheet = await _timesheetAsync(null, org_id, subject_person_id, weekStart);
     const events = await _eventsForWeekViaAsync(null, org_id, subject_person_id, weekStart);
-    const totals = _summarise(events, _now());
+    const hidden = await exports.hiddenTimeRefsAsync(org_id, subject_person_id, actor_person_id,
+        events.map(event => event.task_ref));
+    const totals = _summarise(events, _now(), hidden);
     delete totals.by_task_start_times;    // defensive: this shape never carries per-entry times
     return {timesheet: timesheet && {...timesheet, unlocked_dates: undefined, submitted_by: undefined},
         totals};
@@ -807,7 +821,7 @@ async function _eventsForWeekViaAsync(exec, org_id, person_id, week_start) {
  * would double the week.
  * @returns {object} {total_seconds, billable_seconds, reconstructed_count, by_task}
  */
-function _summarise(events, nowSeconds) {
+function _summarise(events, nowSeconds, hidden) {
     const by_task = {}, total = {total_seconds: 0, billable_seconds: 0, reconstructed_count: 0};
     for (const event of _currentEvents(events)) {
         let seconds = event.duration_seconds;
@@ -818,8 +832,10 @@ function _summarise(events, nowSeconds) {
         if (event.billable) total.billable_seconds += seconds;
         if (event.reconstructed) total.reconstructed_count++;
 
-        const key = event.task_ref || "(no task)";
-        const row = by_task[key] || (by_task[key] = {task_ref: event.task_ref || null, seconds: 0,
+        // Merge with unbound work so the breakdown cannot reveal task count.
+        const ref = hidden?.has(event.task_ref) ? null : event.task_ref;
+        const key = ref || "(no task)";
+        const row = by_task[key] || (by_task[key] = {task_ref: ref || null, seconds: 0,
             billable_seconds: 0, reconstructed: false, entries: 0});
         row.seconds += seconds;
         if (event.billable) row.billable_seconds += seconds;

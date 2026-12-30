@@ -16,6 +16,7 @@ const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
+const projects = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskprojects.js`);
 const disclosure = require(`${TELEWORKR_CONSTANTS.LIBDIR}/disclosure.js`);
 const disclosureapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/disclosure.js`);
 
@@ -49,6 +50,7 @@ exports.runTestsAsync = async function(argv) {
         await _testExport(w);
         await _testExportOther(w);
         await _testAPI(w);
+        await _testManagedTime(w);
     } catch (err) {
         failed++; LOG.console(`  FAIL  disclosure tests threw: ${err}\n`); LOG.error(`Disclosure tests threw: ${err.stack}`);
     } finally {
@@ -262,6 +264,62 @@ async function _testAPI(w) {
     _check("an unknown actor is refused", unknown.result === false && /No person/.test(unknown.reason||""));
 }
 
+async function _testManagedTime(w) {
+    const {org_id} = w, admin = {org_id, actor_person_id: w.dave};
+    const {project_id} = await projects.mutateAsync({...admin, action: "create", name: "Limited access"});
+    const membership = (action, person_id) => projects.mutateAsync({...admin, action, project_id, person_id});
+    for (const person of [w.alice, w.bob]) await membership("add_member", person);
+    const task = await tasks.createTaskAsync({org_id, project_id, actor_person_id: w.bob,
+        assignee_person_id: w.alice, title: "Restricted budget"});
+    const owner = {org_id, person_id: w.alice};
+    const entry_date = new Date().toISOString().slice(0, 10), week_start = time.weekStartOf(entry_date);
+    const entry = await time.recordEventAsync({...owner, entry_date, task_ref: task.task_ref, duration_seconds: 900,
+        project: "Sensitive project", client_code: "Sensitive client", note: "Sensitive note",
+        source: "reconstructed", reconstructed: true, signal: JSON.stringify({name: "Sensitive source"})});
+    const edited = await time.editOwnAsync({...owner, entry_event_id: entry.entry_event_id, reason: "Sensitive edit",
+        changes: {duration_seconds: 1200}});
+    await time.recordEventAsync({...owner, entry_date, duration_seconds: 60, billable: false});
+    await time.submitTimesheetAsync({...owner, week_start});
+    await time.approveTimesheetAsync({org_id, actor_person_id: w.bob, subject_person_id: w.alice, week_start});
+    const other = () => disclosure.exportPersonDataAsync({...owner, actor_person_id: w.bob, reason: "Test", step_up_verified: true});
+    const visible = await other();
+    _check("the exporting member can read task-linked notes and the approved reference",
+        visible.timesheet_entries.some(t => t.task_ref == task.task_ref && t.note == entry.note) &&
+        visible.audit_entries_about_me.some(a => a.action == "timesheet.approved" && a.detail.includes(task.task_ref)));
+    await membership("remove_member", w.bob);
+    const redacted = await other();
+    const clean = object => ![task.task_ref, task.title, "Sensitive", project_id].some(value =>
+        JSON.stringify(object).includes(value));
+    _check("removed manager cannot export a managed task through notes, pins or prior audit details", clean(redacted));
+    _check("masked exports retain ledger revisions, submission pins, dates and durations",
+        redacted.time_entries.some(t => t.entry_event_id == entry.entry_event_id && t.duration_seconds == 900) &&
+        redacted.timesheet_entries.some(t => t.entry_event_id == edited.entry_event_id &&
+            t.entry_date == entry_date && t.duration_seconds == 1200 && !t.task_ref));
+    const view = await time.timesheetForApproverAsync(org_id, w.bob, w.alice, week_start);
+    const unbound = view.totals.by_task.filter(t => !t.task_ref);
+    _check("the approver's totals combine hidden work with unbound time without losing the billable split",
+        clean(view) && view.totals.total_seconds == 6660 && view.totals.reconstructed_count == 2 &&
+        unbound.length == 1 && unbound[0].seconds == 1260 && unbound[0].billable_seconds == 1200 &&
+        unbound[0].entries == 2 && unbound[0].reconstructed);
+    const mirror = () => disclosure.mirrorAsync({...owner, viewer_person_id: w.bob});
+    const asManager = await mirror();
+    _check("the weekly mirror agrees with the masked approver read",
+        clean(asManager) && asManager.sees.weekly_totals.total_seconds == 6660);
+    await membership("add_member", w.bob);
+    await tasks.updateTaskAsync({org_id, actor_person_id: w.bob, task_ref: task.task_ref, changes: {status: "done"}});
+    await membership("remove_member", w.alice);
+    _check("a removed subject cannot regain the task through another viewer or their own export",
+        clean(await mirror()) && clean(await disclosure.exportMyDataAsync(owner)) && clean(await other()));
+    const ownWeek = await time.timesheetForOwnerAsync(org_id, w.alice, week_start);
+    _check("the independent owner ledger retains its original records", ownWeek.events.some(t =>
+        t.entry_event_id == entry.entry_event_id && t.note == entry.note && t.task_ref == task.task_ref));
+    await membership("add_member", w.alice);
+    const restored = await other();
+    _check("restoring membership reveals the original pin and unchanged approval snapshot",
+        restored.timesheet_entries.some(t => t.task_ref == task.task_ref && t.note == entry.note) &&
+        restored.audit_entries_about_me.some(a => a.action == "timesheet.approved" && a.detail.includes(task.task_ref)));
+}
+
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
@@ -292,7 +350,8 @@ async function _buildWorld() {
 
 async function _cleanup(w) {
     if (!w?.org_id) return;
-    for (const table of ["task_relation", "task_watcher", "task_comment", "task_event", "task"])
+    for (const table of ["task_relation", "task_watcher", "task_comment", "task_event", "task", "task_project_member",
+        "task_project", "task_ref_reservation", "timesheet_entry"])
         await dblayer.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM working_window WHERE org_id=?", [w.org_id]);
     await dblayer.runCmdBestEffortAsync("DELETE FROM time_entry_event WHERE org_id=?", [w.org_id]);
