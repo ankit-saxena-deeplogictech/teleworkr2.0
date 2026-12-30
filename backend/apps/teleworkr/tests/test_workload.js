@@ -246,9 +246,16 @@ async function _testEstimateScale(w) {
         estimated += estimate_minutes*60;
         logged += duration_seconds;
         if (count < 199) continue;
-        const {estimate_accuracy} = await workload.teamReportsAsync(w.org_id, w.bob, FROM, TO);
+        // Another entry contributes time but must never duplicate the estimate,
+        // including when the number of ledger rows crosses the old page limit.
+        const extra = 17 + count;
+        await time.recordEventAsync({org_id: w.org_id, person_id: w.alice, entry_date: TO,
+            task_ref: task.task_ref, duration_seconds: extra, source: "manual"});
+        logged += extra;
+        const {result, estimate_accuracy} = await workloadapi.doService({op: "reports", id: w.bobEmail,
+            org: w.org_id, from_date: FROM, to_date: TO});
         _check(`weighted accuracy covers all ${count} assignments and only current ledger entries`,
-            estimate_accuracy.tasks_counted == count && Math.abs(estimate_accuracy.ratio - logged/estimated) < 1e-9,
+            result && estimate_accuracy.tasks_counted == count && Math.abs(estimate_accuracy.ratio - logged/estimated) < 1e-9,
             JSON.stringify(estimate_accuracy));
     }
 }
