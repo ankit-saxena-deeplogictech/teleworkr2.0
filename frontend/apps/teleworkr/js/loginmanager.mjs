@@ -40,7 +40,7 @@ const addLogoutListener = (modulePath, exportToCall, functionToCall) => {
     session.set(LOGOUT_LISTENERS, logoutListeners);
 }
 
-async function logout(dueToTimeout) {
+async function logout(dueToTimeout, sessionEnded=false) {
     setUserZone(null);
     watchMeetings(null);
     try {await disableMeetingAlerts();} catch {LOG.warn("Could not unregister meeting alerts on logout.");}
@@ -55,7 +55,7 @@ async function logout(dueToTimeout) {
     _stopAutoLogoutTimer();
 
     const sid = session.get(APP_CONSTANTS.LOGIN_RESPONSE)?.session_id;
-    if (sid) try {
+    if (sid && !sessionEnded) try {
         await apiman.rest(`${APP_CONSTANTS.API_PATH}/security`, "GET", {op: "sign_out",
             id: session.get(APP_CONSTANTS.USERID), org: session.get(APP_CONSTANTS.USERORG), session_id: sid}, true);
     } catch {LOG.warn("Could not reach the workspace to end this session.");}

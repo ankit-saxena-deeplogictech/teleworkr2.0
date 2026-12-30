@@ -30,11 +30,13 @@ const BALANCE_COLUMNS = ["email", "leave_type", "days"];
 let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
-export async function render(root) {
+export async function render(root, item) {
     const {shell} = await import("../shell.mjs");
     state = {root, tab: "checklist", status: null, shell, caps: shell.projection?.capabilities || [],
         peopleImport: {},
         balancesImport: {text: "", cutover: localDate(), preview: null, batch: null}};
+    if (item?.type == "handover" && ["task.read", "task.assign", "capability.grant", "people.import"].every(key => state.caps.includes(key)))
+        state.tab = "handover";
     await _view();
 }
 

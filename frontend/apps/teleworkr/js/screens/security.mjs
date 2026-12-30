@@ -5,10 +5,7 @@
  * session.manage / incident.manage — same per-capability internal
  * tabbing wellbeing.mjs already established, not a role fork.
  *
- * "Sign out" and bulk revoke mark the session record. Tokens are verified
- * statelessly against an external IdP with no revocation-list check on
- * the per-request auth path, so this is durable evidence of the action,
- * not a live kill switch — stated in the UI, not hidden.
+ * The signed session ID is checked on every workspace request.
  *
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
@@ -91,12 +88,16 @@ function _renderMine(root, sessionRows) {
             ${!s.revoked_at ? `<button class="btn" data-sc="sign-out" data-id="${states.esc(s.session_id)}" style="padding:3px 7px">${trUI("Sign out")}</button>` :
                 `<span class="sm t3">${trUI("signed out")}</span>`}
         </div>`).join("") : `<div class="tr-empty">${trUI("No sessions recorded yet.")}</div>`}
-        <div class="sm t3" style="margin-top:8px">${trUI("Signing out marks the record — tokens are verified against an external identity provider with no live revocation list, so this is the durable evidence of the action, not an instant kill switch.")}</div>
+        <div class="sm t3" style="margin-top:8px">${trUI("Signing out ends access on the next workspace request. Provider sessions are managed under Identity.")}</div>
     </div>`;
 
     for (const button of root.querySelectorAll("[data-sc=\"sign-out\"]")) button.addEventListener("click", async _ => {
         const result = await _rest("sign_out", {session_id: button.getAttribute("data-id")});
-        if (result) {states.toast({message: trUI("Signed out.")}); await _mine(root);}
+        if (!result) return;
+        if (session.get(APP_CONSTANTS.LOGIN_RESPONSE)?.session_id == button.dataset.id)
+            return (await import("../loginmanager.mjs")).loginmanager.logout(false, true);
+        states.toast({message: trUI("Signed out.")});
+        await _mine(root);
     });
 }
 
@@ -158,7 +159,7 @@ function _renderDetection(root, sessionRows) {
         const reason = root.querySelector("#sc-revoke-reason").value.trim();
         const label = target == "person" ? _nameOf(personSelect.value) : target == "role" ? trUI`everyone holding ${roleInput.value}` : trUI("the whole org");
         const confirmed = await states.confirmDestructive({title: trUI`Revoke sessions for ${label}?`,
-            body: trUI("This marks every one of their active sessions revoked."), confirmLabel: trUI("Revoke")});
+            body: trUI("This ends their Teleworkr sessions."), confirmLabel: trUI("Revoke")});
         if (!confirmed) return;
         const result = await _rest("revoke_for", {person_id: target == "person" ? personSelect.value : undefined,
             role_name: target == "role" ? roleInput.value.trim() : undefined, whole_org: target == "org" || undefined, reason});

@@ -34,7 +34,8 @@ let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
-    state = {root, tab: "overview", resolveOpenFor: null};
+    const {shell} = await import("../shell.mjs");
+    state = {root, tab: "overview", resolveOpenFor: null, shell, caps: shell.projection?.capabilities || []};
     await _view();
 }
 
@@ -45,6 +46,7 @@ async function _view() {
             <button class="tr-tab${state.tab == "overview" ? " on" : ""}" data-id="tab" data-tab="overview">${trUI("Overview")}</button>
             <button class="tr-tab${state.tab == "flagged" ? " on" : ""}" data-id="tab" data-tab="flagged">${trUI("Flagged")}</button>
             <button class="tr-tab${state.tab == "movement" ? " on" : ""}" data-id="tab" data-tab="movement">${trUI("Movement")}</button>
+            ${state.caps.includes("session.manage") ? `<button class="tr-tab${state.tab == "access" ? " on" : ""}" data-id="tab" data-tab="access">${trUI("Account access")}</button>` : ""}
         </div>
         <div class="tr-view" id="id-view"></div>
     </div>`;
@@ -54,6 +56,10 @@ async function _view() {
     const view = root.querySelector("#id-view");
     try {
         if (state.tab == "flagged") return await _flagged(view);
+        if (state.tab == "access") {
+            const {renderAccounts} = await import("./identityaccess.mjs");
+            return await renderAccounts(view, _me(), state.shell, state.caps);
+        }
         if (state.tab == "movement") return await _movement(view);
         return await _overview(view);
     } catch (err) {
@@ -207,7 +213,7 @@ function _renderMovement(root, {joiners, movers, leavers}) {
                 <span class="grow">${states.esc(l.display_name || l.email)}</span>
                 <span class="sm t3">${trUI`${states.esc(statusLabel(l.status))} since ${states.esc(l.valid_from)}`}</span>
             </div>`).join("") : `<div class="tr-empty">${trUI("Nobody currently in notice, suspended or ended.")}</div>`}
-            <div class="sm t3" style="margin-top:6px">${trUI("Session revocation and the H3 offboarding chain are L4's job, not yet built — ending employment here closes the period, it doesn't touch a live sign-in.")}</div>
+            <div class="sm t3" style="margin-top:6px">${trUI("Suspension or departure ends workspace sessions. Check provider confirmation under Account access.")}</div>
         </div>`;
 }
 
