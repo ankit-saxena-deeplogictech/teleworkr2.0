@@ -16,6 +16,7 @@ import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
+import {taskDue} from "../taskdue.mjs";
 import {localDate, localClock, localEpoch, shiftDate as _dateFor, userZone} from "../timezone.mjs";
 import {wireMeetingPlan, meetingStart, selectMeetingStart} from "./meetingplan.mjs";
 
@@ -34,11 +35,14 @@ export async function render(root, item) {
     const slot = item?.type == "overlap" ? item : meeting;
     state = {root, view: focus || slot ? "day" : "week", meetingId: meeting?.id,
         selected: slot ? localDate(slot.starts_at) : focus ? focus.date || _dateFor(today, 1) : today,
+        // tasks_due is scoped to deadlines assigned to the signed-in person.
+        owner: shell.projection.person?.display_name || trUI("You"),
         canRead: shell.projection.capabilities.includes("task.read"),
         canJoin: shell.projection.capabilities.includes("telemeet.join")};
     await _view(focus);
     if (slot?.type == "overlap" && state.root == root && root.querySelector("#meet-title")) {
         const panel = root.querySelector("#cal-day");
+        _toggleSchedule(panel, true);
         _applyDraft(panel, {...slot, title: "", recurring: false});
         selectMeetingStart(panel.querySelector("#meet-start"), slot.starts_at);
         panel.querySelector("#meet-start").dispatchEvent(new Event("change"));
@@ -61,9 +65,12 @@ function _period() {
 
 async function _view(focus) {
     const {root, view, selected} = state;
+    const previous = root.querySelector(".cal-head :focus")?.dataset;
+    const restore = previous?.cal ? `[data-cal="${previous.cal}"]` : previous?.view ? `[data-view="${previous.view}"]` : null;
     state.weekStart = _mondayOf(selected);
     const {from_date, to_date, label} = _period();
-    root.innerHTML = `<div class="page cal">${states.loading({rows: 5})}</div>`;
+    state.month = selected.slice(0, 7);
+    root.innerHTML = `<div class="page cal" data-period="${view}">${states.loading({rows: 5})}</div>`;
     const page = root.querySelector(".cal");
 
     // Deadlines are calendar dates. Meetings are instants, queried in UTC
@@ -74,27 +81,37 @@ async function _view(focus) {
         _loadMeetings(page, from_date, to_date)]);
     if (!page.isConnected) return;
     state.tasks = due?.tasks;
+    state.targets = target?.per_day || [];
     const days = [];
     for (let date = from_date; date <= to_date; date = _dateFor(date, 1)) days.push(date);
+    const weekdays = days.slice(0, 7).map(day => new Date(day).toLocaleDateString(uiLanguage,
+        {weekday: "short", timeZone: "UTC"}));
     page.innerHTML = `
         <div class="cal-head">
-            <button class="btn sm" data-cal="prev" aria-label="${trUI`Previous ${statusLabel(view)}`}">‹</button>
+            <button class="btn cal-arrow" data-cal="prev" aria-label="${trUI`Previous ${statusLabel(view)}`}">‹</button>
             <div class="grow cal-week">
-                <div class="up t3">${states.esc(label)} · ${states.esc(userZone())}</div>
-                ${view == "week" ? `<div class="sm t2">${_dateRange(from_date)} · ${target ?
+                <h2>${states.esc(view == "week" ? _dateRange(from_date) : label)}</h2>
+                ${view == "week" ? `<div class="sm t2"><span>${states.esc(label)} · </span>${target ?
                     trUI("Target") + " " + locale.formatDuration(target.target_seconds) : trUI("target unavailable")}</div>` : ""}
             </div>
-            <button class="btn sm" data-cal="next" aria-label="${trUI`Next ${statusLabel(view)}`}">›</button>
-            <button class="btn sm" data-cal="today">${trUI("Today")}</button>
-            <div class="row" role="group" aria-label="${trUI("Calendar view")}">
-                ${["day", "week", "month"].map(mode => `<button class="btn sm${mode == view ? " pri" : ""}"
+            <button class="btn cal-arrow" data-cal="next" aria-label="${trUI`Next ${statusLabel(view)}`}">›</button>
+            <button class="btn" data-cal="today">${trUI("Today")}</button>
+            <div class="cal-views" role="group" aria-label="${trUI("Calendar view")}">
+                ${["day", "week", "month"].map(mode => `<button type="button"
                     data-view="${mode}" aria-pressed="${mode == view}">${trUI(mode[0].toUpperCase() + mode.slice(1))}</button>`).join("")}
             </div>
         </div>
         <div class="cal-note" role="alert" ${state.canRead && !due ? "" : "hidden"}>${trUI("Task deadlines unavailable.")}
             <button class="btn sm" data-cal="retry">${trUI("Retry")}</button></div>
-        ${view == "day" ? "" : `<div class="cal-grid">${days.map((date,i) => _dayCard(date, target?.per_day[i])).join("")}</div>`}
-        <div class="cal-card" id="cal-day"></div>`;
+        <div class="cal-body">
+            ${view == "day" ? "" : `<div class="cal-grid" role="group" aria-label="${states.esc(label)}">
+                ${weekdays.map(name => `<span class="cal-weekday" aria-hidden="true">${name}</span>`).join("")}
+                ${days.map((date,i) => _dayCard(date, state.targets[i])).join("")}
+            </div>`}
+            <section class="cal-card" id="cal-day" aria-labelledby="cal-heading"></section>
+        </div>`;
+    _updateMarkers(page);
+    if (restore) page.querySelector(restore)?.focus({preventScroll: true});
 
     page.querySelector('[data-cal="prev"]').onclick = () => _shift(-1);
     page.querySelector('[data-cal="next"]').onclick = () => _shift(1);
@@ -102,13 +119,23 @@ async function _view(focus) {
     page.querySelector('[data-cal="retry"]').onclick = () => _refreshDeadlines(page, {from_date, to_date});
     for (const button of page.querySelectorAll("[data-view]"))
         button.onclick = () => {state.view = button.dataset.view; _view();};
-    for (const card of page.querySelectorAll("[data-date]"))
-        card.onclick = event => {
-            if (event.target.closest("[data-deadline]")) return;
+    const dates = [...page.querySelectorAll(".cal-day")];
+    dates.forEach((card, index) => {
+        card.onclick = () => {
+            if (card.dataset.date === state.selected) return _revealAgenda(card);
             state.selected = card.dataset.date;
             state.weekStart = _mondayOf(state.selected);
-            _paintDay(root);
+            _paintDay(root).then(() => _revealAgenda(card));
         };
+        // One Tab stop for the date picker. Arrows move by day or week.
+        card.onkeydown = event => {
+            const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[event.key];
+            if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+            event.preventDefault();
+            const next = dates[index + step];
+            if (next) {next.focus(); next.click();}
+        };
+    });
     // Poll just the event lists. Leave an in-progress meeting draft and the selected date alone.
     const refresh = () => _loadMeetings(page, from_date, to_date);
     page.addEventListener("click", event => {
@@ -125,6 +152,20 @@ async function _view(focus) {
         else if (!document.hidden) refresh();
     }, MEETING_POLL_MS);
     await _paintDay(root, focus);
+}
+
+// On short phones, bring the first item into view after a date is picked.
+// Limit the scroll so the selected day and keyboard focus stay visible.
+function _revealAgenda(card) {
+    if (!card.isConnected || card.getAttribute("aria-pressed") !== "true") return;
+    const panel = state.root.querySelector("#cal-day");
+    if (!panel.querySelector("#cal-compose[hidden]")) return;
+    const first = panel.querySelector(".cal-due, .cal-meet-row") || panel.querySelector(".cal-agenda-head");
+    const scroll = card.closest(".scroll");
+    if (!scroll) return;
+    const bounds = scroll.getBoundingClientRect();
+    const delta = Math.min(card.getBoundingClientRect().top - bounds.top - 4, first.getBoundingClientRect().bottom - bounds.bottom + 4);
+    if (delta > 0) scroll.scrollTop += delta;
 }
 
 async function _loadMeetings(page, from_date, to_date) {
@@ -152,28 +193,42 @@ async function _loadMeetings(page, from_date, to_date) {
     const error = !events ? trUI("Scheduled meetings unavailable.") : includeRooms && !calls?.result ? trUI("Open calls unavailable.") : "";
     if (error == state.meetingError && JSON.stringify(previous) == JSON.stringify(state.meetings)) return;
     state.meetingError = error;
-    for (const slot of page.querySelectorAll("[data-events]")) slot.innerHTML = _meetingChips(slot.dataset.events);
+    _updateMarkers(page);
     const list = page.querySelector("#cal-meetings");
     if (list) list.innerHTML = _meetingRows(state.selected);
 }
 
-function _meetingChips(date) {
-    const meetings = state.meetings.filter(m => m.date == date).sort((a, b) => Number(!!b.room) - Number(!!a.room));
-    return meetings.slice(0, 2).map(m => `<span class="cal-chip${m.room ? " cal-live" : ""}">${m.room ? trUI("Open") :
-        locale.formatTime(m.starts_at)} · ${states.esc(m.title)}</span>`).join("") +
-        (meetings.length > 2 ? `<span class="sm">${trUI`+${meetings.length-2} meetings`}</span>` : "");
+// Refresh the date summaries in place so polling never steals focus or disturbs a draft.
+function _updateMarkers(page) {
+    const today = localDate();
+    for (const card of page.querySelectorAll(".cal-day")) {
+        const date = card.dataset.date;
+        const tasks = state.tasks?.filter(t => t.due_date == date) || [];
+        const overdue = tasks.some(task => taskDue(task, today).overdue);
+        const meetings = state.meetings.filter(m => m.date == date).length;
+        const markers = card.querySelector(".cal-markers");
+        markers.innerHTML = (tasks.length ? `<i class="cal-dot${overdue ? " overdue" : ""}"></i>` : "") +
+            (meetings ? '<i class="cal-dot meeting"></i>' : "");
+        const summary = [_longDate(date), card.querySelector(".cal-day-target")?.textContent,
+            tasks.length && `${trUI("Tasks due")} · ${tasks.length}`, overdue && trUI("Overdue"),
+            meetings && `${trUI("Meetings")} · ${meetings}`].filter(Boolean).join(", ");
+        card.title = summary;
+        card.setAttribute("aria-label", summary);
+    }
 }
 
 function _meetingRows(date) {
     const error = state.meetingError ? `<div class="sm t3" role="alert">${trUI`${state.meetingError} Try Refresh.`}</div>` : "";
     const rows = state.meetings.filter(m => m.date == date).map(m => {
         const endDate = m.ends_at && localDate(m.ends_at);
+        const owner = m.is_owner ? state.owner : state.roster.find(p => p.person_id == m.owner_person_id)?.display_name;
         const time = m.ends_at ? `${locale.formatTime(m.starts_at)}–${endDate == date ? "" : _shortDate(endDate) + " "}${locale.formatTime(m.ends_at)} ·
             ${m.attendees.length} ${m.attendees.length == 1 ? trUI("Person") : trUI("People")}` :
             trUI`Started by ${states.esc(m.room.owner_name)} · ${locale.formatTime(m.starts_at)}`;
         const canJoin = state.canJoin && (m.room || (m.attendees.length >= 2 && m.attendees.length <= 6));
         return `<div class="cal-meet-row"${m.meeting_id && m.meeting_id == state.meetingId ? ' aria-current="true" tabindex="-1"' : ""}>
-            <div class="sm grow"><b>${states.esc(m.title)}</b> · ${time}
+            <div class="cal-meet-info grow"><strong>${states.esc(m.title)}</strong>
+                <div class="cal-meta">${time}${owner ? ` · ${states.esc(owner)}` : ""}</div>
                 ${m.agenda ? `<div class="sm t2 meet-agenda">${trUI`Agenda · ${states.esc(m.agenda)}`}</div>` : ""}
                 ${m.room ? `<span class="cal-chip cal-live">${trUI`Open · ${m.room.live_count} in the call now`}</span>` : ""}</div>
             ${m.meeting_url ? `<a class="btn sm" href="${states.esc(m.meeting_url)}" target="_blank" rel="noopener noreferrer">${trUI("Join interview")}</a>` :
@@ -188,10 +243,14 @@ function _meetingRows(date) {
 function _dueChip(task) {
     const minutes = task.due_time_minutes;
     const time = minutes == null ? "" : ` ${String(Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;
-    const done = task.status == "done";
-    const text = states.esc(`${done ? trUI("Done") : trUI("Due")}${time} · ${task.title} (${task.task_ref})`);
-    return `<button type="button" class="cal-chip cal-due${done ? " done" : ""}" title="${text}"
-        aria-haspopup="dialog" data-deadline="${states.esc(task.task_ref)}">${text}</button>`;
+    const due = taskDue(task, localDate());
+    const label = task.status == "done" ? trUI("Done") : task.status == "blocked" ? trUI("Blocked") : due.label;
+    return `<button type="button" class="cal-due" aria-haspopup="dialog" data-deadline="${states.esc(task.task_ref)}">
+        <span class="cal-task-title">${states.esc(task.title)}</span>
+        <span class="cal-meta">${states.esc(state.owner)} · ${states.esc(task.task_ref)}</span>
+        <span class="cal-tag${due.overdue ? " overdue" : task.due_date == localDate() && task.status != "done" ? " today" : ""}"
+            title="${states.esc(due.date)}">${states.esc(label)}${time}</span>
+    </button>`;
 }
 
 // Leave the selected date, scroll position and meeting draft in place. The
@@ -237,64 +296,89 @@ async function _refreshDeadlines(page, range) {
     const active = document.activeElement;
     const slot = active?.closest("[data-deadlines]");
     page.querySelector(".cal-note").hidden = !!due;
+    _updateMarkers(page);
     for (const group of page.querySelectorAll("[data-deadlines]"))
-        group.innerHTML = _deadlines(group.dataset.deadlines, group.closest(".cal-day"));
+        group.innerHTML = _deadlines(group.dataset.deadlines);
     if (slot && page.contains(slot)) {
         const marker = [...slot.querySelectorAll("[data-deadline]")].find(el => el.dataset.deadline == active.dataset.deadline);
-        (marker || slot.closest(".cal-day")?.querySelector("[data-cal=day]") ||
+        (marker || page.querySelector('.cal-day[aria-pressed="true"]') ||
             page.querySelector('[data-view][aria-pressed="true"]')).focus({preventScroll: true});
     }
 }
 
-function _deadlines(date, compact) {
+function _deadlines(date) {
     if (!state.tasks) return "";
     const tasks = state.tasks.filter(t => t.due_date == date);
-    if (!compact) return `<div class="up t3">${trUI("Tasks due")}</div>${tasks.map(_dueChip).join("") ||
+    return `<h3><i class="cal-dot" aria-hidden="true"></i>${trUI("Tasks due")}</h3>${tasks.map(_dueChip).join("") ||
         `<div class="sm t3">${trUI("No tasks due.")}</div>`}`;
-    return tasks.slice(0, 2).map(_dueChip).join("") +
-        (tasks.length > 2 ? `<span class="sm">+${tasks.length-2} ${tasks.length == 3 ? trUI("task") : trUI("tasks")}</span>` : "");
+}
+
+function _target(day) {
+    if (!day) return "";
+    if (!day.excluded) return locale.formatDuration(day.target_seconds);
+    if (day.excluded.reason == "off_day") return trUI("Day off");
+    if (day.excluded.reason == "undeclared") return trUI("Working hours not declared");
+    return day.excluded.leave_type || trUI("On leave");
 }
 
 function _dayCard(date, day) {
-    const excluded = day?.excluded;
     const otherMonth = state.view == "month" && date.slice(0, 7) != state.selected.slice(0, 7);
-    return `<div class="cal-day${otherMonth ? " adjacent" : ""}" data-date="${date}">
-        <button type="button" data-cal="day">
-            <span class="up t3">${_shortDate(date)}</span>
-            ${day ? `<span class="mono cal-day-target">${excluded ? states.esc(excluded.leave_type || statusLabel(excluded.reason)) :
-                locale.formatDuration(day.target_seconds)}</span>` : ""}
-        </button>
-        <div data-deadlines="${date}">${_deadlines(date, true)}</div>
-        <span class="cal-events" data-events="${date}">${_meetingChips(date)}</span>
-    </div>`;
+    return `<button type="button" class="cal-day${otherMonth ? " adjacent" : ""}" data-cal="day" data-date="${date}"
+        ${date == localDate() ? 'aria-current="date"' : ""} aria-controls="cal-day">
+        <span class="cal-number">${Number(date.slice(-2))}</span>
+        ${day ? `<span class="cal-day-target">${states.esc(_target(day))}</span>` : ""}
+        <span class="cal-markers" aria-hidden="true"></span>
+    </button>`;
 }
 
 async function _paintDay(root, focus) {
     const panel = root.querySelector("#cal-day");
     if (!panel) return;
     const date = state.selected;
-    for (const card of root.querySelectorAll("[data-date]")) {
-        card.classList.toggle("on", card.dataset.date == date);
-        card.querySelector('[data-cal="day"]').setAttribute("aria-pressed", card.dataset.date == date);
+    for (const card of root.querySelectorAll(".cal-day")) {
+        const selected = card.dataset.date == date;
+        card.tabIndex = selected ? 0 : -1;
+        card.setAttribute("aria-pressed", String(selected));
     }
     panel.innerHTML = states.loading({rows: 2});
     const [facts, roster] = await Promise.all([_rest("day_facts", {date}), focus ? null : _rest("roster", {date})]);
     if (!panel.isConnected || state.selected != date) return;
     state.roster = roster?.roster || [];
+    const target = _target(state.targets.find(day => day.date == date));
     panel.innerHTML = `
-        <div class="up t3">${_longDate(date)}</div>
+        <div class="cal-agenda-head">
+            <div class="grow">
+                <h2 id="cal-heading" aria-live="polite"><span>${_longDate(date)}</span><span class="cal-brief">${_shortDate(date)}</span></h2>
+                <div class="cal-meta">${states.esc(userZone())}${target ? ` · ${states.esc(target)}` : ""}</div>
+            </div>
+            ${focus ? "" : `<button class="btn pri" data-meet="schedule" aria-controls="cal-compose" aria-expanded="false">${trUI("Schedule")}</button>`}
+        </div>
         ${!facts ? `<p class="sm">${trUI("Day information unavailable.")}</p>` : facts.leave ? `<p class="sm"><span class="tm-chip leave">${trUI("on leave")}</span>
-            ${states.esc(facts.leave[0].leave_type)} · ${states.esc(facts.leave[0].from_date)}–${states.esc(facts.leave[0].to_date)}</p>` : ""}
+            ${states.esc(facts.leave[0].leave_type)} · ${_shortDate(facts.leave[0].from_date)}–${_shortDate(facts.leave[0].to_date)}</p>` : ""}
         ${facts?.public_holiday ? `<p class="sm">${trUI`Public holiday · ${states.esc(facts.public_holiday)}`}</p>` : ""}
-        <div data-deadlines="${date}">${_deadlines(date, false)}</div>
-        <div class="row"><div class="up t3 grow">${trUI("Meetings")}</div><button class="btn sm" data-meet="refresh">${trUI("Refresh")}</button></div>
-        <div id="cal-meetings">${_meetingRows(date)}</div>`;
-    if (focus) return _focusForm(panel, focus);
-    panel.insertAdjacentHTML("beforeend", `<div class="up t3">${trUI("New meeting")}</div>
+        <div id="cal-compose" ${focus ? "" : "hidden"}></div>
+        <div class="cal-agenda">
+            <div data-deadlines="${date}">${_deadlines(date)}</div>
+            <div>
+                <div class="row"><h3 class="grow"><i class="cal-dot meeting" aria-hidden="true"></i>${trUI("Meetings")}</h3>
+                    <button class="btn sm" data-meet="refresh">${trUI("Refresh")}</button></div>
+                <div id="cal-meetings">${_meetingRows(date)}</div>
+            </div>
+        </div>`;
+    const composer = panel.querySelector("#cal-compose");
+    if (focus) return _focusForm(composer, focus);
+    panel.querySelector('[data-meet="schedule"]').onclick = () => _toggleSchedule(panel, composer.hidden);
+    composer.onkeydown = event => {
+        if (event.key == "Escape" && !event.defaultPrevented) {
+            event.preventDefault();
+            _toggleSchedule(panel, false);
+        }
+    };
+    composer.innerHTML = `<h3>${trUI("New meeting")}</h3>
         <div class="row wrap">
-            <label class="tw-field">${trUI("Meeting title")}<input aria-required="true" class="inp" id="meet-title" placeholder="${trUI("Title")}" style="width:200px"></label>
-            <label class="tw-field">${trUI`Start · ${states.esc(userZone())}`}<input aria-required="true" class="inp" id="meet-start" type="time" style="width:110px" value="10:00"></label>
-            <label class="tw-field">${trUI("Duration")}<select aria-required="true" class="inp" id="meet-duration" style="width:100px">
+            <label class="tw-field">${trUI("Meeting title")}<input aria-required="true" class="inp" id="meet-title" placeholder="${trUI("Title")}"></label>
+            <label class="tw-field">${trUI`Start · ${states.esc(userZone())}`}<input aria-required="true" class="inp" id="meet-start" type="time" value="10:00"></label>
+            <label class="tw-field">${trUI("Duration")}<select aria-required="true" class="inp" id="meet-duration">
                 <option value="15">${trUI("15 min")}</option>
                 <option value="30">${trUI("30 min")}</option>
                 <option value="45">${trUI("45 min")}</option>
@@ -313,10 +397,21 @@ async function _paintDay(root, focus) {
             <button class="btn sm" data-meet="suggest">${trUI("Suggest times")}</button>
         </div>
         <div id="meet-suggest"></div>
-        <div id="meet-preview"></div>`);
+        <div id="meet-preview" role="status"></div>`;
 
     panel.querySelector("[data-meet=\"create\"]").addEventListener("click", _ => _createMeeting(root));
     wireMeetingPlan(panel, date, (day, minutes) => _pickSuggestion(root, day, minutes));
+}
+
+// Hiding the inline editor keeps the draft intact while reviewing this date's agenda.
+function _toggleSchedule(panel, open) {
+    const editor = panel.querySelector("#cal-compose");
+    const trigger = panel.querySelector('[data-meet="schedule"]');
+    editor.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+    trigger.classList.toggle("pri", !open);
+    trigger.textContent = open ? trUI("Close") : trUI("Schedule");
+    (open ? editor.querySelector("#meet-title") : trigger).focus();
 }
 
 /** Focus is a personal Calendar event. No invitations, meeting room or time entry. */
@@ -399,6 +494,7 @@ async function _pickSuggestion(root, date, epochMinutes) {
     else await _paintDay(root);
     const panel = root.querySelector("#cal-day");
     if (!panel?.querySelector('#meet-title') || state.selected != date) return;
+    _toggleSchedule(panel, true);
     _applyDraft(panel, draft);
     selectMeetingStart(panel.querySelector("#meet-start"), epochMinutes*60);
     panel.querySelector("#meet-start").dispatchEvent(new Event("change"));
@@ -424,7 +520,7 @@ async function _cancelMeeting(root, meeting_id) {
 
 function _shift(direction) {
     if (state.view == "month") {
-        const d = new Date(state.selected.slice(0, 7) + "-01");
+        const d = new Date(state.month + "-01");
         d.setUTCMonth(d.getUTCMonth() + direction);
         state.selected = d.toISOString().slice(0, 10);
     } else state.selected = _dateFor(state.selected, direction * (state.view == "week" ? 7 : 1));
@@ -495,6 +591,6 @@ const _dateRange = weekStart => {
     return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 6))}`;
 };
 const _shortDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
-    {weekday: "short", day: "numeric", timeZone: "UTC"});
+    {weekday: "short", month: "short", day: "numeric", timeZone: "UTC"});
 const _longDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
     {weekday: "long", day: "numeric", month: "long", timeZone: "UTC"});
