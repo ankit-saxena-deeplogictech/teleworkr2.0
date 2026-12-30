@@ -19,6 +19,7 @@
 import {localDate, userZone} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
+import {bindTaskFiles} from "./taskfiles.mjs";
 import {taskActivity, timestamp} from "./taskactivity.mjs";
 import {apiman, postPrivate} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -459,6 +460,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
                     <button class="btn sm" data-tk="block">${trUI("Block")}</button>
                 </form></details>` : ""}
             ${task.description ? `<p class="tk-text t2 sm">${states.esc(task.description)}</p>` : ""}
+            <div class="tk-drawer-section" id="tk-files"></div>
             <details class="tk-drawer-section sm"><summary>${trUI("Time on this task —")} <span class="mono">${locale.formatDuration(detail.logged_seconds)}</span></summary>
                 ${_timeLog(detail.time_log)}
             </details>
@@ -490,6 +492,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
         </div>
     `;
 
+    bindTaskFiles(drawer.querySelector("#tk-files"), {task, caps, refresh, active});
     const action = name => drawer.querySelector(`[data-tk="${name}"]`);
     const on = (name, handler) => action(name)?.addEventListener("click", handler);
     const submit = (form, handler) => form?.addEventListener("submit", event => {

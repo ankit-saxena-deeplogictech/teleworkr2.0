@@ -62,6 +62,11 @@ function describe(event, names, statuses, priorityLabel) {
             }).join("") || trUI("Updated");
         }
         case "task.subtask_added": return `${trUI("Subtask added")} ${esc(data.subtask)}`;
+        case "task.file_added":
+        case "task.file_removed": {
+            const label = event.action == "task.file_added" ? trUI("File added") : trUI("File removed");
+            return `${label} · ${esc(data.media_type)} · ${esc(data.size_bytes)} B · ${esc(data.file_id?.slice(0, 8))}`;
+        }
         case "task.unblocked": return `${trUI("Unblocked")} ${esc(data.blocker)}`;
         default: return trUI("Task activity");
     }

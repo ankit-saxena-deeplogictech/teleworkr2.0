@@ -50,3 +50,12 @@ test("drawer timestamps include exact instants in profile time", () => {
         assert.equal(timestamp(null), "Unknown");
     } finally {setUserZone(null);}
 });
+
+test("file events distinguish attachments without revealing storage keys or removed filenames", () => {
+    const detail = {file_id: "12345678-private", media_type: "text/plain", size_bytes: 42,
+        name: "private name", sealed_data: "secret", ticket: "sensitive"};
+    const html = render({events: [{action: "task.file_added", created_at: 10, detail},
+        {action: "task.file_removed", created_at: 15, detail: JSON.stringify(detail)}]});
+    assert.match(html, /File removed · text\/plain · 42 B · 12345678.*File added/s);
+    assert.doesNotMatch(html, /private|secret|sensitive/);
+});
