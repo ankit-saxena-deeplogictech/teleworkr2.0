@@ -24,6 +24,7 @@ import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {taskRow} from "../../components/task-row/task-row.mjs";
+import {bindSavedViews} from "./taskviews.mjs";
 import {renderProjects} from "./taskprojects.mjs";
 import {initialQuery, listRequest, controls, bindControls, refreshChoices, pager} from "./taskfilters.mjs";
 
@@ -46,7 +47,7 @@ export async function render(root, item) {
     await _view(item);
 }
 
-async function _view(item) {
+async function _view(item, firstPage) {
     const view = state, {root} = view;
     root.innerHTML = `<div class="page tk">
         ${controls(view, STATUS_LABELS)}
@@ -72,6 +73,13 @@ async function _view(item) {
         _closeDetail(drawer);
         _loadList(root);
     });
+    bindSavedViews(view, async fields => {
+        try {return await apiman.rest(`${APP_CONSTANTS.API_PATH}/taskviews`, "POST", {..._me(), ...fields}, true);}
+        catch {return null;}
+    }, page => {
+        Object.assign(view, initialQuery({type: "filters", ...page.query}), {detail: null});
+        _view(null, page);
+    });
     root.querySelector('[data-tk="projects"]').onclick = async event => {
         const opener = event.currentTarget;
         opener.disabled = true;
@@ -91,7 +99,7 @@ async function _view(item) {
     if (!form.isConnected) return;
     const create = root.querySelector('[data-tk="create-toggle"]');
     create.hidden = !shell.projection?.capabilities?.includes("task.create");
-    await _loadList(root);
+    await _loadList(root, !!firstPage, firstPage);
     if (!drawer.isConnected) return;
     if (item?.type == "draft" && !create.hidden) {
         create.click();
@@ -100,14 +108,14 @@ async function _view(item) {
     if (view.detail) await _openDetail(root, view.detail, view);
 }
 
-async function _loadList(root, paging=false) {
+async function _loadList(root, paging=false, firstPage) {
     const list = root.querySelector("#tk-list");
     if (!list) return;
     const view = state, request = view.listRequest = Symbol();
     const params = listRequest(view);
     if (!list.querySelector(".tk-row")) list.innerHTML = states.loading({rows: 5});
     list.setAttribute("aria-busy", "true");
-    const response = await _request(API_TASKS, "list", params);
+    const response = firstPage || await _request(API_TASKS, "list", params);
     if (!list.isConnected || view.listRequest !== request) return;
     list.removeAttribute("aria-busy");
     if (!response?.result && _denied(response)) {

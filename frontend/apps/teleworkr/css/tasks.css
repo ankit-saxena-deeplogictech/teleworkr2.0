@@ -37,6 +37,18 @@
 .tk-create { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; background: var(--panel);
     border: 1px solid var(--stroke); border-radius: var(--r-md); padding: 12px; }
 
+/* Private saved filters */
+#tk-saved { display: flex; flex-direction: column; gap: 12px; padding: 14px;
+    background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-md); }
+#tk-saved form { align-items: flex-end; max-width: 520px; }
+#tk-saved .tw-field { min-width: 0; max-width: 100%; }
+.tk-saved-items { display: flex; flex-wrap: wrap; gap: 8px; max-height: 200px; overflow: auto; }
+.tk-saved-item { display: flex; max-width: 100%; background: var(--brand-w);
+    border: 1px solid var(--stroke); border-radius: var(--r-sm); }
+.tk-saved-item button { padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; }
+.tk-saved-item button:hover { color: var(--brand); }
+.tk-saved-item [data-view-remove] { border-left: 1px solid var(--stroke); font-size: 16px; }
+
 /* ── list + drawer grid ── */
 .tk-grid { display: grid; grid-template-columns: minmax(0,1fr);
     gap: 14px; align-items: start; }

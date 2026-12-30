@@ -35,10 +35,12 @@ export function controls(view, statuses) {
     return `<div class="row wrap tk-top">
         ${chips("view", trUI("View"), views, filter.view)}
         <div class="row tk-tools">
+            <button class="btn" data-tk="saved" aria-expanded="false" aria-controls="tk-saved">${trUI("Saved views")}</button>
             <button class="btn" data-tk="projects">${trUI("Projects")}</button>
             <button class="btn pri" data-tk="create-toggle" aria-expanded="false" aria-controls="tk-create" hidden>${trUI("+ New task")}</button>
         </div>
     </div>
+    <section id="tk-saved" aria-label="${trUI("Saved views")}" hidden></section>
     <div class="tk-head">
         <form class="tk-search" role="search">
             <input class="inp" id="tk-q" type="search" maxlength="200" aria-label="${trUI("Search tasks")}"
