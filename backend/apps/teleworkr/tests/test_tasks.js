@@ -479,12 +479,16 @@ async function _testRules(w) {
     await _checkThrows("a blank block reason is refused", () => tasks.addBlockAsync({...one, reason: "  "}));
     for (const pair of [one, two]) await tasks.addBlockAsync({...pair, reason: "  Waiting  "});
     await _checkThrows("cannot finish over active blockers", () => update({status: "done"}));
+    await _checkThrows("deleting an active blocker cannot bypass resolution", () =>
+        tasks.deleteTaskAsync({org_id: w.org_id, actor_person_id: w.dave, task_ref: one.blocker_task_ref}));
     await _checkThrows("a stale choice cannot clear two blockers", () => tasks.resolveBlockAsync({...one, next_status: "done"}));
     _check("failed unblock rolls back", (await tasks.taskDetailAsync(target)).blockers.length == 2);
     await tasks.resolveBlockAsync(one);
     await _checkThrows("a repeated unblock cannot add history", () => tasks.resolveBlockAsync(one));
     const last = await tasksapi.doService({op: "unblock", org: w.org_id, id: w.aliceEmail, ...two, next_status: "done"});
     _check("last unblock and deliberate completion are atomic", last.result && (await tasks.taskDetailAsync(target)).task.status == "done");
+    await tasks.deleteTaskAsync({org_id: w.org_id, actor_person_id: w.dave, task_ref: one.blocker_task_ref});
+    _check("removing a resolved blocker leaves the chosen status intact", (await tasks.taskDetailAsync(target)).task.status == "done");
     await update({status: "in_review"});
     const reopened = await tasks.taskDetailAsync(target);
     _check("reopening records who changed the state", reopened.events.some(e => e.action == "task.status_changed" &&

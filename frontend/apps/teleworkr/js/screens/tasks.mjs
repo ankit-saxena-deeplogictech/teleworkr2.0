@@ -371,6 +371,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
     const {task, watching, watchers=[], subtasks=[]} = detail, ref = task.task_ref;
     const editable = caps.includes("task.edit"), assignable = caps.includes("task.assign");
     const blockers = (detail.blockers || []).filter(blocker => !blocker.resolved_at);
+    const blocks = (detail.blocks || []).filter(link => !link.resolved_at);
     const fact = (label, value) => `<div><dt class="xs t3">${label}</dt><dd>${states.esc(value)}</dd></div>`;
     drawer.innerHTML = `
         <div class="tk-drawer-head">
@@ -407,6 +408,13 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
                 task.status == "blocked" ? trUI("Choose the next status to continue.") :
                 trUI("Done completes the task. Change its status to reopen it.")}</p>
             ${_blockPanel(blockers, editable)}
+            ${blocks.length ? `<div class="tk-block-panel">
+                <div class="up">${trUI("Blocking")} · ${blocks.length}</div>
+                ${blocks.map(({task}) => `<div class="row">
+                    <span class="grow sm"><b class="mono">${states.esc(task.task_ref)}</b> ${states.esc(task.title)}</span>
+                    <button class="btn sm" data-blocked-task="${states.esc(task.task_ref)}">${trUI("Open")}</button>
+                </div>`).join("")}
+            </div>` : ""}
             <div class="tk-drawer-actions">
                 <button class="btn pri sm" data-tk="timer">${trUI("Start timer")}</button>
                 <button class="btn sm" data-tk="comment-btn">${trUI("Comment")}</button>
@@ -445,7 +453,9 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
                 </form>
                 ${taskActivity(detail, STATUS_LABELS, _priorityLabel)}
             </div>
-            ${caps.includes("task.delete") ? `<div class="tk-drawer-section"><button class="btn danger sm" data-tk="delete">${trUI("Delete")}</button></div>` : ""}
+            ${caps.includes("task.delete") ? `<div class="tk-drawer-section">${blocks.length ?
+                `<p class="sm t2">${trUI("Resolve the tasks this one blocks before deleting it.")}</p>` :
+                `<button class="btn danger sm" data-tk="delete">${trUI("Delete")}</button>`}</div>` : ""}
         </div>
     `;
 
@@ -480,6 +490,8 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
         drawer.querySelector("#tk-subtasks").open = true;
         drawer.querySelector("#tk-subtask-title").focus();
     });
+    for (const button of drawer.querySelectorAll("[data-blocked-task]"))
+        button.onclick = () => _openDetail(view.root, button.dataset.blockedTask, view);
     on("delete", async () => {
         if (await states.confirmDestructive({title: trUI`Delete ${ref}?`,
             body: trUI("This deletes the task, its comments, activity, watchers and links.")}))

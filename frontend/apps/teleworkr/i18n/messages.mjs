@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Blocking": ["अवरुद्ध कर रहा है","ブロック中のタスク"],
+    "Resolve the tasks this one blocks before deleting it.": ["इसे हटाने से पहले इससे अवरुद्ध कार्यों की रुकावट दूर करें।","このタスクを削除する前に、ほかのタスクへのブロックを解除してください。"],
     "Task handover": ["कार्य हस्तांतरण","タスクの引き継ぎ"],
     "Unfinished work by assignee": ["असाइनी के अनुसार अधूरे कार्य","担当者別の未完了タスク"],
     "Could not load task assignments.": ["कार्य आवंटन लोड नहीं हो सके।","タスクの割り当てを読み込めませんでした。"],

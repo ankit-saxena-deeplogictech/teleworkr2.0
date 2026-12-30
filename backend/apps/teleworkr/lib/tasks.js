@@ -726,6 +726,10 @@ exports.deleteTaskAsync = async function(request) {
             if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
             if (task.task_id !== before.task_id || task.project_id !== before.project_id)
                 throw new Error("The task changed. Refresh it before deleting.");
+            const active = await exec.getQuery(`SELECT 1 FROM task_relation
+                WHERE org_id=? AND from_task_id=? AND relation_type='blocks' AND resolved_at IS NULL LIMIT 1`,
+                [task.org_id, task.task_id]);
+            if (active.length) throw new Error("Resolve the tasks this one blocks before deleting it.");
             for (const table of ["task_relation", "task_watcher", "task_comment", "task_event"])
                 await exec.runCmd(`DELETE FROM ${table} WHERE ${table == "task_relation" ?
                     "(from_task_id=? OR to_task_id=?)" : "task_id=?"}`,
