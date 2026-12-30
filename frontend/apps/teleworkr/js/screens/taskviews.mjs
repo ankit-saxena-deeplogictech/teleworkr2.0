@@ -36,19 +36,21 @@ export function bindSavedViews(view, request, apply) {
         toggle.focus();
     };
     async function run(op, fields={}) {
-        if (panel.inert || !panel.isConnected) return;
+        if (panel.hasAttribute("aria-busy") || !panel.isConnected) return;
         const focused = document.activeElement;
-        panel.inert = true;
+        panel.inert = op != "list";
+        form.querySelector("button").disabled = true;
         panel.setAttribute("aria-busy", "true");
         let data;
         try {data = await request({op, ...fields});}
         finally {
             panel.inert = false;
+            form.querySelector("button").disabled = false;
             panel.removeAttribute("aria-busy");
         }
         if (!panel.isConnected) return;
         if (!data?.result) {
-            if (data?.code == "forbidden") items.replaceChildren();
+            if (op == "list" || data?.code == "forbidden") items.replaceChildren();
             states.toast({message: data?.reason || trUI("The service did not respond.")});
             if (panel.contains(focused)) focused.focus();
             return;
@@ -76,7 +78,7 @@ export function bindSavedViews(view, request, apply) {
         if (!panel.hidden) return close();
         toggle.setAttribute("aria-expanded", "true");
         panel.hidden = false;
-        if (!panel.inert) {
+        if (!panel.hasAttribute("aria-busy")) {
             items.innerHTML = states.loading({rows: 1});
             run("list");
         }
