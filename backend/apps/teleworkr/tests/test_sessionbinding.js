@@ -81,13 +81,23 @@ exports.runTestsAsync = async function(args) {
         const fresh = await issue(tokenRequest({iat: Math.floor(Date.now()/1000)+1}));
         tokens.push(fresh.token);
         assert.equal(await auth("tasks", fresh.token), true);
+        const issued = Math.floor(Date.now()/1000)+2;
+        const restricted = await issue(tokenRequest({iat: issued, employment_status: "suspended", start_date: "2021-01-01"}));
+        assert.equal(restricted.token, undefined);
+        assert.equal(await auth("tasks", fresh.token), false);
+        assert.equal(await auth("shell", fresh.token), false);
+        // A verified active assertion cannot supersede the suspended record
+        // or use the administrator's original grants to sign back in.
+        const active = await issue(tokenRequest({iat: issued+1, employment_status: "active"}));
+        assert.equal(active.token, undefined);
+        assert.equal(active.result.result, false);
         LOG.console("Session binding and revocation checks passed.");
         return true;
     } finally {
         http.fetch = fetch;
         CLUSTER_MEMORY.set(memoryKey, listeners);
         for (const token of tokens) if (token) manager.releaseToken(token);
-        for (const table of ["session", "audit_event", "capability_grant", "role_capability", "role", "employment", "org"])
+        for (const table of ["session", "identity_event", "audit_event", "capability_grant", "role_capability", "role", "employment", "org"])
             await db.runCmdBestEffortAsync(`DELETE FROM ${table} WHERE org_id=?`, [org]);
         await db.runCmdBestEffortAsync("DELETE FROM person WHERE email=?", [id]);
     }

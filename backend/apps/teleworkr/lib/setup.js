@@ -452,6 +452,7 @@ exports.rollbackImportAsync = async function(request) {
                 `WITH imported AS (SELECT person_id FROM person WHERE import_batch_id=?)
                  SELECT 1 FROM people_invite WHERE import_batch_id=?
                  UNION ALL SELECT 1 FROM session WHERE person_id IN imported
+                 UNION ALL SELECT 1 FROM identity_event WHERE person_id IN imported
                  UNION ALL SELECT 1 FROM working_window WHERE person_id IN imported
                  UNION ALL SELECT 1 FROM time_entry_event WHERE person_id IN imported
                  UNION ALL SELECT 1 FROM task WHERE assignee_person_id IN imported OR created_by IN imported

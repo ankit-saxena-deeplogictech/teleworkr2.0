@@ -4,7 +4,7 @@
  * Operations:
  *  op - my_sessions        - the caller's own sessions
  *  op - sign_out           - sign out one of the caller's own sessions
- *  op - revoke_for         - bulk (advisory) revoke by person/role/whole org
+ *  op - revoke_for         - bulk revoke by person/role/whole org
  *  op - detection_feed     - the recent sign-in feed, tiered
  *  op - incidents          - every incident for the org
  *  op - incident_detail    - one incident's full timeline and regulatory clock
