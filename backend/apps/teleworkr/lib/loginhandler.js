@@ -23,7 +23,7 @@ exports.initSync = _ => login.addLoginListener(`${TELEWORKR_CONSTANTS.LIBDIR}/lo
  * if something real changed (a mover) — a snapshot is taken before
  * provisionFromAssertionAsync overwrites result's fields with the record's own
  * values, since that overwrite is what the mover check needs to compare against.
- * A mover-sync failure never fails the sign-in itself.
+ * A failed restriction or directory lookup must fail sign-in.
  * @param {object} result The login result, modified in place
  * @returns true if an employment is in force for this sign-in, false otherwise
  */
@@ -44,16 +44,13 @@ exports.employmentInjector = async function(result) {
     if (provisioned) try {
         const synced = await identity.syncEmploymentFromAssertionAsync(
             (result.org||"").toLowerCase(), result.person_id, assertionSnapshot);
-        // account_deprovisioned: the only place an employment status ever
-        // transitions to 'ended' in this backend is right here, during the
-        // deprovisioned person's own next sign-in (a mover-sync drift check) —
-        // no admin-triggered terminate path exists anywhere else. A notification
-        // failure shouldn't fail the sign-in any more than a mover-sync one does.
+        if (synced) result.employment_status = synced.status;
         if (synced?.status == "ended") try {
             await notifications.notifyAsync({org_id: (result.org||"").toLowerCase(), category: "account_deprovisioned",
                 recipient_person_id: result.person_id, payload: {}, object_ref: synced.employment_id});
         } catch (err) {LOG.error(`Could not raise account_deprovisioned for ${result.id}: ${err}`);}
     } catch (err) {
+        if (["suspended", "ended"].includes(assertionSnapshot.employment_status)) throw err;
         LOG.error(`Mover sync failed for ${result.id} in ${result.org}: ${err}`);
     }
 

@@ -26,6 +26,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+const accountAccess = require(`${TELEWORKR_CONSTANTS.LIBDIR}/identityaccess.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
@@ -210,7 +211,12 @@ exports.provisionFromAssertionAsync = async function(result) {
  * @returns The new employment period, or null if nothing changed
  */
 exports.syncEmploymentFromAssertionAsync = async function(org_id, person_id, assertion) {
+    if (["ended", "suspended"].includes(assertion.employment_status))
+        return accountAccess.fromAssertionAsync(org_id, person_id, assertion.employment_status);
     const open = await spine.getOpenEmploymentAsync(org_id, person_id);
+    if (assertion.employment_status && !EMPLOYMENT_STATUSES.includes(assertion.employment_status))
+        throw new Error("Unknown assertion status.");
+    if (["suspended", "ended"].includes(open?.status)) return null;
     if (!open) return null;     // nothing to supersede; provisionFromAssertionAsync creates the first period
 
     // employment_status is the assertion's own name for the column employment stores as `status` —
@@ -227,11 +233,16 @@ exports.syncEmploymentFromAssertionAsync = async function(org_id, person_id, ass
     }
     if (!changed) return null;
 
-    return await spine.recordEmploymentAsync({org_id, person_id,
-        status: assertion.employment_status || open.status,
-        jurisdiction: assertion.jurisdiction || open.jurisdiction,
-        manager_person_id, contract_type: assertion.contract_type || open.contract_type,
-        valid_from: assertion.start_date || _today(), source: "idp", recorded_by: "idp"});
+    return dblayer.runInTransactionAsync(async exec => {
+        const current = await spine.getOpenEmploymentAsync(org_id, person_id, exec);
+        if (open.employment_id != current?.employment_id) throw new Error("Employment changed during sign-in.");
+        return spine.recordEmploymentAsync({org_id, person_id,
+            status: assertion.employment_status || open.status,
+            jurisdiction: assertion.jurisdiction || open.jurisdiction,
+            manager_person_id, contract_type: assertion.contract_type || open.contract_type,
+            contracted_pattern: open.contracted_pattern,
+            valid_from: assertion.start_date || _today(), source: "idp", recorded_by: "idp"}, exec);
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -345,6 +356,8 @@ exports.resolveFlaggedPersonAsync = async function(request) {
             subject_person_id: request.person_id,
             detail: {jurisdiction: request.jurisdiction, contract_type: request.contract_type}},
         action: async exec => {
+            if (await spine.getOpenEmploymentAsync(request.org_id, request.person_id, exec))
+                throw new Error("This account already has employment. Review it in Account access.");
             const employment = await spine.recordEmploymentAsync({org_id: request.org_id, person_id: request.person_id,
                 status: request.employment_status, jurisdiction: request.jurisdiction, manager_person_id: manager,
                 contract_type: request.contract_type, valid_from: request.start_date, source: "manual",
