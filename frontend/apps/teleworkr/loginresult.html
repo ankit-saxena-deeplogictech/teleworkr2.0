@@ -1,6 +1,7 @@
 <!doctype html>
 <html>
 <head>
+	<meta name="referrer" content="no-referrer">
 	<link href="./img/favicon.svg" rel="icon" type="image/svg+xml">
 
 	<title>{{i18n.Title}}</title>
@@ -11,14 +12,17 @@
 	import {loginmanager} from "./js/loginmanager.mjs"; 
 	import {APP_CONSTANTS as RAW_CONSTANTS} from "./js/constants.mjs";
 
-	// The verify URL is built here rather than relying on the page-load
-	// interceptor, so the API key can never be missing from the JWT check.
 	const BASE = window.APP_CONSTANTS || RAW_CONSTANTS;
-	const API_KEY = (BASE.API_KEYS && BASE.API_KEYS["*"]) || RAW_CONSTANTS.API_KEYS["*"] || "";
-	const VERIFY_API = `${BASE.API_PATH || RAW_CONSTANTS.API_PATH}/login?op=verify&x-api-key=${encodeURIComponent(API_KEY)}`;
+	const API_KEY = BASE.API_KEYS?.["*"] || RAW_CONSTANTS.API_KEYS["*"];
+	const VERIFY_API = `${BASE.API_PATH || RAW_CONSTANTS.API_PATH}/loginpost`;
 
-    const verifyResponse = await tkmlogin.verify(VERIFY_API, 
-		router.decodeURL(window.location.href));
+	let verifyResponse = false;
+	try {
+		const callback = router.decodeURL(window.location.href);
+		// Remove the assertion from the current history entry before sending it.
+		history.replaceState(history.state, "", router.encodeURL(BASE.LOGINRESULT_HTML || RAW_CONSTANTS.LOGINRESULT_HTML));
+		verifyResponse = await tkmlogin.verify(VERIFY_API, callback, API_KEY);
+	} catch { /* A malformed callback follows the normal sign-in failure path. */ }
 	loginmanager.handleLoginResult(verifyResponse);
 	</script>
 

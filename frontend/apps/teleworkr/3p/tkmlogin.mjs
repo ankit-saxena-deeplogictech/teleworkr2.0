@@ -17,8 +17,14 @@ const UNIFIED_LOGIN_BASE_URL = "https://login.tekmonks.com";
  */
 async function login(appname, redirect, otkapi, bgcolor, unifiedloginbaseurl=UNIFIED_LOGIN_BASE_URL) {
     // get the OTK key from the backend as it is needed for verification later
-    let callotkapi; try {callotkapi = await fetch(otkapi);} catch (err) {
-        console.error(`OTK API failed for Tekmonks Unified Login, error was ${err}.`); return;}
+    let callotkapi;
+    try {
+        const url = new URL(otkapi, window.location.href);
+        const key = url.searchParams.get("x-api-key");
+        url.searchParams.delete("x-api-key");
+        callotkapi = await fetch(url.href, {headers: key ? {"X-API-Key": key} : {},
+            cache: "no-store", redirect: "error", referrerPolicy: "no-referrer"});
+    } catch {console.error("OTK API failed for Tekmonks Unified Login."); return;}
     if (!callotkapi?.ok) {console.error(`OTK API failed for Tekmonks Unified Login. The status was ${callotkapi?.status}.`); return;}
     const onetimekey = (await callotkapi.json()).otk; if (!onetimekey) {
         console.error(`OTK API failed for Tekmonks Unified Login, error was undefined OTK.`); return; }
@@ -32,23 +38,29 @@ async function login(appname, redirect, otkapi, bgcolor, unifiedloginbaseurl=UNI
  * Verifies a successful login via the Tekmonks Unified Login app.
  * @param {string} verifyapi The backend API which can verify the JWT token from Tekmonks Unified Login app
  * @param {string} resulturl The URL with the result - optional, if not provided then window.location is used
- * @returns The verification API's result as {url, response, headers} where response is the API response object and
- *          headers is the response's HTTP response headers and URL is the URL from which we got the response.
- * @throws {Error} On JWT missing error.
+ * @param {string} apiKey The workspace API key
+ * @returns The verification response and token headers for the session manager, or false on failure.
  */
-async function verify(verifyapi, resulturl) {
-    const jwt = new URL(resulturl||window.location).searchParams.get("jwt");
-    if (!jwt) throw new Error("Missing JWT for verification.");
-
-    const apiurl =  verifyapi + (new URL(verifyapi).search ? `&jwt=${jwt}` : `?jwt=${jwt})`);
-    let verifiedResult; try {verifiedResult = await fetch(apiurl);} catch (err) {
-        console.error(`JWT verification failed for Tekmonks Unified Login, error was ${err}.`); return false; }
-    
-    const _getHeaders = httpHeaders => {const headers = {}; for (const [key, value] of httpHeaders.entries()) 
-        headers[key] = value; return headers;}
-    if (verifiedResult.ok) try {return {url: verifyapi, response: await verifiedResult.json(), headers: _getHeaders(verifiedResult.headers)}} 
-        catch (err) {console.error(`JWT verification failed for Tekmonks Unified Login, error was ${err}.`); return false; } 
-    else return false;
+async function verify(verifyapi, resulturl, apiKey) {
+    try {
+        const jwt = new URL(resulturl || window.location.href).searchParams.get("jwt");
+        const endpoint = new URL(verifyapi);
+        // Older copies of the callback page pass a GET URL with the key embedded.
+        const key = apiKey || endpoint.searchParams.get("x-api-key");
+        if (!jwt || !key) return false;
+        endpoint.pathname = endpoint.pathname.replace(/\/login$/, "/loginpost");
+        endpoint.search = endpoint.hash = "";
+        const result = await fetch(endpoint.href, {
+            method: "POST", redirect: "error", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
+            headers: {"X-API-Key": key, "Content-Type": "application/json", Accept: "application/json"},
+            body: JSON.stringify({op: "verify", jwt})
+        });
+        if (!result.ok) return false;
+        return {url: endpoint.href, response: await result.json(), headers: Object.fromEntries(result.headers)};
+    } catch {
+        // Provider assertions and transport errors must stay out of client logs.
+        return false;
+    }
 }
 
 export const tkmlogin = {login, verify};

@@ -171,7 +171,7 @@ async function fixture(server) {
     api.listen(0, host);
     await once(api, "listening");
     const base = "https://" + host + ":" + api.address().port + "/apps/teleworkr/";
-    for (const route of ["login", "tasks", "identitypost"]) {
+    for (const route of ["login", "loginpost", "tasks", "identitypost"]) {
         const endpoint = new URL(route, base);
         const config = {...registry.getAPIConf(endpoint), keys: clientKey};
         const handler = path.relative(app, registry.getAPI(endpoint));
@@ -186,7 +186,10 @@ async function fixture(server) {
             body: post ? JSON.stringify(body) : undefined, redirect: "error", signal: AbortSignal.timeout(10000)});
         return {status: response.status, data: await response.json(), token: response.headers.get("access_token")};
     };
-    const login = jwt => request("login", null, {op: "verify", jwt});
+    const otk = await request("login", null, {op: "getotk"});
+    assert.ok(otk.data.otk);
+    assert.equal(otk.token, null);
+    const login = jwt => request("loginpost", null, {op: "verify", jwt}, true);
     const list = token => request("tasks", token, {op: "list", id: user, org});
     const control = (op, extra={}) => request("identitypost", administrator.token, {org, id, op, ...extra}, true);
     const administrator = await login(assertion(id));
@@ -202,7 +205,9 @@ async function fixture(server) {
     assert.equal(failed.data.provider_state, "failed");
     assert.equal(failed.data.revoked_count, 1);
     assert.equal((await list(account.token)).status, 403);
-    assert.equal((await login(oldAssertion)).data.degraded, "idp_rejected");
+    const rejected = await login(oldAssertion);
+    assert.equal(rejected.data.degraded, "idp_rejected");
+    assert.equal(rejected.token, null);
     const event_id = failed.data.event_id;
     const retry = await control("manage", {...requestFields, action: "retry", event_id});
     assert.equal(retry.data.provider_state, "confirmed");
