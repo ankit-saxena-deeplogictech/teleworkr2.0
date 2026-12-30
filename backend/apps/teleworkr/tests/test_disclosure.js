@@ -61,16 +61,16 @@ exports.runTestsAsync = async function(argv) {
 
 async function _seed(w) {
     const today = new Date().toISOString().substring(0, 10);
+    w.task = await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
+        title: "Single-pager", project: "APIBot", due_date: "2026-08-24"});
     await time.recordEventAsync({org_id: w.org_id, person_id: w.alice, entry_date: today,
-        client_event_id: "disc-1", task_ref: "TASK-1", duration_seconds: 3600, source: "timer"});
+        client_event_id: "disc-1", task_ref: w.task.task_ref, duration_seconds: 3600, source: "timer"});
     await time.recordEventAsync({org_id: w.org_id, person_id: w.alice, entry_date: today,
-        client_event_id: "disc-2", task_ref: "TASK-1", duration_seconds: 1800, source: "reconstructed",
+        client_event_id: "disc-2", task_ref: w.task.task_ref, duration_seconds: 1800, source: "reconstructed",
         reconstructed: true, signal: JSON.stringify({type: "calendar", name: "1:1 Mary"})});
     await windows.setWindowAsync({org_id: w.org_id, person_id: w.alice,
         timezone: "Etc/GMT+5", start_minute: 540, end_minute: 1020, days: [1,2,3,4,5],
         valid_from: "2026-01-01"});
-    await tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
-        title: "Single-pager", project: "APIBot", due_date: "2026-08-24"});
 
     const now = Math.floor(Date.now()/1000);
     for (const action of ["timesheet.approved", "timesheet.approved"])
@@ -127,7 +127,7 @@ async function _testMirror(w) {
     const asBob = await disclosure.mirrorAsync({org_id: w.org_id, person_id: w.alice, viewer_person_id: w.bob});
     _check("a lead sees the weekly totals with the billable split",
         asBob.sees.weekly_totals?.total_seconds == 5400 &&
-        asBob.sees.weekly_totals.by_task.some(row => row.task_ref == "TASK-1"),
+        asBob.sees.weekly_totals.by_task.some(row => row.task_ref == w.task.task_ref),
         JSON.stringify(asBob.sees.weekly_totals));
     _check("the reconstructed count is part of the totals",
         asBob.sees.weekly_totals.reconstructed_count == 1);
@@ -180,7 +180,7 @@ async function _testExport(w) {
     _check("the audit entries about them are included",
         bundle.audit_entries_about_me.some(entry => entry.action == "timesheet.approved"));
     _check("their tasks and the window are included",
-        bundle.tasks.some(row => row.task_ref == "TASK-1") && bundle.working_windows.length == 1);
+        bundle.tasks.some(row => row.task_ref == w.task.task_ref) && bundle.working_windows.length == 1);
     _check("the bundle serialises", Boolean(JSON.stringify(bundle).length));
 
     await _checkThrows("an unknown person is refused", _ =>
@@ -202,7 +202,7 @@ async function _testExportOther(w) {
         person_id: w.alice, reason: "DSAR fulfilment", step_up_verified: true});
     _check("a lead exporting their report's data gets the same bundle shape self-export produces",
         bundle.person?.email == w.aliceEmail && bundle.time_entries.length == 2 &&
-        bundle.tasks.some(row => row.task_ref == "TASK-1"), JSON.stringify(Object.keys(bundle)));
+        bundle.tasks.some(row => row.task_ref == w.task.task_ref), JSON.stringify(Object.keys(bundle)));
 
     await _checkThrows("no reason is refused, naming the capability", _ =>
         disclosure.exportPersonDataAsync({org_id: w.org_id, actor_person_id: w.bob,
