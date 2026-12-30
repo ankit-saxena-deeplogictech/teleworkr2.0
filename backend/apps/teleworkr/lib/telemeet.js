@@ -25,7 +25,7 @@
  * to it"):
  *   - leaving logs that stay to the ledger for that person (category "meeting",
  *     not billable, idempotent client_event_id), against the task if the room
- *     has one. Stays under a minute are not logged.
+ *     has one the participant can see. Stays under a minute are not logged.
  *   - when the room ends (the owner ends it, or the last person leaves) the
  *     notes post to the task as a comment, every Action line becomes a task,
  *     every Decision line becomes part of that comment (no decision log exists
@@ -43,6 +43,7 @@
 const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
+const tasklinks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasklinks.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
@@ -160,7 +161,10 @@ exports.createRoomAsync = async function(request) {
         for (const person_id of invitees)
             await exec.runCmd("INSERT INTO room_invitee (room_id, person_id, org_id) VALUES (?,?,?)", [room.room_id, person_id, org_id]);
     });
-    if (existing) return {room: existing, created: false};
+    if (existing) {
+        existing.task_ref = await _visibleRefAsync(existing, actor_person_id);
+        return {room: existing, created: false};
+    }
     for (const id of invitees) {
         if (id == actor_person_id) continue;
         try {
@@ -183,8 +187,10 @@ exports.myRoomsAsync = async function(org_id, actor_person_id) {
             JOIN room_invitee i ON i.room_id=r.room_id WHERE r.org_id=? AND i.person_id=? AND r.ended_at IS NULL
             ORDER BY r.created_at DESC`, [org_id, actor_person_id]);
     const roster = await spine.rosterAsOfAsync(org_id);
+    const hidden = await tasklinks.hiddenRefsAsync(org_id, actor_person_id, rooms.map(r => r.task_ref));
     const out = [];
     for (const room of rooms) {
+        if (hidden.has(room.task_ref)) room.task_ref = null;
         const live = await _liveParticipantsAsync(room.room_id);
         out.push({...room, invitees: JSON.parse(room.invitees),
             owner_name: roster.find(p => p.person_id == room.created_by)?.display_name || "Someone",
@@ -241,6 +247,9 @@ exports.roomAsync = async function(request) {
     const notes = (await dblayer.getQueryOrThrow(
         "SELECT * FROM room_note_line WHERE room_id=? AND deleted_at IS NULL ORDER BY created_at ASC", [room_id]))
         .map(line => ({...line, mine: line.created_by == actor_person_id}));
+    const hidden = await tasklinks.hiddenRefsAsync(org_id, actor_person_id, [fresh.task_ref, ...notes.map(line => line.task_ref_created)]);
+    if (hidden.has(fresh.task_ref)) fresh.task_ref = null;
+    for (const line of notes) if (hidden.has(line.task_ref_created)) line.task_ref_created = null;
     return {room: fresh, me_in_call: liveIds.has(actor_person_id), participants: live.map(p => ({person_id: p.person_id,
         joined_at: p.joined_at,
         hand_raised_at: p.hand_raised_at || null, recording_since: p.recording_since || null})), people, notes, ice_servers: _iceServers(), max_participants: MAX_PARTICIPANTS,
@@ -298,6 +307,18 @@ exports.heartbeatAsync = async function(request) {
 // leaving, ending, and the write-back
 // ---------------------------------------------------------------------------
 
+// Preserve independent room access and time logging even if the linked
+// task is no longer readable or the lookup cannot be completed.
+async function _visibleRefAsync(room, person_id) {
+    try {
+        const hidden = await tasklinks.hiddenRefsAsync(room.org_id, person_id, [room.task_ref]);
+        return hidden.has(room.task_ref) ? null : room.task_ref;
+    } catch (err) {
+        LOG.error(`Could not check the task link for room ${room.room_id}: ${err}`);
+        return null;
+    }
+}
+
 /**
  * Closes one stay and writes it to the ledger. Safe to call twice: the ledger write is idempotent
  * (client_event_id) and the stay is only closed if still open.
@@ -313,7 +334,7 @@ async function _finaliseStayAsync(room, participant, endedAt) {
     try {
         await time.recordEventAsync({org_id: room.org_id, person_id: participant.person_id,
             client_event_id: `telemeet:${participant.participant_id}`, entry_date: await profiletime.dateAsync(room.org_id, participant.person_id, participant.joined_at),
-            task_ref: room.task_ref, source: "manual", category: "meeting", note: `Call — ${room.title}`,
+            task_ref: await _visibleRefAsync(room, participant.person_id), source: "manual", category: "meeting", note: `Call — ${room.title}`,
             started_at: participant.joined_at, ended_at: left_at, duration_seconds: seconds, billable: 0});
         await dblayer.runCmdOrThrow("UPDATE room_participant SET time_logged=1 WHERE participant_id=?", [participant.participant_id]);
     } catch (err) {LOG.error(`Could not log call time for ${participant.person_id} in ${room.room_id}: ${err}`);}
@@ -376,11 +397,14 @@ async function _endRoomAsync(room, ended_by) {
     const nameOf = id => roster.find(p => p.person_id == id)?.display_name || "Someone";
     const actor = ended_by || room.created_by;
 
+    // Follow-up descriptions and summaries persist beyond current access.
+    // Never copy a managed reference into these unscoped fields.
+    const shareableRef = await _visibleRefAsync(room, null);
     // actions become tasks
     for (const line of lines.filter(l => l.kind == "action")) {
         try {
             const task = await tasks.createTaskAsync({org_id: room.org_id, actor_person_id: line.created_by, title: line.text.substring(0, 200),
-                description: `From the call "${room.title}"${room.task_ref ? ` (${room.task_ref})` : ""}.`,
+                description: `From the call "${room.title}"${shareableRef ? ` (${shareableRef})` : ""}.`,
                 assignee_person_id: line.assignee_person_id || line.created_by});
             await dblayer.runCmdOrThrow("UPDATE room_note_line SET task_ref_created=? WHERE line_id=?", [task.task_ref, line.line_id]);
         } catch (err) {LOG.error(`Could not turn call action ${line.line_id} into a task: ${err}`);}
@@ -404,7 +428,7 @@ async function _endRoomAsync(room, ended_by) {
         for (const person_id of invitees.filter(id => !joined.has(id)))
             await notifications.notifyAsync({org_id: room.org_id, category: "comment_mention", recipient_person_id: person_id,
                 actor_person_id: actor, object_ref: room.room_id,
-                payload: {kind: "call_summary", room_id: room.room_id, title: room.title, task_ref: room.task_ref, note_count: lines.length}});
+                payload: {kind: "call_summary", room_id: room.room_id, title: room.title, task_ref: shareableRef, note_count: lines.length}});
     } catch (err) {LOG.error(`Could not send call summaries for ${room.room_id}: ${err}`);}
 }
 

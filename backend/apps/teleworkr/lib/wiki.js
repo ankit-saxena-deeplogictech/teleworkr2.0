@@ -57,6 +57,7 @@
 const {createHash} = require("node:crypto");
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
+const tasklinks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasklinks.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
@@ -1014,6 +1015,7 @@ exports.standingReviewReportAsync = async function(org_id, actor_person_id) {
 
 exports.linkPageToTaskAsync = async function(request) {
     await _requireAsync(request.org_id, request.actor_person_id, "wiki.write", "link a page to a task");
+    await tasklinks.requireAccessAsync(request.org_id, request.actor_person_id, request.task_ref);
     await dblayer.runCmdOrThrow(
         `INSERT INTO wiki_page_task_link (org_id, page_id, task_ref, created_at, created_by) VALUES (?,?,?,?,?)
             ON CONFLICT (page_id, task_ref) DO NOTHING`,
@@ -1021,21 +1023,25 @@ exports.linkPageToTaskAsync = async function(request) {
     return "linked";
 }
 
-exports.unlinkPageFromTaskAsync = async function(org_id, page_id, task_ref) {
+exports.unlinkPageFromTaskAsync = async function(org_id, page_id, task_ref, actor_person_id) {
+    await tasklinks.requireAccessAsync(org_id, actor_person_id, task_ref);
     await dblayer.runCmdOrThrow("DELETE FROM wiki_page_task_link WHERE org_id=? AND page_id=? AND task_ref=?",
         [org_id, page_id, task_ref]);
     return "unlinked";
 }
 
-exports.pagesForTaskAsync = async function(org_id, task_ref) {
+exports.pagesForTaskAsync = async function(org_id, task_ref, actor_person_id) {
+    if ((await tasklinks.hiddenRefsAsync(org_id, actor_person_id, [task_ref])).has(task_ref)) return {pages: []};
     return {pages: await dblayer.getQueryOrThrow(
-        `SELECT p.* FROM wiki_page_task_link l JOIN wiki_page p ON p.page_id = l.page_id
+        `SELECT p.* FROM wiki_page_task_link l JOIN wiki_page p ON p.org_id=l.org_id AND p.page_id=l.page_id
             WHERE l.org_id=? AND l.task_ref=?`, [org_id, task_ref])};
 }
 
-exports.tasksForPageAsync = async function(org_id, page_id) {
-    return {task_refs: (await dblayer.getQueryOrThrow(
-        "SELECT task_ref FROM wiki_page_task_link WHERE org_id=? AND page_id=?", [org_id, page_id])).map(r => r.task_ref)};
+exports.tasksForPageAsync = async function(org_id, page_id, actor_person_id) {
+    const refs = (await dblayer.getQueryOrThrow(
+        "SELECT task_ref FROM wiki_page_task_link WHERE org_id=? AND page_id=?", [org_id, page_id])).map(r => r.task_ref);
+    const hidden = await tasklinks.hiddenRefsAsync(org_id, actor_person_id, refs);
+    return {task_refs: refs.filter(ref => !hidden.has(ref))};
 }
 
 // ---------------------------------------------------------------------------

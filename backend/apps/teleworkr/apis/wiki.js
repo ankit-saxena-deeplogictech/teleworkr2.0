@@ -192,15 +192,15 @@ exports.doService = async jsonReq => {
                 return {...CONSTANTS.TRUE_RESULT, result};
             }
             case "unlink_task": {
-                const result = await wiki.unlinkPageFromTaskAsync(jsonReq.org, jsonReq.page_id, jsonReq.task_ref);
+                const result = await wiki.unlinkPageFromTaskAsync(jsonReq.org, jsonReq.page_id, jsonReq.task_ref, actor.person_id);
                 return {...CONSTANTS.TRUE_RESULT, result};
             }
             case "pages_for_task": {
-                const result = await wiki.pagesForTaskAsync(jsonReq.org, jsonReq.task_ref);
+                const result = await wiki.pagesForTaskAsync(jsonReq.org, jsonReq.task_ref, actor.person_id);
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             case "tasks_for_page": {
-                const result = await wiki.tasksForPageAsync(jsonReq.org, jsonReq.page_id);
+                const result = await wiki.tasksForPageAsync(jsonReq.org, jsonReq.page_id, actor.person_id);
                 return {...CONSTANTS.TRUE_RESULT, ...result};
             }
             default: return CONSTANTS.FALSE_RESULT;

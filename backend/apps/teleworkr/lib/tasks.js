@@ -712,14 +712,20 @@ exports.addCommentAsync = async function(request) {
  */
 exports.deleteTaskAsync = async function(request) {
     const scope = await _readScopeAsync(request);
+    // The audit row is prepared before its transaction. Retain only the
+    // access boundary needed to protect links once the task row is gone.
+    const before = await _taskByRefViaAsync(null, request.org_id, request.task_ref, scope);
+    if (!before) throw new Error(`Task ${request.task_ref} was not found.`);
     return await audit.performAsync({
         org_id: request.org_id, actor_person_id: request.actor_person_id,
         capability: "task.delete",
         audit: {action: "task.deleted", object_type: "task", object_ref: request.task_ref,
-            detail: {task_ref: request.task_ref}},
+            detail: {task_ref: request.task_ref, managed: before.project_id != null}},
         action: async exec => {
             const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref, scope);
             if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
+            if (task.task_id !== before.task_id || task.project_id !== before.project_id)
+                throw new Error("The task changed. Refresh it before deleting.");
             for (const table of ["task_relation", "task_watcher", "task_comment", "task_event"])
                 await exec.runCmd(`DELETE FROM ${table} WHERE ${table == "task_relation" ?
                     "(from_task_id=? OR to_task_id=?)" : "task_id=?"}`,

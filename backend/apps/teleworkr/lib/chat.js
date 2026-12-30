@@ -33,6 +33,7 @@
 
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
+const tasklinks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasklinks.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
@@ -172,6 +173,7 @@ exports.createChannelAsync = async function(request) {
     const clash = (await dblayer.getQueryOrThrow(
         "SELECT 1 AS x FROM chat_conversation WHERE org_id=? AND kind=? AND lower(title)=lower(?)", [org_id, KINDS.CHANNEL, title]))[0];
     if (clash) throw new Error(`A channel called #${title} already exists.`);
+    await tasklinks.requireAccessAsync(org_id, actor_person_id, request.task_ref);
     return await _createWithMembersAsync({org_id, kind: KINDS.CHANNEL, title, task_ref: request.task_ref || null,
         created_by: actor_person_id, members: [actor_person_id]});
 }
@@ -202,7 +204,9 @@ exports.channelsAsync = async function(org_id, actor_person_id) {
             (SELECT COUNT(*) FROM chat_member m WHERE m.conversation_id=c.conversation_id AND m.person_id=? AND m.left_at IS NULL) AS mine
             FROM chat_conversation c WHERE c.org_id=? AND c.kind=? AND c.archived_at IS NULL ORDER BY lower(c.title) ASC`,
         [actor_person_id, org_id, KINDS.CHANNEL]);
-    return {channels: rows.map(row => ({...row, is_member: Boolean(row.mine), mine: undefined}))};
+    const hidden = await tasklinks.hiddenRefsAsync(org_id, actor_person_id, rows.map(r => r.task_ref));
+    return {channels: rows.map(row => ({...row, task_ref: hidden.has(row.task_ref) ? null : row.task_ref,
+        is_member: Boolean(row.mine), mine: undefined}))};
 }
 
 exports.joinChannelAsync = async function(request) {
@@ -275,6 +279,7 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
     const nameOf = id => roster.find(p => p.person_id == id)?.display_name || "Former colleague";
     const now = _now();
 
+    const hidden = await tasklinks.hiddenRefsAsync(org_id, actor_person_id, rows.map(r => r.task_ref));
     const admin = rows.some(row => row.kind == KINDS.GROUP) &&
         _isOrgAdmin(await permissions.activeGrantsAsync(org_id, actor_person_id, {capability: "capability.grant"}));
     const out = [];
@@ -290,7 +295,8 @@ exports.conversationsAsync = async function(org_id, actor_person_id) {
             other_person_id = row.dm_key.split(":").find(id => id != actor_person_id) || actor_person_id;
             title = nameOf(other_person_id);
         }
-        out.push({conversation_id: row.conversation_id, kind: row.kind, title, task_ref: row.task_ref, other_person_id,
+        out.push({conversation_id: row.conversation_id, kind: row.kind, title,
+            task_ref: hidden.has(row.task_ref) ? null : row.task_ref, other_person_id,
             can_moderate: admin && row.kind == KINDS.GROUP, unread, muted: Boolean(row.muted_until && row.muted_until > now), created_at: row.created_at,
             last_message: last ? {sender_person_id: last.sender_person_id, sender_name: nameOf(last.sender_person_id),
                 preview: last.body.substring(0, 90), created_at: last.created_at} : null});
