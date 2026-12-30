@@ -46,7 +46,7 @@ function render(row, context={}) {
             <div class="tk-title">${_esc(row.title)}</div>
             <div class="tk-meta t3 sm">${row.assignee_name ? `${_esc(row.assignee_name)} · ` : ""}${
                 logged ? trUI`${_hm(logged)} logged` : trUI("no time logged")}${
-                row.project ? ` · ${_esc(row.project)}` : ""}</div>
+                row.project_name || row.project ? ` · ${_esc(row.project_name || row.project)}` : ""}</div>
             ${(row.blocked_on || []).map(link => `<div class="tk-blocked">
                 ${trUI("Blocked on")} <span class="mono">${_esc(link.blocker)}</span> — ${_esc(link.reason)} ·
                 ${_esc(_ago(link.since))}</div>`).join("")}

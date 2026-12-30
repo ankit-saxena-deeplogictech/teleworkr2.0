@@ -24,15 +24,13 @@ import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {taskRow} from "../../components/task-row/task-row.mjs";
-import {taskPicker} from "../../components/task-picker/task-picker.mjs";
+import {renderProjects} from "./taskprojects.mjs";
+import {initialQuery, listRequest, controls, bindControls, refreshChoices, pager} from "./taskfilters.mjs";
 
 const API_TASKS = "tasks", API_CLOCK = "clock";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 
-const STATUSES = ["all", "to_do", "in_progress", "in_review", "blocked", "done"];
-const VIEWS = {all: trUI("All accessible"), assigned: trUI("Assigned to me"),
-    created: trUI("Created by me"), watching: trUI("Watching")};
 const STATUS_LABELS = {all: trUI("All"), to_do: trUI("To do"), in_progress: trUI("In progress"),
     in_review: trUI("In review"), blocked: trUI("Blocked"), done: trUI("Done")};
 const NON_TERMINAL = ["to_do", "in_progress", "in_review"];
@@ -43,106 +41,75 @@ const _priorityOptions = selected => Object.entries(taskRow.priorities).map(([va
 
 let state = null;
 
-/** Renders the screen. @param {HTMLElement} root */
 export async function render(root, item) {
-    state = {root, filter: {view: "all", status: "all", q: ""}, detail: item?.type == "task" ? item.id : null, detailData: null};
+    state = {root, ...initialQuery(item), detail: item?.type == "task" ? item.id : null};
     await _view(item);
 }
 
 async function _view(item) {
-    const root = state.root;
+    const view = state, {root} = view;
     root.innerHTML = `<div class="page tk">
-        <div class="tk-chips" role="group" aria-label="${trUI("View")}">${Object.entries(VIEWS).map(([view, label]) =>
-            `<button class="tk-chip${state.filter.view == view ? " on" : ""}" data-tk="view" data-view="${view}"
-                aria-pressed="${state.filter.view == view}">${label}</button>`).join("")}</div>
-        <div class="tk-head">
-            <label class="tw-field grow tk-q">${trUI("Search tasks")}<input class="inp" id="tk-q" placeholder="${trUI("Filter by title")}" value="${states.esc(state.filter.q)}"></label>
-            <div class="tk-chips" role="group" aria-label="${trUI("Status")}">${STATUSES.map(status =>
-                `<button class="tk-chip${state.filter.status == status ? " on" : ""}" data-tk="filter" data-status="${status}"
-                    aria-pressed="${state.filter.status == status}">${
-                    STATUS_LABELS[status]}</button>`).join("")}</div>
-            <button class="btn pri" data-tk="create-toggle">${trUI("+ New task")}</button>
-        </div>
-        <div class="tk-create" id="tk-create" style="display:none">
-            <label class="tw-field grow">${trUI("Task title")}<input aria-required="true" class="inp" id="tk-c-title" placeholder="${trUI("What needs doing?")}" style="min-width:160px"></label>
-            <label class="tw-field">${trUI("Project")}<input data-optional class="inp" id="tk-c-project" style="width:160px"></label>
-            <label class="tw-field">${trUI("Due date")}<input data-optional class="inp" id="tk-c-due" type="date" style="width:140px"></label>
-            <label class="tw-field">${trUI("Assignee")}
-                <select class="inp" id="tk-c-assignee" data-optional data-default style="width:170px" disabled>
-                    <option value="">${trUI("Me")}</option>
-                </select>
-            </label>
+        ${controls(view, STATUS_LABELS)}
+        <form class="tk-create" id="tk-create" hidden>
+            <label class="tw-field grow">${trUI("Task title")}<input required class="inp" id="tk-c-title" placeholder="${trUI("What needs doing?")}"></label>
+            <label class="tw-field">${trUI("Project")}<select data-optional class="inp" id="tk-c-project"></select></label>
+            <label class="tw-field">${trUI("Due date")}<input data-optional class="inp" id="tk-c-due" type="date"></label>
+            <label class="tw-field">${trUI("Assignee")}<select class="inp" id="tk-c-assignee" disabled></select></label>
+            <button class="btn" type="button" data-tk="more" aria-expanded="false" aria-controls="tk-more">${trUI("More")}</button>
             <button class="btn pri" data-tk="create">${trUI("Create")}</button>
-        </div>
+            <div id="tk-more" class="row wrap" hidden>
+                <label class="tw-field">${trUI("Priority")}<select class="inp" id="tk-c-priority">${_priorityOptions("medium")}</select></label>
+                <label class="tw-field grow">${trUI("Description")}<textarea data-optional class="inp" id="tk-c-description" rows="2"></textarea></label>
+            </div>
+        </form>
         <div class="tk-grid">
             <div class="tk-col" id="tk-list">${states.loading({rows: 5})}</div>
             <div class="tk-drawer" id="tk-drawer" style="display:none"></div>
         </div>
     </div>`;
-
-    let assigneesLoaded = false;
-    root.querySelector("[data-tk=\"create-toggle\"]").addEventListener("click", async () => {
-        const form = root.querySelector("#tk-create");
-        form.style.display = form.style.display == "none" ? "flex" : "none";
-        if (form.style.display == "none" || assigneesLoaded) return;
-        assigneesLoaded = true;
-        const select = form.querySelector("#tk-c-assignee");
-        select.options[0].text = trUI("Me · loading team…");
-        const response = await _rest("assignees");
-        if (!Array.isArray(response?.assignees)) {
-            select.options[0].text = trUI("Me · team unavailable");
-            assigneesLoaded = false;
-            return;
-        }
-        select.options[0].text = trUI("Me");
-        for (const person of response.assignees)
-            select.add(new Option(person.display_name, person.person_id));
-        select.disabled = !response.assignees.length;
-    });
     const drawer = root.querySelector("#tk-drawer");
-    const search = root.querySelector("#tk-q");
-    const applyFilters = () => {
+    bindControls(view, () => {
         _closeDetail(drawer);
-        state.filter.q = search.value.trim();
         _loadList(root);
-    };
-    for (const chip of root.querySelectorAll(".tk-chip"))
-        chip.addEventListener("click", () => {
-            const key = chip.dataset.view ? "view" : "status";
-            state.filter[key] = chip.dataset[key];
-            for (const option of chip.parentElement.querySelectorAll(".tk-chip")) {
-                option.classList.toggle("on", option == chip);
-                option.setAttribute("aria-pressed", String(option == chip));
-            }
-            applyFilters();
-        });
-    search.addEventListener("keydown", event => {
-        if (event.key == "Enter") applyFilters();
     });
-    root.querySelector("[data-tk=\"create\"]").addEventListener("click", _ => _create(root));
-
-    if (item?.type == "draft") {
-        root.querySelector('[data-tk="create-toggle"]').click();
-        const title = root.querySelector("#tk-c-title");
-        title.value = item.label;
-        title.focus();
-    }
+    root.querySelector('[data-tk="projects"]').onclick = async event => {
+        const opener = event.currentTarget;
+        opener.disabled = true;
+        const data = await _rest("projects");
+        opener.disabled = false;
+        if (!data || !opener.isConnected) return;
+        view.detail = null;
+        renderProjects(root.querySelector(".tk"), data, {
+            save: fields => _rest("project", fields),
+            close: () => _view(),
+            showTasks: filters => render(root, {type: "filters", filters})
+        });
+    };
+    const form = root.querySelector("#tk-create");
+    _bindCreation(form, view);
+    const {shell} = await import("../shell.mjs");
+    if (!form.isConnected) return;
+    const create = root.querySelector('[data-tk="create-toggle"]');
+    create.hidden = !shell.projection?.capabilities?.includes("task.create");
     await _loadList(root);
-    if (drawer.isConnected && state.detail) {
-        await _openDetail(root, state.detail);
-        if (drawer.isConnected && item?.type == "task" && state.detail == item.id)
-            drawer.scrollIntoView({block: "start"});
+    if (!drawer.isConnected) return;
+    if (item?.type == "draft" && !create.hidden) {
+        create.click();
+        form.querySelector("#tk-c-title").value = item.label;
     }
+    if (view.detail) await _openDetail(root, view.detail, view);
 }
 
-async function _loadList(root) {
+async function _loadList(root, paging=false) {
     const list = root.querySelector("#tk-list");
-    const request = state.listRequest = Symbol();
-    const {view, status, q} = state.filter;
-    const filters = {...(view == "all" ? {} : {view}), ...(status == "all" ? {} : {status}), ...(q ? {q} : {})};
-    list.innerHTML = states.loading({rows: 5});
-    const response = await _request(API_TASKS, "list", {filters});
-    if (!list.isConnected || state.listRequest !== request) return;
+    if (!list) return;
+    const view = state, request = view.listRequest = Symbol();
+    const params = listRequest(view);
+    if (!list.querySelector(".tk-row")) list.innerHTML = states.loading({rows: 5});
+    list.setAttribute("aria-busy", "true");
+    const response = await _request(API_TASKS, "list", params);
+    if (!list.isConnected || view.listRequest !== request) return;
+    list.removeAttribute("aria-busy");
     if (!response?.result && _denied(response)) {
         _closeDetail(root.querySelector("#tk-drawer"));
         list.innerHTML = _permissionError([]);
@@ -154,32 +121,100 @@ async function _loadList(root) {
         states.bind(list, {retry: () => _loadList(root)});
         return;
     }
-    list.innerHTML = response.rows.length ?
+    // A deletion, status change or transfer can empty the last page.
+    if (view.page > 1 && !response.rows.length) {
+        view.page = Math.max(1, Math.ceil(response.total / response.page_size));
+        return _loadList(root, true);
+    }
+    view.options = response.options;
+    refreshChoices(view, response.options, () => {
+        _closeDetail(root.querySelector("#tk-drawer"));
+        view.page = 1;
+        _loadList(root);
+    });
+    const nav = pager(response);
+    list.innerHTML = nav + (response.rows.length ?
         response.rows.map(row => taskRow.render(row, {loggedSeconds: response.logged_seconds})).join("") :
-        `<div class="tr-empty">${q || status != "all" || view != "all" ?
-            trUI("No tasks match these filters.") : trUI("No tasks yet")}</div>`;
-    taskRow.wire(list, {
-        open: ref => _openDetail(root, ref),
-        timer: ref => _bindTimer(ref)});
+        `<div class="tr-empty">${Object.keys(params.filters).length ?
+            trUI("No tasks match these filters.") : trUI("No tasks yet")}</div>`) +
+        (response.total > response.page_size ? nav : "");
+    for (const button of list.querySelectorAll("[data-page]")) button.onclick = () => {
+        if (list.hasAttribute("aria-busy")) return;
+        _closeDetail(root.querySelector("#tk-drawer"));
+        view.page += Number(button.dataset.page);
+        _loadList(root, true);
+    };
+    if (paging) {
+        list.querySelector(".tk-pager").focus();
+        list.scrollIntoView({block: "start"});
+    }
+    taskRow.wire(list, {open: ref => _openDetail(root, ref), timer: ref => _bindTimer(ref)});
 }
 
-async function _create(root) {
-    const title = root.querySelector("#tk-c-title").value.trim();
-    if (!title) {states.toast({message: trUI("A task needs a title.")}); return;}
-    const assignee = root.querySelector("#tk-c-assignee");
-    const selected = assignee.value, name = assignee.selectedOptions[0].text;
-    const button = root.querySelector("[data-tk=\"create\"]");
-    button.disabled = true;
-    const created = await _rest("create", {title,
-        ...(selected ? {assignee_person_id: selected} : {}),
-        project: root.querySelector("#tk-c-project").value.trim() || null,
-        due_date: root.querySelector("#tk-c-due").value || null});
-    button.disabled = false;
-    if (!created) return;
-    states.toast({message: selected ? trUI`${created.task.task_ref} assigned to ${name}.` : trUI`${created.task.task_ref} created.`});
-    if (!button.isConnected) return;
-    state.filter = {view: "all", status: "all", q: ""};
-    await _view();
+function _bindCreation(form, view) {
+    const find = id => form.querySelector("#tk-c-" + id);
+    const toggle = view.root.querySelector('[data-tk="create-toggle"]');
+    const more = form.querySelector('[data-tk="more"]');
+    const project = find("project"), assignee = find("assignee"), title = find("title");
+    const button = form.querySelector('[data-tk="create"]');
+    let pending;
+    const loadTeam = async () => {
+        const request = pending = Symbol();
+        const group = view.options?.managed.find(p => p.id == project.value);
+        const self = !group || group.member;
+        assignee.replaceChildren(new Option(self ? trUI("Me") : trUI("Select"), ""));
+        assignee.disabled = true;
+        button.disabled = !self;
+        const response = await _rest("assignees", group ? {project_id: group.id} : {});
+        if (!form.isConnected || pending !== request) return;
+        if (!response) {
+            assignee.options[0].text = self ? trUI("Me · team unavailable") : trUI("Team unavailable");
+            return;
+        }
+        for (const person of response.assignees) assignee.add(new Option(person.display_name, person.person_id));
+        if (!self && !response.assignees.length) assignee.options[0].text = trUI("No eligible teammates");
+        assignee.disabled = !response.assignees.length;
+        assignee.onchange = () => {button.disabled = !self && !assignee.value;};
+    };
+    project.onchange = loadTeam;
+    more.onclick = () => {
+        const fields = form.querySelector("#tk-more");
+        fields.hidden = !fields.hidden;
+        more.setAttribute("aria-expanded", !fields.hidden);
+    };
+    toggle.onclick = () => {
+        form.hidden = !form.hidden;
+        toggle.setAttribute("aria-expanded", !form.hidden);
+        if (form.hidden) return;
+        project.replaceChildren(new Option(trUI("Ungrouped"), ""));
+        for (const entry of view.options?.managed || []) if (entry.active) {
+            project.add(new Option(entry.label, entry.id));
+            if (entry.id == view.filter.project_id) project.value = entry.id;
+        }
+        title.focus();
+        loadTeam();
+    };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (button.disabled) return;
+        if (!title.value.trim()) {title.focus(); states.toast({message: trUI("A task needs a title.")}); return;}
+        const selected = assignee.value, name = assignee.selectedOptions[0].text;
+        button.disabled = true;
+        form.inert = true;
+        const created = await _rest("create", {title: title.value.trim(),
+            ...(selected ? {assignee_person_id: selected} : {}), project_id: project.value || null,
+            description: find("description").value.trim() || null, priority: find("priority").value,
+            due_date: find("due").value || null});
+        form.inert = false;
+        button.disabled = false;
+        if (!created || !form.isConnected) return;
+        const ref = created.task.task_ref;
+        states.toast({message: selected ? trUI`${ref} assigned to ${name}.` : trUI`${ref} created.`});
+        form.reset();
+        if (more.getAttribute("aria-expanded") == "true") more.click();
+        toggle.click();
+        await Promise.all([_loadList(view.root), _openDetail(view.root, ref, view)]);
+    };
 }
 
 /** Calendar provides its own container and return path. Keep its requests
@@ -195,6 +230,7 @@ function _closeDetail(drawer, view=state, restoreFocus=false) {
     drawer.onkeydown = null;
     drawer.replaceChildren();
     drawer.style.display = "none";
+    drawer.removeAttribute("role");
     if (view.onClose) view.onClose();
     else if (restoreFocus) {
         const row = view.root.querySelector(`[data-tk="open"][data-task="${CSS.escape(ref)}"]`);
@@ -271,11 +307,19 @@ function _detailError(drawer, view, close, response) {
     drawer.querySelector("button")?.focus();
 }
 
-function _editTask(task) {
+function _editTask({task, managed=[], can_manage}) {
+    const group = can_manage && managed.length ? `<label class="tw-field">${trUI("Project")}
+        <select class="inp" name="project_id" data-optional>
+            <option value="">${states.esc(task.project || trUI("Ungrouped"))}</option>
+            ${managed.filter(p => p.active || p.id == task.project_id).map(p =>
+                `<option value="${states.esc(p.id)}" ${p.id == task.project_id ? "selected" : ""}>${states.esc(p.label)}</option>`).join("")}
+        </select></label>` : "";
     return `<form class="tk-form">
         <label class="tw-field">${trUI("Task title")}<input required class="inp" name="title" value="${states.esc(task.title)}"></label>
         <label class="tw-field">${trUI("Description")}<textarea data-optional class="inp" name="description" rows="4">${states.esc(task.description)}</textarea></label>
-        <label class="tw-field">${trUI("Project")}<input data-optional class="inp" name="project" value="${states.esc(task.project)}"></label>
+        ${group}
+        ${!task.project_id && task.project ? `<label class="tw-field">${trUI("Legacy label")}
+            <input data-optional class="inp" name="project" value="${states.esc(task.project)}"></label>` : ""}
         <label class="tw-field">${trUI("Priority")}<select class="inp" name="priority" required>${_priorityOptions(task.priority)}</select></label>
         <label class="tw-field">${trUI("Due date")}<input data-optional class="inp" type="date" name="due_date" value="${states.esc(task.due_date)}"></label>
         <label class="tw-field">${trUI("Estimate (minutes)")}<input data-optional class="inp" type="number" min="0" step="1" name="estimate_minutes" value="${states.esc(task.estimate_minutes)}"></label>
@@ -343,7 +387,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
                 ${fact(trUI("Reporter"), task.created_by_name || trUI("Unknown"))}
                 ${fact(trUI("Priority"), _priorityLabel(task.priority))}
                 ${fact(trUI("Due date"), task.due_date || trUI("Not set"))}
-                ${task.project ? fact(trUI("Project"), task.project) : ""}
+                ${task.project_name || task.project ? fact(trUI("Project"), task.project_name || task.project) : ""}
                 ${task.estimate_minutes != null ? fact(trUI("Estimate (minutes)"), task.estimate_minutes) : ""}
             </dl>
             <details class="xs t2"><summary>${trUI("Dates")}</summary>
@@ -466,7 +510,7 @@ function _renderDetail(drawer, detail, caps, {view, close, refresh, active}) {
     }
 
     on("edit", () => {
-        const form = editor("edit", _editTask(task));
+        const form = editor("edit", _editTask(detail));
         const initial = new FormData(form);
         form.elements.title.focus();
         submit(form, () => {
