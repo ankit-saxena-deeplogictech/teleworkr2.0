@@ -1,5 +1,7 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Creating…": ["मीटिंग बनाई जा रही है…","作成中…"],
+    "Save not confirmed. Refresh meetings before trying again.": ["मीटिंग सहेजने की पुष्टि नहीं हुई। फिर से कोशिश करने से पहले मीटिंग सूची रीफ़्रेश करें।","保存を確認できませんでした。再試行する前に会議一覧を更新してください。"],
     "{0} time entr{1} couldn’t sync. Open Timesheet on the full site to review.": ["समय की {0} प्रविष्टियाँ{1} सिंक नहीं हो सकीं। जाँच के लिए पूरी साइट पर टाइमशीट खोलें।","{0}件{1}の勤務記録を同期できませんでした。通常版サイトでタイムシートを開いて確認してください。"],
     "This section is currently unavailable.": ["यह अनुभाग अभी उपलब्ध नहीं है।","このセクションは現在利用できません。"],
     "Reports show team totals only.": ["रिपोर्ट में केवल पूरी टीम के कुल आँकड़े दिखते हैं।","レポートにはチーム全体の集計のみが表示されます。"],

@@ -60,7 +60,9 @@
     font-size: 12px; color: var(--mint); background: var(--mint-w); }
 .meet-warning { color: var(--ember); }
 .meet-agenda { white-space: pre-wrap; overflow-wrap: anywhere; }
-#cal-compose:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#cal-compose:not([hidden]), #cal-meeting fieldset { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#cal-meeting fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.cal [data-meet][aria-busy] { cursor: wait; }
 #cal-compose .row { align-items: end; }
 #cal-compose .tw-field { flex: 1 1 145px; }
 #cal-compose .tw-field:first-child { flex-basis: 200px; }
@@ -68,7 +70,7 @@
 #cal-compose .tw-caption small { font-size: 12px; }
 #cal-compose .build-check { min-height: 44px; font-size: 14px; }
 #cal-compose .col { gap: 8px; }
-#cal-compose :is(#meet-preview,#meet-suggest):empty { display: none; }
+#cal-compose :is(#meet-preview,#meet-suggest,#meet-error):empty { display: none; }
 .cal-task-overlay { position: fixed; inset: 0; z-index: 110; display: flex; justify-content: flex-end;
     background: rgba(4,8,18,.45); }
 .cal-task-overlay .tk-drawer { position: static; width: min(520px, 100%); max-height: 100%;

@@ -19,6 +19,7 @@ import {locale} from "../locale.mjs";
 import {taskDue} from "../taskdue.mjs";
 import {shortDate, weekdayDate, weekRange} from "../displaydate.mjs";
 import {localDate, localClock, localEpoch, shiftDate as _dateFor, userZone} from "../timezone.mjs";
+import {runMeetingAction} from "./meetingactions.mjs";
 import {wireMeetingPlan, meetingStart, selectMeetingStart} from "./meetingplan.mjs";
 
 const API = "calendar", API_MEETINGS = "meetings";
@@ -175,7 +176,7 @@ async function _loadMeetings(page, from_date, to_date) {
     const today = localDate();
     const includeRooms = state.canJoin && from_date <= today && today <= to_date;
     const [events, calls] = await Promise.all([
-        _restMeetings("for_range", {from_date: _dateFor(from_date, -1), to_date: _dateFor(to_date, 1)}, true),
+        _restMeetings("for_range", {from_date: _dateFor(from_date, -1), to_date: _dateFor(to_date, 1)}, {silent: true}),
         includeRooms ? apiman.rest(`${APP_CONSTANTS.API_PATH}/telemeet`, "GET", {op: "my_rooms", ..._me()}, true)
             .catch(err => {LOG.error(`Open calls failed: ${err}`); return null;}) : null]);
     if (!page.isConnected) return;
@@ -375,7 +376,8 @@ async function _paintDay(root, focus) {
             _toggleSchedule(panel, false);
         }
     };
-    composer.innerHTML = `<h3>${trUI("New meeting")}</h3>
+    composer.innerHTML = `<form id="cal-meeting"><fieldset>
+        <h3>${trUI("New meeting")}</h3>
         <div class="row wrap">
             <label class="tw-field">${trUI("Meeting title")}<input aria-required="true" class="inp" id="meet-title" placeholder="${trUI("Title")}"></label>
             <label class="tw-field">${trUI`Start · ${states.esc(userZone())}`}<input aria-required="true" class="inp" id="meet-start" type="time" value="10:00"></label>
@@ -393,14 +395,21 @@ async function _paintDay(root, focus) {
             <input type="checkbox" data-meet-person="${states.esc(p.person_id)}"> ${states.esc(p.display_name || p.person_id)}</label>`).join("") ||
             `<span class="sm t3">${trUI("No one else is in this org yet.")}</span>`}</div>
         <div class="row wrap">
-            <button class="btn sm pri" data-meet="create">${trUI("Create")}</button>
-            <button class="btn sm" data-meet="cut30">${trUI("Cut to 30 min")}</button>
-            <button class="btn sm" data-meet="suggest">${trUI("Suggest times")}</button>
+            <button type="submit" class="btn sm pri" data-meet="create" aria-live="polite">${trUI("Create")}</button>
+            <button type="button" class="btn sm" data-meet="cut30">${trUI("Cut to 30 min")}</button>
+            <button type="button" class="btn sm" data-meet="suggest">${trUI("Suggest times")}</button>
         </div>
+        <div id="meet-error" class="meet-warning" role="alert"></div>
         <div id="meet-suggest"></div>
-        <div id="meet-preview" role="status"></div>`;
+        <div id="meet-preview" role="status"></div>
+    </fieldset></form>`;
 
-    panel.querySelector("[data-meet=\"create\"]").addEventListener("click", _ => _createMeeting(root));
+    const form = composer.querySelector("#cal-meeting");
+    form.onsubmit = event => {
+        event.preventDefault();
+        _createMeeting(form);
+    };
+    form.oninput = () => {form.querySelector("#meet-error").textContent = "";};
     wireMeetingPlan(panel, date, (day, minutes) => _pickSuggestion(root, day, minutes));
 }
 
@@ -468,22 +477,43 @@ function _focusForm(panel, draft) {
     start.focus();
 }
 
-async function _createMeeting(root) {
-    const panel = root.querySelector("#cal-day");
+async function _createMeeting(panel) {
+    const button = panel.querySelector('[data-meet="create"]');
+    const error = panel.querySelector("#meet-error");
+    if (button.disabled) return;
+    error.textContent = "";
     const title = panel.querySelector("#meet-title").value.trim();
     const start = panel.querySelector("#meet-start");
     const duration = Number(panel.querySelector("#meet-duration").value);
-    if (!title || !start.value) {states.toast({message: trUI("A meeting needs a title and a start time."), ms: 6000}); return;}
+    if (!title || !start.value) {
+        error.textContent = trUI("A meeting needs a title and a start time.");
+        (title ? start : panel.querySelector("#meet-title")).focus();
+        return;
+    }
     const attendee_person_ids = Array.from(panel.querySelectorAll("[data-meet-person]:checked"))
         .map(box => box.getAttribute("data-meet-person"));
 
     const starts_at = meetingStart(state.selected, start);
     if (starts_at == null) {
-        states.toast({message: trUI("Choose a valid date and start time in your time zone."), ms: 6000}); return;
+        error.textContent = trUI("Choose a valid date and start time in your time zone.");
+        start.focus();
+        return;
     }
     const ends_at = starts_at + duration*60;
-    const response = await _restMeetings("create", {title, starts_at, ends_at, attendee_person_ids});
-    if (response && panel.isConnected) await _view();
+    const response = await runMeetingAction(button, trUI("Creating…"), () =>
+        _restMeetings("create", {title, starts_at, ends_at, attendee_person_ids}, {error}));
+    // A date change replaces the form but can leave the surrounding day panel connected.
+    if (!panel.isConnected) return;
+    const restoreFocus = document.activeElement === document.body && !panel.closest("[hidden]");
+    if (!response) {
+        if (restoreFocus) button.focus({preventScroll: true});
+        return;
+    }
+    const calendar = state;
+    states.toast({message: trUI("Meeting scheduled.")});
+    await _view();
+    if (restoreFocus && state === calendar)
+        calendar.root.querySelector('[data-meet="schedule"]')?.focus({preventScroll: true});
 }
 
 /** Picking a suggestion can switch the selected day, so the in-progress composer fields are preserved across the repaint. */
@@ -538,14 +568,15 @@ async function _rest(op, extra={}) {
     return response;
 }
 
-async function _restMeetings(op, extra={}, silent=false) {
+async function _restMeetings(op, extra={}, {silent=false, error}={}) {
     let response;
     try {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_MEETINGS}`, "GET",
             {op, ..._me(), ...extra}, true);
     } catch (err) {response = null; LOG.error(`Meetings op ${op} failed: ${err}`);}
     if (!response?.result) {
-        if (!silent) states.toast({message: response?.reason || trUI("The meeting did not save."), ms: 8000});
+        if (error) error.textContent = response?.reason || trUI("Save not confirmed. Refresh meetings before trying again.");
+        else if (!silent) states.toast({message: response?.reason || trUI("The meeting did not save."), ms: 8000});
         return null;
     }
     return response;
