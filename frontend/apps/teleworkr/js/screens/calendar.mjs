@@ -91,18 +91,20 @@ async function _view(focus) {
                     data-view="${mode}" aria-pressed="${mode == view}">${trUI(mode[0].toUpperCase() + mode.slice(1))}</button>`).join("")}
             </div>
         </div>
-        ${state.canRead && !due ? `<div class="cal-note" role="alert">${trUI("Task deadlines unavailable.")} <button class="btn sm" data-cal="retry">${trUI("Retry")}</button></div>` : ""}
+        <div class="cal-note" role="alert" ${state.canRead && !due ? "" : "hidden"}>${trUI("Task deadlines unavailable.")}
+            <button class="btn sm" data-cal="retry">${trUI("Retry")}</button></div>
         ${view == "day" ? "" : `<div class="cal-grid">${days.map((date,i) => _dayCard(date, target?.per_day[i])).join("")}</div>`}
         <div class="cal-card" id="cal-day"></div>`;
 
     page.querySelector('[data-cal="prev"]').onclick = () => _shift(-1);
     page.querySelector('[data-cal="next"]').onclick = () => _shift(1);
     page.querySelector('[data-cal="today"]').onclick = () => {state.selected = localDate(); _view();};
-    page.querySelector('[data-cal="retry"]')?.addEventListener("click", () => _view(focus));
+    page.querySelector('[data-cal="retry"]').onclick = () => _refreshDeadlines(page, {from_date, to_date});
     for (const button of page.querySelectorAll("[data-view]"))
         button.onclick = () => {state.view = button.dataset.view; _view();};
     for (const card of page.querySelectorAll("[data-date]"))
-        card.onclick = () => {
+        card.onclick = event => {
+            if (event.target.closest("[data-deadline]")) return;
             state.selected = card.dataset.date;
             state.weekStart = _mondayOf(state.selected);
             _paintDay(root);
@@ -110,6 +112,8 @@ async function _view(focus) {
     // Poll just the event lists. Leave an in-progress meeting draft and the selected date alone.
     const refresh = () => _loadMeetings(page, from_date, to_date);
     page.addEventListener("click", event => {
+        const deadline = event.target.closest("[data-deadline]");
+        if (deadline) return _openDeadline(page, deadline, {from_date, to_date});
         const button = event.target.closest("[data-meet]");
         if (!button) return;
         if (button.dataset.meet == "refresh") refresh();
@@ -186,42 +190,103 @@ function _dueChip(task) {
     const time = minutes == null ? "" : ` ${String(Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;
     const done = task.status == "done";
     const text = states.esc(`${done ? trUI("Done") : trUI("Due")}${time} · ${task.title} (${task.task_ref})`);
-    return `<span class="cal-chip cal-due${done ? " done" : ""}" title="${text}">${text}</span>`;
+    return `<button type="button" class="cal-chip cal-due${done ? " done" : ""}" title="${text}"
+        aria-haspopup="dialog" data-deadline="${states.esc(task.task_ref)}">${text}</button>`;
+}
+
+// Leave the selected date, scroll position and meeting draft in place. The
+// shared task drawer does a fresh authorized lookup, including for Done tasks.
+async function _openDeadline(page, marker, range) {
+    const {renderTaskDrawer} = await import("./tasks.mjs");
+    if (!marker.isConnected || page.inert) return;
+    const overlay = document.createElement("div");
+    overlay.className = "cal-task-overlay tk";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", marker.dataset.deadline);
+    page.after(overlay);
+    page.inert = true;
+    const close = () => {
+        if (!overlay.isConnected) return;
+        overlay.remove();
+        page.inert = false;
+        marker.focus({preventScroll: true});
+        _refreshDeadlines(page, range);
+    };
+    overlay.addEventListener("keydown", event => {
+        if (event.defaultPrevented) return;
+        if (event.key == "Escape") return overlay.querySelector('[data-tk="close"], [data-action="close"]')?.click();
+        if (event.key != "Tab") return;
+        const targets = [...overlay.querySelectorAll("button, input, select, textarea, a[href], summary")]
+            .filter(element => !element.disabled && element.tabIndex >= 0 && element.getClientRects().length);
+        if (targets.length && event.target == (event.shiftKey ? targets[0] : targets.at(-1))) {
+            event.preventDefault();
+            (event.shiftKey ? targets.at(-1) : targets[0]).focus();
+        }
+    });
+    await renderTaskDrawer(overlay, marker.dataset.deadline, close);
+}
+
+// A task may have moved dates, changed owners, been deleted or become
+// inaccessible. Replace only deadline markers, even when the refresh fails.
+async function _refreshDeadlines(page, range) {
+    const request = state.deadlineRequest = Symbol();
+    const due = await _rest("tasks_due", range);
+    if (!page.isConnected || request !== state.deadlineRequest) return;
+    state.tasks = due?.tasks;
+    const active = document.activeElement;
+    const slot = active?.closest("[data-deadlines]");
+    page.querySelector(".cal-note").hidden = !!due;
+    for (const group of page.querySelectorAll("[data-deadlines]"))
+        group.innerHTML = _deadlines(group.dataset.deadlines, group.closest(".cal-day"));
+    if (slot && page.contains(slot)) {
+        const marker = [...slot.querySelectorAll("[data-deadline]")].find(el => el.dataset.deadline == active.dataset.deadline);
+        (marker || slot.closest(".cal-day")?.querySelector("[data-cal=day]") ||
+            page.querySelector('[data-view][aria-pressed="true"]')).focus({preventScroll: true});
+    }
+}
+
+function _deadlines(date, compact) {
+    if (!state.tasks) return "";
+    const tasks = state.tasks.filter(t => t.due_date == date);
+    if (!compact) return `<div class="up t3">${trUI("Tasks due")}</div>${tasks.map(_dueChip).join("") ||
+        `<div class="sm t3">${trUI("No tasks due.")}</div>`}`;
+    return tasks.slice(0, 2).map(_dueChip).join("") +
+        (tasks.length > 2 ? `<span class="sm">+${tasks.length-2} ${tasks.length == 3 ? trUI("task") : trUI("tasks")}</span>` : "");
 }
 
 function _dayCard(date, day) {
     const excluded = day?.excluded;
-    const tasks = state.tasks?.filter(t => t.due_date == date) || [];
     const otherMonth = state.view == "month" && date.slice(0, 7) != state.selected.slice(0, 7);
-    return `<button class="cal-day${otherMonth ? " adjacent" : ""}" data-cal="day" data-date="${date}">
-        <span class="up t3">${_shortDate(date)}</span>
-        ${day ? `<span class="mono cal-day-target">${excluded ? states.esc(excluded.leave_type || statusLabel(excluded.reason)) :
-            locale.formatDuration(day.target_seconds)}</span>` : ""}
-        ${tasks.slice(0, 2).map(_dueChip).join("")}
+    return `<div class="cal-day${otherMonth ? " adjacent" : ""}" data-date="${date}">
+        <button type="button" data-cal="day">
+            <span class="up t3">${_shortDate(date)}</span>
+            ${day ? `<span class="mono cal-day-target">${excluded ? states.esc(excluded.leave_type || statusLabel(excluded.reason)) :
+                locale.formatDuration(day.target_seconds)}</span>` : ""}
+        </button>
+        <div data-deadlines="${date}">${_deadlines(date, true)}</div>
         <span class="cal-events" data-events="${date}">${_meetingChips(date)}</span>
-        ${tasks.length > 2 ? `<span class="sm">${trUI`+${tasks.length-2} tasks`}</span>` : ""}
-    </button>`;
+    </div>`;
 }
 
 async function _paintDay(root, focus) {
     const panel = root.querySelector("#cal-day");
     if (!panel) return;
     const date = state.selected;
-    for (const card of root.querySelectorAll('[data-cal="day"]')) {
+    for (const card of root.querySelectorAll("[data-date]")) {
         card.classList.toggle("on", card.dataset.date == date);
-        card.setAttribute("aria-pressed", card.dataset.date == date);
+        card.querySelector('[data-cal="day"]').setAttribute("aria-pressed", card.dataset.date == date);
     }
     panel.innerHTML = states.loading({rows: 2});
     const [facts, roster] = await Promise.all([_rest("day_facts", {date}), focus ? null : _rest("roster", {date})]);
     if (!panel.isConnected || state.selected != date) return;
     state.roster = roster?.roster || [];
-    const tasks = state.tasks?.filter(t => t.due_date == date);
     panel.innerHTML = `
         <div class="up t3">${_longDate(date)}</div>
         ${!facts ? `<p class="sm">${trUI("Day information unavailable.")}</p>` : facts.leave ? `<p class="sm"><span class="tm-chip leave">${trUI("on leave")}</span>
             ${states.esc(facts.leave[0].leave_type)} · ${states.esc(facts.leave[0].from_date)}–${states.esc(facts.leave[0].to_date)}</p>` : ""}
         ${facts?.public_holiday ? `<p class="sm">${trUI`Public holiday · ${states.esc(facts.public_holiday)}`}</p>` : ""}
-        ${tasks ? `<div class="up t3">${trUI("Tasks due")}</div>${tasks.map(_dueChip).join("") || `<div class="sm t3">${trUI("No tasks due.")}</div>`}` : ""}
+        <div data-deadlines="${date}">${_deadlines(date, false)}</div>
         <div class="row"><div class="up t3 grow">${trUI("Meetings")}</div><button class="btn sm" data-meet="refresh">${trUI("Refresh")}</button></div>
         <div id="cal-meetings">${_meetingRows(date)}</div>`;
     if (focus) return _focusForm(panel, focus);
