@@ -49,6 +49,7 @@ const CURATED_ERASE = Object.freeze([
     {entity: "capability_grant", columns: ["person_id"]},
     {entity: "people_invite", columns: ["person_id"]},
     {entity: "working_window", columns: ["person_id"]},
+    {entity: "task_saved_view", columns: ["person_id"]},
     {entity: "task_watcher", columns: ["person_id"]},
     {entity: "task_comment", columns: ["person_id"]},
     {entity: "signal_ledger_entry", columns: ["person_id"]},
