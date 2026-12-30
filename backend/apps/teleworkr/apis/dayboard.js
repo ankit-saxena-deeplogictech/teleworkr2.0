@@ -4,7 +4,7 @@
  *
  * Operations:
  *  op - board - The caller's Day board for a date, defaulting to today
- *  op - presence - Refresh just the Around now summary
+ *  op - presence - Refresh Around now and optionally the active or last timer task
  *
  * (C) 2026 TekMonks. All rights reserved.
  */
@@ -17,8 +17,11 @@ exports.doService = async jsonReq => {
     try {
         const actor = await _actorAsync(jsonReq);
         switch (jsonReq.op) {
-            case "presence":
-                return {...CONSTANTS.TRUE_RESULT, presence: await dayboard.presenceAsync(jsonReq.org, actor.person_id)};
+            case "presence": {
+                const presence = await dayboard.presenceAsync(jsonReq.org, actor.person_id);
+                const work = jsonReq.work == 1 ? await dayboard.workAsync(jsonReq.org, actor.person_id) : {};
+                return {...CONSTANTS.TRUE_RESULT, presence, ...work};
+            }
             case "board": {
                 const board = await dayboard.boardAsync(
                     {org_id: jsonReq.org, person_id: actor.person_id, date: jsonReq.date});

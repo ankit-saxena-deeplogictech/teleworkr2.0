@@ -386,7 +386,11 @@ async function _updateStatus(status) {
 
 async function _bindTimer(taskRef) {
     const started = await _clock("in", {task_ref: taskRef});
-    if (started) states.toast({message: trUI`Clock started on ${taskRef}.`});
+    if (started) {
+        states.toast({message: trUI`Clock started on ${taskRef}.`});
+        const {shell} = await import("../shell.mjs");
+        await shell.refreshClock();
+    }
 }
 
 function _timeLog(entries) {

@@ -40,12 +40,19 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
 export async function render(root) {
     root.innerHTML = `<div class="page day-board">${states.loading({rows: 5})}</div>`;
 
+    return _load(root, root.firstElementChild);
+}
+
+// The shell reuses #surface. A late Day response must not replace another screen.
+async function _load(root, owner, background=false) {
     let board; try {
         const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_DAYBOARD}`, "GET",
             {op: "board", ..._me()}, true);
         if (!response?.result) throw new Error(response?.reason || trUI("The server did not respond."));
         board = response;
     } catch (err) {
+        if (!owner.isConnected) return;
+        if (background) {states.toast({message: err.message}); return;}
         root.innerHTML = `<div class="page">${states.error({title: trUI("Couldn't load your day"),
             what: err.message, safe: trUI("Nothing you have recorded is affected."),
             reference: `C1-${Date.now().toString(36).toUpperCase().slice(-4)}`})}</div>`;
@@ -53,11 +60,14 @@ export async function render(root) {
         return;
     }
 
-    const [briefHtml, reconstructHtml] = await Promise.all([_briefSectionHtml(board), _reconstructCardHtml(board)]);
+    if (!owner.isConnected) return;
+    const [briefHtml, reconstructHtml, {shell}] = await Promise.all([
+        _briefSectionHtml(board), _reconstructCardHtml(board), import("../shell.mjs")]);
+    if (!owner.isConnected) return;
 
     root.innerHTML = `<div class="page day-board">
         ${briefHtml}
-        ${_workingOn(board)}
+        ${_workingOn(board, shell.projection?.capabilities?.includes("task.edit"))}
         ${_todayStrip(board)}
         ${reconstructHtml}
         <div class="db-grid">
@@ -69,41 +79,70 @@ export async function render(root) {
 
     _wire(root, board);
     const card = root.querySelector("[data-db-presence]");
-    let refreshing = false;
-    root.querySelector(".day-board").addEventListener("clockrefresh", async () => {
-        if (refreshing || !card.isConnected) return;
-        refreshing = true;
+    const day = root.firstElementChild;
+    let poll = 0, saving = false;
+    day.querySelector('[data-db="complete"]')?.addEventListener("click", async event => {
+        if (saving) return;
+        ++poll;
+        saving = true;
+        try {await _markComplete(root, day, board, event.currentTarget);}
+        finally {saving = false;}
+    });
+    day.addEventListener("clockrefresh", async () => {
+        if (!day.isConnected || saving) return;
+        const request = ++poll;
         let response;
         try {
             response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_DAYBOARD}`, "GET",
-                {op: "presence", ..._me()}, true);
+                {op: "presence", work: 1, ..._me()}, true);
         } catch { /* The rest of Day remains usable while live presence is down. */ }
-        finally { refreshing = false; }
-        if (card.isConnected) card.innerHTML = _presence(response?.result && response.presence);
+        if (!day.isConnected || request != poll) return;
+        card.innerHTML = _presence(response?.result && response.presence);
+        if (response?.result && response.clock && _workChanged(board, response)) render(root);
     });
     root.querySelector('[data-db="reconstruct"]')?.addEventListener("click", async _ => {
         const changed = await gapFiller.open({date: board.clock.date || board.date});
-        if (changed) render(root);
+        if (changed && day.isConnected) render(root);
     });
     _wireBrief(root, board);
+    return board;
 }
 
 // ---------------------------------------------------------------------------
 // sections
 // ---------------------------------------------------------------------------
 
-function _workingOn(board) {
+function _workChanged(board, next) {
+    const task = board.working_on || board.last_task, current = next.working_on || next.last_task;
+    return board.clock.state != next.clock.state || board.clock.date != next.clock.date ||
+        board.clock.running?.entry_event_id != next.clock.running?.entry_event_id ||
+        task?.task_ref != current?.task_ref || task?.status != current?.status;
+}
+
+function _completionButton(task, canEdit) {
+    if (!task?.status) return "";
+    if (task.status == "done") return `<button class="btn db-completed" data-db="complete" disabled>${trUI("Completed")}</button>`;
+    return canEdit ? `<button class="btn pri" data-db="complete">${trUI("Mark complete")}</button>` : "";
+}
+
+function _workingOn(board, canEdit) {
     const clock = board.clock;
+    const last = board.last_task;
+    const stopped = last ? `<div class="row wrap db-stopped">
+        <div class="grow"><div class="up t3">${trUI("Timer stopped")} · ${states.esc(last.task_ref)}</div>
+            <strong>${states.esc(last.title)}</strong></div>${_completionButton(last, canEdit)}</div>` : "";
     if (clock.state == "not_clocked_in") return `<div class="db-card db-clockcard">
         <div class="up t3">${trUI("Not clocked in")}</div>
         <h3 style="margin-top:6px">${trUI("Ready when you are")}</h3>
         <p class="t2 sm">${trUI("Use the clock in the header to start the day.")}</p>
+        ${stopped}
     </div>`;
 
     if (clock.state == "break") return `<div class="db-card db-clockcard on-break">
         <div class="up t3">${trUI("On a break")}</div>
         <h3 style="margin-top:6px">${trUI`${states.esc(locale.formatDuration(clock.today_total_seconds))} logged so far today`}</h3>
         <button class="btn pri" data-db="resume">${trUI("Resume working")}</button>
+        ${stopped}
     </div>`;
 
     const working = board.working_on;
@@ -127,7 +166,7 @@ function _workingOn(board) {
         <div class="row" style="gap:8px;margin-top:10px">
             <button class="btn" data-db="pause">${trUI("☕ Break")}</button>
             <button class="btn" data-db="switch">${trUI("Switch task")}</button>
-            <button class="btn pri" data-db="complete">${trUI("Mark complete")}</button>
+            ${_completionButton(working, canEdit)}
         </div>
     </div>`;
 }
@@ -332,7 +371,7 @@ function _wireBrief(root, board) {
             {op: "switch", task_ref: taskRef, ..._me()}, true);
         if (!switched?.result) {states.toast({message: switched?.reason || trUI("Could not switch the clock.")}); return;}
         states.toast({message: trUI`Clock moved to ${taskRef}.`});
-        render(root);
+        await _refreshClock();
     });
     for (const button of root.querySelectorAll('[data-b4="not-useful"]'))
         button.addEventListener("click", _ => button.closest("li")?.remove());
@@ -366,46 +405,76 @@ function _weekFooter(board) {
 // ---------------------------------------------------------------------------
 
 function _wire(root, board) {
-    root.querySelector('[data-db="pause"]')?.addEventListener("click", _ => _pause(root));
-    root.querySelector('[data-db="resume"]')?.addEventListener("click", _ => _resume(root, board));
-    root.querySelector('[data-db="switch"]')?.addEventListener("click", _ => _switchTask(root));
-    root.querySelector('[data-db="complete"]')?.addEventListener("click", _ => _markComplete(root, board));
+    root.querySelector('[data-db="pause"]')?.addEventListener("click", _ => _pause());
+    root.querySelector('[data-db="resume"]')?.addEventListener("click", _ => _resume(board));
+    root.querySelector('[data-db="switch"]')?.addEventListener("click", _ => _switchTask());
     root.querySelector('[data-db="timesheet"]')?.addEventListener("click", async _ => {
         const {shell} = await import("../shell.mjs");
         shell.setSurface("timesheet");
     });
 }
 
-async function _pause(root) {
+async function _refreshClock() {
+    const {shell} = await import("../shell.mjs");
+    await shell.refreshClock();
+}
+
+async function _pause() {
     const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
         {op: "break_start", ..._me()}, true);
     if (!response?.result) {states.toast({message: response?.reason || trUI("Could not start a break.")}); return;}
     states.toast({message: trUI("On a break. The clock stopped.")});
-    render(root);
+    await _refreshClock();
 }
 
-async function _resume(root, board) {
-    const resumeTask = board.working_on?.task_ref || null;
+async function _resume(board) {
+    const resumeTask = board.last_task?.status == "done" ? null : board.last_task?.task_ref || null;
     const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET",
         {op: "break_end", resume_task_ref: resumeTask, ..._me()}, true);
     if (!response?.result) {states.toast({message: response?.reason || trUI("Could not end the break.")}); return;}
     states.toast({message: trUI("Back to work.")});
-    render(root);
+    await _refreshClock();
 }
 
-async function _markComplete(root, board) {
-    const taskRef = board.working_on?.task_ref;
-    if (!taskRef) return;
-    const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TASKS}`, "GET",
-        {op: "update", task_ref: taskRef, changes: {status: "done"}, ..._me()}, true);
-    if (!response?.result) {states.toast({message: response?.reason || trUI("Could not update the task.")}); return;}
-    states.toast({message: trUI`${taskRef} marked complete.`});
-    render(root);
+async function _markComplete(root, day, board, button) {
+    const task = board.working_on || board.last_task;
+    if (!task?.task_ref || task.status == "done" || button.disabled) return;
+    const taskRef = task.task_ref;
+    button.disabled = true;
+    button.textContent = trUI("Saving…");
+    button.setAttribute("aria-busy", "true");
+    let response;
+    try {
+        response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TASKS}`, "GET",
+            {op: "update", task_ref: taskRef, changes: {status: "done"}, ..._me()}, true);
+    } catch { /* A lost reply may still have committed. Reconcile with the board below. */ }
+    if (!day.isConnected) {
+        root.querySelector(".day-board")?.dispatchEvent(new Event("clockrefresh"));
+        return;
+    }
+    const confirmed = response?.result && response.task?.task_ref == taskRef && response.task.status == "done";
+    if (confirmed) {
+        button.textContent = trUI("Completed");
+        button.className = "btn db-completed";
+        button.removeAttribute("aria-busy");
+    }
+    // Keep the confirmed state visible while refreshing counts and the clock.
+    const fresh = await _load(root, day, true);
+    const current = fresh?.working_on || fresh?.last_task;
+    if (!fresh && !day.isConnected) return;
+    if (confirmed || (current?.task_ref == taskRef && current.status == "done")) {
+        states.toast({message: trUI`${taskRef} marked complete.`});
+    } else {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+        button.textContent = trUI("Mark complete");
+        states.toast({message: response?.reason || trUI("Could not update the task.")});
+    }
 }
 
 /** C1: the clock is bound to a task through the shared picker — one overlay,
  *  used by the Day board and the Tasks screen alike. */
-async function _switchTask(root) {
+async function _switchTask() {
     let response;
     try {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TASKS}`, "GET",
@@ -429,7 +498,7 @@ async function _switchTask(root) {
         {op: "switch", task_ref: taskRef, ..._me()}, true);
     if (!switched?.result) {states.toast({message: switched?.reason || trUI("Could not switch the clock.")}); return;}
     states.toast({message: trUI`Clock moved to ${taskRef}.`});
-    render(root);
+    await _refreshClock();
 }
 
 // ---------------------------------------------------------------------------

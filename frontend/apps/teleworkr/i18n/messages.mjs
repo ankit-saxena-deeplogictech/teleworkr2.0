@@ -1,5 +1,6 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Timer stopped": ["टाइमर बंद है","タイマー停止"],
     "Org Admin": ["संगठन व्यवस्थापक","組織管理者"],
     "Team Lead": ["टीम लीड","チームリーダー"],
     "Guest / Contractor": ["अतिथि / ठेकेदार","ゲスト / 契約スタッフ"],

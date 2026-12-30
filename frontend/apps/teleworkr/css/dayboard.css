@@ -11,6 +11,9 @@
     padding: 16px 18px; }
 
 .db-clockcard h3 { font-size: 17px; }
+.db-clockcard .btn.db-completed:disabled { color: var(--mint); background: var(--mint-w);
+    border-color: currentColor; opacity: 1; cursor: default; }
+.db-stopped { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--stroke); gap: 10px; }
 .db-clockcard.on-break { border-color: var(--dawn); background: var(--dawn-w); }
 
 .db-strip { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--t2);

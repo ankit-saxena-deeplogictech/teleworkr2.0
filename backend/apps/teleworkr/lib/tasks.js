@@ -182,7 +182,7 @@ exports.addSubtaskAsync = async function(request) {
  * rows name their blocker, its reason and how long it has blocked them, inline.
  *
  * @param {object} request {org_id, actor_person_id, filters {status, project,
- *      assignee_person_id, overdue, due_date, q}, page, page_size}
+ *      assignee_person_id, overdue, due_date, unfinished, q}, page, page_size}
  * @returns {object} {rows, total, page, page_size}
  */
 exports.listTasksAsync = async function(request) {
@@ -200,6 +200,7 @@ exports.listTasksAsync = async function(request) {
     if (filters.status) {where += " AND task.status=?"; params.push(filters.status);}
     if (filters.project) {where += " AND task.project=?"; params.push(filters.project);}
     if (filters.assignee_person_id) {where += " AND task.assignee_person_id=?"; params.push(filters.assignee_person_id);}
+    if (filters.unfinished) where += " AND task.status != 'done'";
     if (filters.overdue) {where += " AND task.due_date < ? AND task.status NOT IN ('done','blocked')"; params.push(await profiletime.dateAsync(request.org_id, request.actor_person_id));}
     if (filters.due_date) {where += " AND task.due_date=?"; params.push(filters.due_date);}
     if (filters.q) {where += " AND task.title LIKE ?"; params.push(`%${filters.q}%`);}

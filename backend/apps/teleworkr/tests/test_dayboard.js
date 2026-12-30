@@ -114,9 +114,19 @@ async function _testNowNext(w) {
     _check("working on names the bound task", running.working_on?.task_ref == task.task_ref);
     _check("and carries its title, not just its ref", running.working_on?.title == "Single-pager for APIBot");
 
+    const change = status => tasks.updateTaskAsync({org_id: w.org_id, actor_person_id: w.alice,
+        task_ref: task.task_ref, changes: {status}});
+    const refresh = () => dayboard.workAsync(w.org_id, w.alice, DAY);
+    _check("an active task has its persisted status", running.working_on.status == "to_do" && !running.last_task);
+    await change("done");
+    const finished = await refresh();
+    _check("completion changes the action without clocking the person out",
+        finished.working_on.status == "done" && finished.clock.running.task_ref == task.task_ref);
+
     await clock.startBreakAsync({org_id: w.org_id, person_id: w.alice, entry_date: DAY, at: t0 + 3600});
     const onBreak = await dayboard.boardAsync({org_id: w.org_id, person_id: w.alice, date: DAY});
     _check("a break is its own state, not running", onBreak.clock.state == "break");
+    _check("a paused completed task keeps its status", !onBreak.working_on && onBreak.last_task?.status == "done");
 
     await clock.endBreakAsync({org_id: w.org_id, person_id: w.alice, entry_date: DAY, at: t0 + 3900,
         resume_task_ref: task.task_ref});
@@ -124,6 +134,15 @@ async function _testNowNext(w) {
     const done = await dayboard.boardAsync({org_id: w.org_id, person_id: w.alice, date: DAY});
     _check("clocked out returns to not_clocked_in", done.clock.state == "not_clocked_in");
     _check("and the day's total survives the clock-out", done.clock.today_total_seconds > 0);
+    _check("reloading after clock-out keeps the completed task without a running timer",
+        !done.working_on && done.last_task?.task_ref == task.task_ref && done.last_task.status == "done");
+    await change("in_progress");
+    _check("reopening a task updates the stopped card", (await refresh()).last_task?.status == "in_progress");
+    await change("done");
+    _check("a task can also be completed after clock-out", (await refresh()).last_task?.status == "done");
+    await clock.clockInAsync({org_id: w.org_id, person_id: w.alice, entry_date: DAY, at: t0 + 4300});
+    await clock.clockOutAsync({org_id: w.org_id, person_id: w.alice, entry_date: DAY, at: t0 + 4400});
+    _check("a newer unbound timer cannot inherit the old completion", !(await refresh()).last_task);
 }
 
 async function _testDueToday(w) {
@@ -149,6 +168,7 @@ async function _testDueToday(w) {
     await tasks.updateTaskAsync({org_id: w.org_id, actor_person_id: w.dave, task_ref: t1.task_ref,
         changes: {status: "done"}});
     const afterDone = await dayboard.boardAsync({org_id: w.org_id, person_id: w.carol, date: DAY});
+    _check("the exact due count excludes completed tasks before paging", afterDone.due_today.count == 1);
     _check("a task marked done today drops out of the due-today rows",
         !afterDone.due_today.rows.some(row => row.task_ref == t1.task_ref));
 }
@@ -212,6 +232,9 @@ async function _testPresence(w) {
 
     await clock.clockInAsync({...bob, at: now-420, note: "Private note"});
     await clock.clockInAsync({...dave, at: now-360, task_ref: "TASK-99"});
+    const live = await dayboardapi.doService({...request, work: 1, person_id: w.dave});
+    _check("the optional working state is the caller's own clock without colleague details",
+        live.result && live.clock.state == "running" && !live.working_on && !/Private note|TASK-99/.test(JSON.stringify(live)));
     const {presence} = await dayboard.boardAsync({org_id: w.org_id, person_id: w.alice, date: DAY});
     _check("Around now uses live timers even for a different board date or an out-of-window worker",
         presence.online == 2 && presence.counts.working == 2 && presence.counts.not_clocked_in == 1 &&

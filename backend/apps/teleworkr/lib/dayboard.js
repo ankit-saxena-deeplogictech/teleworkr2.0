@@ -40,9 +40,9 @@ exports.boardAsync = async function(request) {
     const {org_id, person_id} = request;
     const day = request.date || await profiletime.dateAsync(org_id, person_id);
 
-    const [session, dueToday, brief_, presence, week] = await Promise.all([
+    const [work, dueToday, brief_, presence, week] = await Promise.all([
         // Keep the running session on the same ledger date as the clock API, even after a zone change.
-        clock.sessionAsync(org_id, person_id, request.date),
+        exports.workAsync(org_id, person_id, request.date),
         _dueTodayAsync(org_id, person_id, day),
         brief.briefAsync({org_id, person_id}),
         exports.presenceAsync(org_id, person_id),
@@ -51,8 +51,7 @@ exports.boardAsync = async function(request) {
 
     return {
         date: day,
-        clock: session,
-        working_on: await _workingOnAsync(org_id, person_id, session),
+        ...work,
         due_today: dueToday,
         // honest zero — no calendar-event entity exists yet (see module note)
         meetings: {count: 0, next: null, reason: "not_tracked"},
@@ -65,17 +64,31 @@ exports.boardAsync = async function(request) {
     };
 }
 
-/**
- * Names the task the timer is bound to, if any — the strip under the clock.
- * @returns The task summary, or null if nothing is running or it carries no task
- */
-async function _workingOnAsync(org_id, person_id, session) {
-    const taskRef = session.running?.task_ref;
-    if (!taskRef) return null;
+/** The last stopped timer stays identifiable for the rest of the clock day.
+ * A later unbound timer replaces it. Manual entries and superseded events do not.
+ * Always re-read the task through the caller's current visibility scope. */
+exports.workAsync = async function(org_id, person_id, date) {
+    const session = await clock.sessionAsync(org_id, person_id, date);
+    const result = {clock: session, working_on: null, last_task: null};
+    let taskRef = session.running?.task_ref;
+    if (!session.running && session.clocked_in_at) {
+        const events = time.currentEvents(await time.eventsForDayAsync(org_id, person_id, session.date));
+        let last;
+        for (const event of events) {
+            if (event.source != "timer" || !event.ended_at) continue;
+            if (!last || event.ended_at > last.ended_at ||
+                (event.ended_at == last.ended_at && event.started_at >= last.started_at)) last = event;
+        }
+        if (session.on_break && last?.ended_at != session.on_break.started_at) return result;
+        taskRef = last?.task_ref;
+    }
+    if (!taskRef) return result;
     try {
         const task = await tasks.taskSummaryAsync({org_id, actor_person_id: person_id, task_ref: taskRef});
-        if (!task) return null;
-        return {task_ref: task.task_ref, title: task.title, project: task.project,
+        if (!task) return result;
+        const summary = {task_ref: task.task_ref, title: task.title, status: task.status};
+        if (!session.running) result.last_task = summary;
+        else result.working_on = {...summary, project: task.project,
             due_date: task.due_date, assignee_person_id: task.assignee_person_id,
             estimate_minutes: task.estimate_minutes, logged_seconds: task.logged_seconds,
             session_seconds: session.running.elapsed_seconds};
@@ -83,9 +96,10 @@ async function _workingOnAsync(org_id, person_id, session) {
         // task.read may be denied or revoked mid-session; the clock keeps running
         // regardless (A8) and the strip degrades to naming the ref without detail.
         LOG.warn(`Could not resolve task ${taskRef} for the Day board strip: ${err}`);
-        return {task_ref: taskRef, title: null, degraded: true};
+        if (session.running) result.working_on = {task_ref: taskRef, title: null, degraded: true};
     }
-}
+    return result;
+};
 
 /**
  * Tasks assigned to this person due today, not yet done. Capped the way D1 caps —
@@ -93,11 +107,11 @@ async function _workingOnAsync(org_id, person_id, session) {
  */
 async function _dueTodayAsync(org_id, person_id, day) {
     const result = await tasks.listTasksAsync({org_id, actor_person_id: person_id,
-        filters: {assignee_person_id: person_id, due_date: day}, page_size: 6});
+        filters: {assignee_person_id: person_id, due_date: day, unfinished: true}, page_size: 6});
     const overdue = await tasks.listTasksAsync({org_id, actor_person_id: person_id,
         filters: {assignee_person_id: person_id, overdue: true}, page_size: 1});
     return {count: result.total, overdue_count: overdue.total,
-        rows: result.rows.filter(row => row.status != "done").map(row =>
+        rows: result.rows.map(row =>
             ({task_ref: row.task_ref, title: row.title, status: row.status, priority: row.priority}))};
 }
 

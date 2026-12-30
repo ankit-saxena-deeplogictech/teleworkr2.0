@@ -65,7 +65,7 @@ exports.briefAsync = async function(request) {
     const summary = {
         meetings: 0,     // honest zero until the calendar exists
         blocked_tasks: mine.filter(task => task.status == "blocked").length,
-        due_today: mine.filter(task => task.due_date == today).length,
+        due_today: mine.filter(task => task.due_date == today && task.status != "done").length,
         overdue: mine.filter(task => task.due_date && task.due_date < today &&
             task.status != "done" && task.status != "blocked").length};
 

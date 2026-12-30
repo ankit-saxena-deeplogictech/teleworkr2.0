@@ -558,11 +558,14 @@ function _renderBanners() {
 // the clock — persistent, and it states what it is bound to
 // ---------------------------------------------------------------------------
 
+let clockRequest = 0;
 async function _refreshClock() {
+    const request = ++clockRequest;
     let response; try {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CLOCK}`, "GET", {op: "status", ..._me()}, true);
     } catch (err) {response = null;}
 
+    if (request != clockRequest) return;
     document.querySelector("#surface .page:is(.tm, .day-board)")?.dispatchEvent(new Event("clockrefresh"));
     if (!response || !response.result) {   // the header degrades, the page does not
         document.querySelector("#clock").classList.add("idle");
@@ -1007,6 +1010,7 @@ function _showShortcutSheet() {
 
 /** Stops the timers, so a signed-out shell does not keep polling. */
 function stopShell() {
+    ++clockRequest;
     stopCall();
     stopJoinRequest();
     watchMeetings(null);
@@ -1022,6 +1026,6 @@ function stopShell() {
     clockTimer = pollTimer = notifTimer = null;
 }
 
-export const shell = {initShell, refreshProjection, applyProfile, setSurface, stopShell, toggleClock, refreshChatBadge: _refreshChatBadge,
+export const shell = {initShell, refreshProjection, applyProfile, setSurface, stopShell, toggleClock, refreshClock: _refreshClock, refreshChatBadge: _refreshChatBadge,
     a11yPrefs: _a11yPrefs, setA11yPrefs,
     get projection() {return projection;}};
