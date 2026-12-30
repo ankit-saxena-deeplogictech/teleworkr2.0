@@ -1,0 +1,66 @@
+/*
+ * Digital Gratitude — uses existing tokens.css / shell.css primitives.
+ * (C) 2026 TekMonks. All rights reserved.
+ * License: See the enclosed LICENSE file.
+ */
+
+.gr { display: flex; flex-direction: column; gap: 14px; }
+.gr .btn:disabled { opacity: .45; cursor: not-allowed; }
+.gr .btn:disabled:hover { background: var(--panel); }
+.gr .btn.pri:disabled:hover { background: var(--brand); }
+.gr .btn.danger:disabled:hover { background: var(--ember); }
+.gr-note { background: var(--raise); border-radius: var(--r-md); padding: 11px 13px; font-size: 12.5px; color: var(--t2); }
+.gr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.gr-stack { display: flex; flex-direction: column; gap: 11px; }
+
+.gr-card { background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-lg);
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 9px; box-shadow: var(--sheen); }
+.gr-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.gr-card-head .push { margin-left: auto; }
+.gr-recipient { font-family: var(--f-display); font-size: 15px; font-weight: 600; color: var(--t1); }
+.gr-message { font-size: 13.5px; line-height: 1.5; color: var(--t1); white-space: pre-wrap; word-break: break-word; margin: 0; }
+.gr-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--t3); }
+
+.gr-badge { font-family: var(--f-data); font-size: 9.5px; letter-spacing: .07em; text-transform: uppercase;
+    padding: 3px 8px; border-radius: var(--r-xs); }
+.gr-b-anon { color: var(--plum); background: var(--plum-w); }
+.gr-b-public { color: var(--iris); background: var(--iris-w); }
+.gr-b-submitted { color: var(--iris); background: var(--iris-w); }
+.gr-b-approved { color: var(--mint); background: var(--mint-w); }
+.gr-b-held { color: var(--dawn); background: var(--dawn-w); }
+.gr-b-rejected { color: var(--ember); background: var(--ember-w); }
+.gr-b-published { color: var(--mint); background: var(--mint-w); }
+.gr-b-open { color: var(--mint); background: var(--mint-w); }
+.gr-b-scheduled { color: var(--dawn); background: var(--dawn-w); }
+.gr-b-expired { color: var(--ember); background: var(--ember-w); }
+.gr-b-closed { color: var(--t3); background: var(--raise); }
+
+.gr-form { background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-lg);
+    padding: 16px; display: flex; flex-direction: column; gap: 12px; max-width: 680px; }
+.gr-field { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--t2); }
+.gr-radio-row { display: flex; flex-direction: column; gap: 7px; }
+.gr-radio { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; background: var(--raise);
+    border: 1px solid var(--stroke); border-radius: var(--r-md); cursor: pointer; font-size: 13px; color: var(--t1); }
+.gr-radio input { margin-top: 2px; }
+.gr-counter { font-family: var(--f-data); font-size: 11px; color: var(--t3); text-align: right; }
+
+.gr-window { background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-lg);
+    padding: 15px 16px; display: flex; flex-direction: column; gap: 10px; }
+.gr-window.is-open { border-color: var(--mint); }
+.gr-filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.gr-filter { background: var(--raise); border: 1px solid var(--stroke); border-radius: 999px;
+    padding: 5px 11px; font-size: 12px; color: var(--t2); cursor: pointer; }
+.gr-filter.on { background: var(--brand-w); border-color: var(--brand); color: var(--t1); }
+
+.gr-pubbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 11px 14px;
+    background: var(--raise); border: 1px solid var(--stroke); border-radius: var(--r-md); }
+.gr-pubbar .push { margin-left: auto; }
+.gr-select-all { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--t1); cursor: pointer; font-weight: 500; }
+.gr-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.gr-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.gr-table th, .gr-table td { text-align: left; padding: 7px 9px; border-bottom: 1px solid var(--stroke); }
+.gr-table th { font-family: var(--f-data); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--t3); }
+.gr-select { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--t1); cursor: pointer;
+    padding: 3px 8px; background: var(--raise); border: 1px solid var(--stroke); border-radius: var(--r-xs); }
+.gr-select input { cursor: pointer; margin: 0; }
+.gr-empty-wrap { margin-top: 4px; }

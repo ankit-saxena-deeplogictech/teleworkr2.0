@@ -226,7 +226,13 @@ const REGISTER = Object.freeze({
     survey_invitation: {shape: SHAPES.EDGE, erasure: ERASURE.ERASE, keep: "13m", anchor: ANCHORS.OCCURRED,
         note: "That you were asked, and whether you responded — never what you answered. Not written at all in anonymous mode."},
     survey_response_event: {shape: SHAPES.APPEND_ONLY, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
-        note: "Already anonymous in confidential and anonymous modes — the point, and it means an erasure request cannot damage a result. Attributed responses carry person_id by design."}
+        note: "Already anonymous in confidential and anonymous modes — the point, and it means an erasure request cannot damage a result. Attributed responses carry person_id by design."},
+
+    // --- digital gratitude ---
+    gratitude_submission: {shape: SHAPES.MUTABLE, erasure: ERASURE.PSEUDONYMISE, keep: "7y", anchor: ANCHORS.OCCURRED,
+        note: "Published appreciations survive erasure as pseudonymised records because clearing the person row removes PII. Anonymous sender_person_id stays hidden from both public and HR projections."},
+    gratitude_publication_window: {shape: SHAPES.MUTABLE, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
+        note: "Publication window schedule and history metadata; carries no personal message content."}
 });
 
 /**

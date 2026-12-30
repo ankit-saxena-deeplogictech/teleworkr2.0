@@ -24,6 +24,7 @@ import {alertMeetings, watchMeetings, wireMeetingAlerts} from "./meetingalerts.m
 import {render as renderDayBoard} from "./screens/dayboard.mjs";
 import {render as renderTraining} from "./screens/training.mjs";
 import {render as renderSurveys} from "./screens/surveys.mjs";
+import {render as renderGratitude} from "./screens/gratitude.mjs";
 import {render as renderTasks} from "./screens/tasks.mjs";
 import {render as renderTimesheet} from "./screens/timesheet.mjs";
 import {render as renderTeam} from "./screens/team.mjs";
@@ -64,7 +65,9 @@ const API_SHELL = "shell", API_CLOCK = "clock", API_NOTIF = "notifications", API
  * one line here, not a branch in setSurface.
  */
 const SCREENS = {day: renderDayBoard, training: renderTraining, trainingtrack: renderTraining,
-    surveys: renderSurveys, surveybuild: renderSurveys, tasks: renderTasks, timesheet: renderTimesheet,
+    surveys: renderSurveys, surveybuild: renderSurveys,
+    gratitude: renderGratitude, gratitudemanage: renderGratitude,
+    tasks: renderTasks, timesheet: renderTimesheet,
     team: renderTeam, calendar: renderCalendar, leave: renderLeave, policy: renderPolicy, runs: renderRuns,
     people: renderPeople,
     me: renderDisclosure, recruitment: renderRecruitment, wellbeing: renderWellbeing, wiki: renderWiki,

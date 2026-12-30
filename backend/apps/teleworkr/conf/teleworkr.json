@@ -1,5 +1,5 @@
 {
-"tkmlogin_api": "https://login.tekmonks.com:8443/apps/loginapp/validatejwt",
+"tkmlogin_api": "http://127.0.0.1:9091/apps/loginapp/validatejwt",
 "crypt_key": "__CHANGE_ME_TELEWORKR_CRYPT_KEY__",
 "debug_mode": true,
 "multithreaded": false,

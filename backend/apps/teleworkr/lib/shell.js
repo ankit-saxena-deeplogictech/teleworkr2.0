@@ -173,6 +173,12 @@ const SURFACES = Object.freeze({
     wiki: {console: "Wiki", label: "Wiki", screen: "N1", order: 170, classification: CLASS.SHARED,
         capability: "wiki.read"},
 
+    // Digital Gratitude: its own console grouping both the employee view
+    // (published board, submit, own submissions) and HR/Admin management.
+    gratitude: {console: "Gratitude", label: "Digital Gratitude", screen: "G2", order: 171, classification: CLASS.SHARED},
+    gratitudemanage: {console: "Gratitude", label: "Gratitude management", screen: "G3", order: 172, classification: CLASS.EXCLUSIVE,
+        capability: "gratitude.manage"},
+
     // Settings (I1): notification volume, profile, and the one real Clock &
     // timer preference — all the caller's own, so no capability, same as
     // E4/E5's own "your own stuff needs no capability" reasoning.

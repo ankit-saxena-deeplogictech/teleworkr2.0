@@ -142,6 +142,10 @@ const CATALOGUE = Object.freeze({
     // surveys (Q) — publishing is the event that fixes the anonymity mode
     "survey.publish": {label: "Publish surveys and their results", scopes: [SCOPES.ORG], always_audited: true},
 
+    // digital gratitude — review, publication window management, and publishing
+    "gratitude.manage": {label: "Review submitted gratitude, manage publication windows, and publish gratitude",
+        scopes: [SCOPES.ORG], always_audited: true},
+
     // recruitment (K) — one engine decides legal transitions; screens render what
     // it returns. requisition.approve and candidate.read predate this catalogue
     // section but were never granted to a role until now.
@@ -232,6 +236,7 @@ const BUILTIN_ROLES = Object.freeze({
         ["data.manage_requests", SCOPES.ORG], ["data.erase", SCOPES.ORG],
         ["training.publish", SCOPES.ORG], ["training.assign", SCOPES.ORG], ["training.track", SCOPES.ORG],
         ["survey.publish", SCOPES.ORG],
+        ["gratitude.manage", SCOPES.ORG],
         ["workflow.publish", SCOPES.ORG], ["requisition.approve", SCOPES.ORG], ["requisition.create", SCOPES.ORG],
         ["stage_transition.record", SCOPES.ORG], ["scorecard.submit", SCOPES.ORG], ["panel.schedule", SCOPES.ORG],
         ["candidate_portal.manage", SCOPES.ORG],
@@ -252,6 +257,7 @@ const BUILTIN_ROLES = Object.freeze({
         ["task.create", SCOPES.ORG], ["task.read", SCOPES.ORG], ["task.edit", SCOPES.ORG], ["task.assign", SCOPES.ORG], ["task.delete", SCOPES.ORG],
         ["people.import", SCOPES.ORG], ["leave.approve", SCOPES.ORG], ["leave_run.operate", SCOPES.ORG],
         ["training.publish", SCOPES.ORG], ["training.assign", SCOPES.ORG], ["survey.publish", SCOPES.ORG],
+        ["gratitude.manage", SCOPES.ORG],
         ["workflow.publish", SCOPES.ORG], ["requisition.approve", SCOPES.ORG], ["requisition.create", SCOPES.ORG],
         ["candidate.read", SCOPES.ORG], ["stage_transition.record", SCOPES.ORG], ["scorecard.submit", SCOPES.ORG],
         ["panel.schedule", SCOPES.ORG], ["candidate_portal.manage", SCOPES.ORG], ["offer.approve", SCOPES.ORG],

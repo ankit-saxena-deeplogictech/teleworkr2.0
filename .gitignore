@@ -15,3 +15,7 @@ backend/apps/teleworkr/tests/assets/generated
 node_modules
 frontend/apps/teleworkr/webbundle
 frontend/apps/teleworkr/views/custom/**/*
+
+DIGITAL_GRATITUDE_GUIDE.md
+Guide.md
+progress.md

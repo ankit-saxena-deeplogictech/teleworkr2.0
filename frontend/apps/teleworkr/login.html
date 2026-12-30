@@ -112,7 +112,7 @@ div.langbox {
 	const API_KEY = (BASE.API_KEYS && BASE.API_KEYS["*"]) || RAW_CONSTANTS.API_KEYS["*"] || "";
 	const OTK_API = `${BASE.API_PATH || RAW_CONSTANTS.API_PATH}/login?op=getotk&x-api-key=${encodeURIComponent(API_KEY)}`;
 	const REDIRECT = "{{#_org_monkshu_makeLink}}{{{APP_CONSTANTS.LOGINRESULT_HTML}}}{{/_org_monkshu_makeLink}}";
-	const UNIFIED = (BASE.TKMLOGINAPP_URL) || "https://login.tekmonks.com";
+	const UNIFIED = "http://127.0.0.1:8081" || "https://login.tekmonks.com";
 
 	document.getElementById("lgbox").addEventListener("click", _ =>
 		tkmlogin.login("Teleworkr", REDIRECT, OTK_API, "#4fb3eddb", UNIFIED));

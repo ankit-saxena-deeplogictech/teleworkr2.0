@@ -1,4 +1,4 @@
 {
-    "tkmlogin_api": "https://login.tekmonks.com:8443/apps/loginapp/validatejwt",
+    "tkmlogin_api": "https://127.0.0.1:9091/apps/loginapp/validatejwt",
     "db_server_host": "sqlite://{{{hostname}}}"
 }
