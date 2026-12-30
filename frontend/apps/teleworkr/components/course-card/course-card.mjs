@@ -14,6 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../../js/timezone.mjs";
 import {trUI, englishSuffix, statusLabel} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 import {locale} from "../../js/locale.mjs";
@@ -29,7 +30,7 @@ function card(row) {
     const due = row.effective_due || row.due_date;
     const logged = row.logged_seconds && row.logged_seconds < 60 ? row.logged_seconds + " " + (row.logged_seconds == 1 ? trUI("second") : trUI("seconds")) :
         locale.formatDuration(row.logged_seconds || 0);
-    const overdue = row.state != "passed" && due && due < new Date().toISOString().substring(0, 10);
+    const overdue = row.state != "passed" && due && due < localDate();
     return `<div class="cc-card ${overdue ? "overdue" : ""}" data-cc="row">
         <div class="cc-top">
             <span class="cc-kind">${_esc(statusLabel(row.kind || "required"))}</span>

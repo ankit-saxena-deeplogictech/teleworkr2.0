@@ -2,6 +2,7 @@
  * People & import — review a batch before committing any eligible rows.
  * (C) 2026 TekMonks. All rights reserved.
  */
+import {userZone} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {states} from "../states.mjs";
 
@@ -129,7 +130,7 @@ export async function render(root, call, draft, invite, changed) {
         if (!pushes.length) {area.textContent = trUI("No directory submissions waiting."); return;}
         area.innerHTML = `<label>${trUI("Pending batch")} <select class="inp" aria-required="true">${pushes.map(p =>
             `<option value="${esc(p.push_id)}" ${draft.push_id == p.push_id ? "selected" : ""}>
-                ${trUI`${new Date(p.submitted_at*1000).toLocaleString(uiLanguage)} · ${p.row_count} rows · ${esc(p.push_id.slice(0,8))}`}</option>`).join("")}
+                ${trUI`${new Date(p.submitted_at*1000).toLocaleString(uiLanguage, {timeZone: userZone()})} · ${p.row_count} rows · ${esc(p.push_id.slice(0,8))}`}</option>`).join("")}
             </select></label><button type="button" class="btn sm" data-discard>${trUI("Discard")}</button>`;
         area.querySelector("select").onchange = e => {invalidate(); draft.push_id = e.target.value;};
         find("[data-discard]").onclick = () => run(async () => {

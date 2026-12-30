@@ -46,6 +46,7 @@ function _assertISODate(date, label="date") {
 }
 
 function _assertTimezone(timezone) {
+    if (typeof timezone != "string" || !timezone.trim()) throw new Error("Choose a valid time zone.");
     try {new Intl.DateTimeFormat("en-US", {timeZone: timezone}).format(0); return timezone;}
     catch (err) {throw new Error(`${timezone} is not an IANA timezone.`);}
 }
@@ -111,13 +112,18 @@ function _weekdayOf(dateISO) {
  * same call with a valid_from inside the travel period.
  *
  * @param {object} window {org_id, person_id, timezone, start_minute, end_minute,
- *      days, valid_from, note, recorded_by}
+ *      days, valid_from, note, recorded_by, home_timezone?}
  * @returns The recorded period
  * @throws If the values cannot describe a window, or the start is behind the open one
  */
 exports.setWindowAsync = async function(window) {
     const row = _prepareWindow(window, KINDS.DECLARED, window.note);
     return await dblayer.runInTransactionAsync(async exec => {
+        // First-run confirmation saves both preferences atomically. Ordinary
+        // schedule edits and travel never implicitly change the home zone.
+        if (window.home_timezone !== undefined)
+            await exec.runCmd("UPDATE person SET home_timezone=? WHERE person_id=?",
+                [_assertTimezone(window.home_timezone), row.person_id]);
         let open = await exports.getOpenWindowAsync(window.org_id, window.person_id, exec);
         if (open && open.valid_from > row.valid_from) {
             // Ending a trip early: the new date falls inside the travel the open

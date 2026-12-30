@@ -6,39 +6,9 @@
 import {trUI} from "./messages.mjs";
 import {states} from "./states.mjs";
 
-const formats = new Map();
-export function safeZone(zone) {
-    if (!zone) return "";
-    try {
-        if (!formats.has(zone)) formats.set(zone, new Intl.DateTimeFormat("en-GB", {
-            timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
-            hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset"
-        }));
-        return zone;
-    } catch {return "";}
-}
-export const localZone = () => safeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) || "UTC";
-
-export function localTime(epoch, zone) {
-    const formatter = formats.get(safeZone(zone) || safeZone("UTC"));
-    const p = Object.fromEntries(formatter.formatToParts(epoch*1000).map(part => [part.type, part.value]));
-    return {date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`, offset: p.timeZoneName};
-}
-
-// Resolve manual input with the offset at the requested instant, not at noon.
-// A missing or repeated wall time requires an explicit slot instead of guessing.
-export function slotEpoch(date, time, zone) {
-    const wall = Date.parse(`${date}T${time}:00Z`)/1000;
-    if (!Number.isFinite(wall) || !safeZone(zone)) return null;
-    const candidates = new Set();
-    for (const probe of [wall - 86400, wall + 86400]) {
-        const local = localTime(probe, zone);
-        const instant = wall - (Date.parse(`${local.date}T${local.time}:00Z`)/1000 - probe);
-        const check = localTime(instant, zone);
-        if (check.date == date && check.time == time) candidates.add(instant);
-    }
-    return candidates.size == 1 ? [...candidates][0] : null;
-}
+import {localTime, userZone} from "./timezone.mjs";
+export {localTime, safeZone, localEpoch as slotEpoch} from "./timezone.mjs";
+export const localZone = userZone;
 
 export function slotText(slot, zone) {
     const start = localTime(slot.scheduled_start, zone), end = localTime(slot.scheduled_end, zone);

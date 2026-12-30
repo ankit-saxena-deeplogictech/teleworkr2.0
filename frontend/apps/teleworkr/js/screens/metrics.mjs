@@ -9,6 +9,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -21,7 +22,7 @@ const _isoDaysAgo = (isoDate, days) => {
     const d = new Date(`${isoDate}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - days);
     return d.toISOString().substring(0, 10);
 }
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 const _pct = rate => rate == null ? "—" : `${Math.round(rate*1000)/10}%`;
 const _secs = seconds => seconds == null ? "—" :
     seconds < 3600 ? `${Math.round(seconds/60)}m` : `${Math.round(seconds/3600*10)/10}h`;

@@ -31,6 +31,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
@@ -49,22 +50,34 @@ const _startOf = date => Math.floor(new Date(`${date}T00:00:00Z`).getTime()/1000
 const _addDays = (date, days) => _dateOf(_startOf(date) + days*DAY_SECONDS);
 
 /** @returns {object} {from, to} ISO dates, validated, defaulted to the last 14 days, capped at 92 days */
-function _range(from, to) {
-    const end = to || _dateOf(_now());
+function _range(from, to, timeZone) {
+    const formatter = new Intl.DateTimeFormat("en-CA", {timeZone, year: "numeric", month: "2-digit", day: "2-digit"});
+    const dateOf = epoch => formatter.format(epoch*1000);
+    const end = to || dateOf(_now());
     const start = from || _addDays(end, -(DEFAULT_DAYS - 1));
     for (const [label, value] of [["from", start], ["to", end]]) if (!ISO_DATE.test(value))
         throw new Error(`${label} must be an ISO date (YYYY-MM-DD), got ${JSON.stringify(value)}.`);
     if (start > end) throw new Error("from is after to.");
     if ((_startOf(end) - _startOf(start))/DAY_SECONDS + 1 > MAX_DAYS) throw new Error(
         `A range may span at most ${MAX_DAYS} days.`);
-    return {from: start, to: end, fromEpoch: _startOf(start), toEpoch: _startOf(end) + DAY_SECONDS};
+    // Session and launch timestamps are UTC instants. Keep ledger dates as recorded.
+    const midnight = date => {
+        let lo = _startOf(date) - DAY_SECONDS, hi = lo + 2*DAY_SECONDS;
+        while (lo < hi) {
+            const mid = Math.floor((lo+hi)/2);
+            if (dateOf(mid) < date) lo = mid+1;
+            else hi = mid;
+        }
+        return lo;
+    };
+    return {from: start, to: end, fromEpoch: midnight(start), toEpoch: midnight(_addDays(end, 1)), dateOf};
 }
 
 /** The permission gate, then the reads, then the audit entry — in that order. */
 async function _readAsync(request, view, subject_person_id, compute) {
     const {org_id, actor_person_id} = request;
     await permissions.requireAsync({org_id, actor_person_id, capability: CAPABILITY});
-    const range = _range(request.from, request.to);
+    const range = _range(request.from, request.to, await profiletime.zoneAsync(org_id, actor_person_id));
     const result = await compute(range);
     await audit.performAsync({org_id, actor_person_id, capability: CAPABILITY,
         audit: {action: "activity.viewed", object_type: "activity", subject_person_id: subject_person_id || null,
@@ -126,12 +139,12 @@ exports.personDaysAsync = async function(request) {
             timesheet_status: null});
 
         for (const row of sessionRows) {
-            const d = day(_dateOf(row.signed_in_at));
+            const d = day(range.dateOf(row.signed_in_at));
             d.sign_ins++; d.devices.add(row.device_label);
             if ((row.signals ? JSON.parse(row.signals) : []).length >= 2) d.flagged_sign_ins++;
         }
         for (const row of launchRows) {
-            const d = day(_dateOf(row.occurred_at));
+            const d = day(range.dateOf(row.occurred_at));
             d.app_launches[row.name] = (d.app_launches[row.name] || 0) + 1;
         }
         const now = _now();
@@ -177,7 +190,7 @@ exports.appLogAsync = async function(request) {
 
         const byKey = {};
         for (const row of rows) {
-            const date = _dateOf(row.occurred_at), key = `${row.app_id}|${date}`;
+            const date = range.dateOf(row.occurred_at), key = `${row.app_id}|${date}`;
             const entry = byKey[key] || (byKey[key] = {app_id: row.app_id, name: row.name, date, launches: 0, users: new Set()});
             entry.launches++; entry.users.add(row.person_id);
         }

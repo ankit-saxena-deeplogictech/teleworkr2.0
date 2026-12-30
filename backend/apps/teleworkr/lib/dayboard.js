@@ -17,6 +17,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const clock = require(`${TELEWORKR_CONSTANTS.LIBDIR}/clock.js`);
 const tasks = require(`${TELEWORKR_CONSTANTS.LIBDIR}/tasks.js`);
@@ -37,10 +38,11 @@ const _today = _ => new Date().toISOString().substring(0, 10);
  */
 exports.boardAsync = async function(request) {
     const {org_id, person_id} = request;
-    const day = request.date || _today();
+    const day = request.date || await profiletime.dateAsync(org_id, person_id);
 
     const [session, dueToday, brief_, presence, week] = await Promise.all([
-        clock.sessionAsync(org_id, person_id, day),
+        // Keep the running session on the same ledger date as the clock API, even after a zone change.
+        clock.sessionAsync(org_id, person_id, request.date),
         _dueTodayAsync(org_id, person_id, day),
         brief.briefAsync({org_id, person_id}),
         exports.presenceAsync(org_id, person_id),
@@ -128,7 +130,8 @@ function _needsYouFrom(assembled) {
 exports.presenceAsync = async function(org_id, person_id) {
     const today = _today();
     const roster = (await spine.rosterAsOfAsync(org_id, today)).filter(row => row.person_id != person_id);
-    const states = await calendar.teamPresenceAsync(org_id, person_id, roster.map(row => row.person_id), today);
+    const states = await calendar.teamPresenceAsync(org_id, person_id, roster.map(row => row.person_id),
+        await profiletime.dateAsync(org_id, person_id));
     const counts = {working: 0, break: 0, not_clocked_in: 0, offline: 0};
     const sample = [];
     const now = Math.floor(Date.now()/1000);

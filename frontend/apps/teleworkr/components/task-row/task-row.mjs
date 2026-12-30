@@ -11,6 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../../js/timezone.mjs";
 import {trUI} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
@@ -27,7 +28,7 @@ const STATUS_LABELS = {to_do: trUI("To do"), in_progress: trUI("In progress"), i
  */
 function render(row, context={}) {
     const logged = context.loggedSeconds?.[row.task_ref] || 0;
-    const overdue = row.due_date && row.due_date < new Date().toISOString().substring(0, 10) &&
+    const overdue = row.due_date && row.due_date < localDate() &&
         !["done", "blocked"].includes(row.status);
     return `<div class="tk-row" data-task="${_esc(row.task_ref)}">
         <span class="tk-status s-${_esc(row.status)}"></span>

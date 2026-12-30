@@ -11,6 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI, englishSuffix} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -20,7 +21,7 @@ import {states} from "../states.mjs";
 const API = "workload";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 const _addDays = (iso, days) => {
     const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days);
     return d.toISOString().substring(0, 10);

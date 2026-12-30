@@ -32,15 +32,15 @@
 .tm-solo { background: var(--iris); }
 .tm-part { background: repeating-linear-gradient(120deg, var(--iris) 0 4px, var(--iris-w) 4px 7px); }
 .tm-full { background: var(--mint); }
-.tm-axis { margin-left: var(--names); display: flex; justify-content: space-between; }
-.tm-axis span { width: 0; display: flex; justify-content: center; }
+.tm-axis { margin-left: var(--names); position: relative; height: 1.4em; }
+.tm-axis span { position: absolute; transform: translateX(-50%); }
 .tm-lanes { position: relative; }
 .tm-lane { display: grid; grid-template-columns: var(--names) 1fr; align-items: center;
     border-top: 1px solid var(--stroke); padding: 6px 0; }
 .tm-lane > div:first-child { overflow-wrap: anywhere; padding-right: 14px; }
 .tm-all { border-top: 2px solid var(--stroke-2); }
 .tm-track { height: 18px; border-radius: 4px; position: relative;
-    background: linear-gradient(to right, var(--stroke-2) 1px, transparent 1px) 0 0 / 12.5% 100% var(--raise); }
+    background: linear-gradient(to right, var(--stroke-2) 1px, transparent 1px) 0 0 / var(--tm-step) 100% var(--raise); }
 .tm-band { position: absolute; inset-block: 2px; min-width: 1px; }
 .tm-before, .tm-after { position: absolute; top: 0; font-size: 18px; line-height: 16px; }
 .tm-before { right: 100%; margin-right: 3px; }

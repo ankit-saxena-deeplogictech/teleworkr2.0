@@ -6,6 +6,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate} from "../timezone.mjs";
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -18,10 +19,7 @@ const TABS = [["balances", trUI("Balances")], ["requests", trUI("Requests")], ["
 const {esc} = states;
 const _days = n => trUI`${Number(n).toLocaleString(uiLanguage)} day${englishSuffix(n)}`;
 const _date = iso => new Date(iso + "T00:00:00Z").toLocaleDateString(uiLanguage, {timeZone: "UTC", dateStyle: "medium"});
-const _today = () => {
-    const now = new Date();
-    return new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0, 10);
-};
+const _today = () => localDate();
 
 // Each visit owns its form draft. History and the team calendar do not depend
 // on whether a policy covers the person today.
@@ -143,7 +141,7 @@ function _renderRequests(view, show, requests) {
     view.innerHTML = requests.length ? requests.map(row => {
         const dates = row.from_date == row.to_date ? _date(row.from_date) : `${_date(row.from_date)} – ${_date(row.to_date)}`;
         const status = STATUS[row.status] || row.status;
-        const when = row.decided_at ? new Date(row.decided_at*1000).toLocaleDateString(uiLanguage, {dateStyle: "medium"}) : "";
+        const when = row.decided_at ? new Date(row.decided_at*1000).toLocaleDateString(uiLanguage, {timeZone: userZone(), dateStyle: "medium"}) : "";
         const by = row.decided_by_name && row.status != "cancelled" ? trUI` by ${row.decided_by_name}` : "";
         return `<div class="lv-card">
             <div class="lv-card-top">

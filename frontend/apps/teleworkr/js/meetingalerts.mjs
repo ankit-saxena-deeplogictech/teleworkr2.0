@@ -4,6 +4,7 @@ import {apimanager} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "./states.mjs";
 import {meetingAlert} from "../push/meeting.mjs";
+import {userZone} from "./timezone.mjs";
 
 const DEVICE = "teleworkr.meetingAlerts";
 const scope = () => APP_CONSTANTS.APP_PATH + "/push/";
@@ -109,7 +110,7 @@ export async function alertMeetings(feed) {
     for (const row of [...feed.notifications].reverse()) {
         if (row.status != "delivered" || row.raised_at < started || !(row.unread ?? row.raised_at > feed.read_until) ||
             seen.has(row.notification_id)) continue;
-        const alert = meetingAlert(row);
+        const alert = meetingAlert(row, userZone());
         if (!alert || alert.expired) continue;
         seen.add(row.notification_id);
         if (seen.size > 200) seen.delete(seen.values().next().value);

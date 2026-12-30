@@ -16,6 +16,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate, userZone} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -396,7 +397,7 @@ function _timeLog(entries) {
     return current.map(entry => `<div class="row sm">
         <span class="mono">${_hms(entry.duration_seconds ?? 0)}</span>
         <span class="grow t2">${states.esc(statusLabel(entry.source))}${entry.note ? " · " + states.esc(entry.note) : ""}${entry.category ? ` · ${states.esc(entry.category)}` : ""}</span>
-        <span class="t3 xs">${states.esc(entry.entry_date)} ${entry.started_at ? new Date(entry.started_at*1000).toLocaleString(uiLanguage, {hour:"2-digit", minute:"2-digit"}) : ""}</span>
+        <span class="t3 xs">${states.esc(entry.started_at ? localDate(entry.started_at) : entry.entry_date)} ${entry.started_at ? new Date(entry.started_at*1000).toLocaleString(uiLanguage, {timeZone: userZone(), hour:"2-digit", minute:"2-digit"}) : ""}</span>
     </div>`).join("");
 }
 

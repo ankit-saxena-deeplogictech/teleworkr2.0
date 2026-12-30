@@ -17,6 +17,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {clientEventId} from "../clientevent.mjs";
@@ -38,8 +39,7 @@ let state = null;
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root, item) {
     const log = item?.type == "command" && item.action == "log" ? item : null;
-    const now = new Date();
-    const date = log?.date || new Date(now.getTime() - (log ? now.getTimezoneOffset()*60000 : 0)).toISOString().slice(0, 10);
+    const date = log?.date || localDate();
     state = {root, weekStart: _mondayOf(date), editing: null};
     await _view(log && {...log, date});
 }
@@ -314,6 +314,6 @@ const _weekLabel = weekStart => {
 };
 
 const _dateRange = weekStart => {
-    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {day: "numeric", month: "short"});
+    const fmt = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage, {timeZone: "UTC", day: "numeric", month: "short"});
     return `${fmt(weekStart)} – ${fmt(_dateFor(weekStart, 6))}`;
 };

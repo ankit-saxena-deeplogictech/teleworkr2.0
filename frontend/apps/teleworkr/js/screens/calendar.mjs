@@ -16,7 +16,8 @@ import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
-import {wireMeetingPlan} from "./meetingplan.mjs";
+import {localDate, localClock, localEpoch, shiftDate as _dateFor, userZone} from "../timezone.mjs";
+import {wireMeetingPlan, meetingStart, selectMeetingStart} from "./meetingplan.mjs";
 
 const API = "calendar", API_MEETINGS = "meetings";
 const MEETING_POLL_MS = 15000;
@@ -25,24 +26,21 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
 
 let state = null;
 
-const _localDate = d => new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0, 10);
-
 export async function render(root, item) {
     const {shell} = await import("../shell.mjs");
     const focus = item?.type == "command" && item.action == "focus" ? item : null;
-    const today = _localDate(new Date());
+    const today = localDate();
     const meeting = item?.type == "meeting" ? item : null;
     const slot = item?.type == "overlap" ? item : meeting;
     state = {root, view: focus || slot ? "day" : "week", meetingId: meeting?.id,
-        selected: slot ? _localDate(new Date(slot.starts_at*1000)) : focus ? focus.date || _dateFor(today, 1) : today,
+        selected: slot ? localDate(slot.starts_at) : focus ? focus.date || _dateFor(today, 1) : today,
         canRead: shell.projection.capabilities.includes("task.read"),
         canJoin: shell.projection.capabilities.includes("telemeet.join")};
     await _view(focus);
     if (slot?.type == "overlap" && state.root == root && root.querySelector("#meet-title")) {
-        const panel = root.querySelector("#cal-day"), start = new Date(slot.starts_at*1000);
-        const time = [start.getHours(), start.getMinutes()].map(n => String(n).padStart(2,"0")).join(":");
+        const panel = root.querySelector("#cal-day");
         _applyDraft(panel, {...slot, title: "", recurring: false});
-        panel.querySelector("#meet-start").value = time;
+        selectMeetingStart(panel.querySelector("#meet-start"), slot.starts_at);
         panel.querySelector("#meet-start").dispatchEvent(new Event("change"));
         panel.querySelector("#meet-title").focus();
     }
@@ -82,7 +80,7 @@ async function _view(focus) {
         <div class="cal-head">
             <button class="btn sm" data-cal="prev" aria-label="${trUI`Previous ${statusLabel(view)}`}">‹</button>
             <div class="grow cal-week">
-                <div class="up t3">${states.esc(label)}</div>
+                <div class="up t3">${states.esc(label)} · ${states.esc(userZone())}</div>
                 ${view == "week" ? `<div class="sm t2">${_dateRange(from_date)} · ${target ?
                     trUI("Target") + " " + locale.formatDuration(target.target_seconds) : trUI("target unavailable")}</div>` : ""}
             </div>
@@ -99,7 +97,7 @@ async function _view(focus) {
 
     page.querySelector('[data-cal="prev"]').onclick = () => _shift(-1);
     page.querySelector('[data-cal="next"]').onclick = () => _shift(1);
-    page.querySelector('[data-cal="today"]').onclick = () => {state.selected = _localDate(new Date()); _view();};
+    page.querySelector('[data-cal="today"]').onclick = () => {state.selected = localDate(); _view();};
     page.querySelector('[data-cal="retry"]')?.addEventListener("click", () => _view(focus));
     for (const button of page.querySelectorAll("[data-view]"))
         button.onclick = () => {state.view = button.dataset.view; _view();};
@@ -128,7 +126,7 @@ async function _view(focus) {
 async function _loadMeetings(page, from_date, to_date) {
     if (page.getAttribute("aria-busy") == "true") return;
     page.setAttribute("aria-busy", "true");
-    const today = _localDate(new Date());
+    const today = localDate();
     const includeRooms = state.canJoin && from_date <= today && today <= to_date;
     const [events, calls] = await Promise.all([
         _restMeetings("for_range", {from_date: _dateFor(from_date, -1), to_date: _dateFor(to_date, 1)}, true),
@@ -140,7 +138,7 @@ async function _loadMeetings(page, from_date, to_date) {
     const rooms = calls?.rooms || [];
     const previous = state.meetings;
     const byMeeting = new Map(rooms.filter(room => room.meeting_id).map(room => [room.meeting_id, room]));
-    state.meetings = (events?.meetings || []).map(m => ({...m, date: _localDate(new Date(m.starts_at*1000)),
+    state.meetings = (events?.meetings || []).map(m => ({...m, date: localDate(m.starts_at),
         room: byMeeting.get(m.meeting_id)}));
     // Show calls without a visible calendar event on today's agenda.
     for (const room of rooms) {
@@ -165,7 +163,8 @@ function _meetingChips(date) {
 function _meetingRows(date) {
     const error = state.meetingError ? `<div class="sm t3" role="alert">${trUI`${state.meetingError} Try Refresh.`}</div>` : "";
     const rows = state.meetings.filter(m => m.date == date).map(m => {
-        const time = m.ends_at ? `${locale.formatTime(m.starts_at)}–${locale.formatTime(m.ends_at)} ·
+        const endDate = m.ends_at && localDate(m.ends_at);
+        const time = m.ends_at ? `${locale.formatTime(m.starts_at)}–${endDate == date ? "" : _shortDate(endDate) + " "}${locale.formatTime(m.ends_at)} ·
             ${m.attendees.length} ${m.attendees.length == 1 ? trUI("Person") : trUI("People")}` :
             trUI`Started by ${states.esc(m.room.owner_name)} · ${locale.formatTime(m.starts_at)}`;
         const canJoin = state.canJoin && (m.room || (m.attendees.length >= 2 && m.attendees.length <= 6));
@@ -229,7 +228,7 @@ async function _paintDay(root, focus) {
     panel.insertAdjacentHTML("beforeend", `<div class="up t3">${trUI("New meeting")}</div>
         <div class="row wrap">
             <label class="tw-field">${trUI("Meeting title")}<input aria-required="true" class="inp" id="meet-title" placeholder="${trUI("Title")}" style="width:200px"></label>
-            <label class="tw-field">${trUI("Start time")}<input aria-required="true" class="inp" id="meet-start" type="time" style="width:110px" value="10:00"></label>
+            <label class="tw-field">${trUI`Start · ${states.esc(userZone())}`}<input aria-required="true" class="inp" id="meet-start" type="time" style="width:110px" value="10:00"></label>
             <label class="tw-field">${trUI("Duration")}<select aria-required="true" class="inp" id="meet-duration" style="width:100px">
                 <option value="15">${trUI("15 min")}</option>
                 <option value="30">${trUI("30 min")}</option>
@@ -262,8 +261,8 @@ function _focusForm(panel, draft) {
         <div class="up t3">${trUI`${states.esc(title)} · Only you`}</div>
         <div class="row wrap">
             <label class="col sm">${trUI("Date")}<input class="inp" type="date" id="focus-date" required
-                min="${_localDate(new Date())}" value="${state.selected}"></label>
-            <label class="col sm">${trUI`Start · ${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}`}
+                min="${localDate()}" value="${state.selected}"></label>
+            <label class="col sm">${trUI`Start · ${states.esc(userZone())}`}
                 <input class="inp" type="time" id="focus-start" required value="10:00"></label>
             <label class="col sm">${trUI("Minutes")}<input class="inp" type="number" min="1" max="1440" required
                 id="focus-duration" value="${states.esc(draft.minutes ?? 120)}"></label>
@@ -276,10 +275,9 @@ function _focusForm(panel, draft) {
     </form>`);
     const form = panel.querySelector("form"), error = form.querySelector('[role="alert"]');
     const start = form.querySelector("#focus-start");
-    if (state.selected == _localDate(new Date())) {
-        const next = new Date();
-        next.setMinutes(15*(Math.floor(next.getMinutes()/15) + 1), 0, 0);
-        start.value = _localDate(next) == state.selected ? next.toTimeString().slice(0,5) : "";
+    if (state.selected == localDate()) {
+        const next = (Math.floor(Date.now()/900000) + 1)*900;
+        start.value = localDate(next) == state.selected ? localClock(next) : "";
     }
     form.querySelector('[type="button"]').onclick = () => _view();
     form.oninput = () => {error.textContent = "";};
@@ -287,11 +285,11 @@ function _focusForm(panel, draft) {
         event.preventDefault();
         if (form.inert) return;
         const date = form.querySelector("#focus-date").value;
-        const instant = new Date(`${date}T${start.value}:00`);
-        if (!(instant.getTime() > Date.now()) || _localDate(instant) != date || instant.toTimeString().slice(0,5) != start.value) {
+        const starts_at = localEpoch(date, start.value);
+        if (starts_at == null || starts_at <= Date.now()/1000) {
             error.textContent = trUI("Choose a future date and time in your time zone."); return;
         }
-        const starts_at = instant.getTime()/1000, ends_at = starts_at + Number(form.querySelector("#focus-duration").value)*60;
+        const ends_at = starts_at + Number(form.querySelector("#focus-duration").value)*60;
         form.inert = true;
         try {
             const check = await apiman.rest(`${APP_CONSTANTS.API_PATH}/meetingpost`, "POST",
@@ -312,16 +310,16 @@ function _focusForm(panel, draft) {
 async function _createMeeting(root) {
     const panel = root.querySelector("#cal-day");
     const title = panel.querySelector("#meet-title").value.trim();
-    const startTime = panel.querySelector("#meet-start").value;
+    const start = panel.querySelector("#meet-start");
     const duration = Number(panel.querySelector("#meet-duration").value);
-    if (!title || !startTime) {states.toast({message: trUI("A meeting needs a title and a start time."), ms: 6000}); return;}
+    if (!title || !start.value) {states.toast({message: trUI("A meeting needs a title and a start time."), ms: 6000}); return;}
     const attendee_person_ids = Array.from(panel.querySelectorAll("[data-meet-person]:checked"))
         .map(box => box.getAttribute("data-meet-person"));
 
-    // No trailing Z: the viewer typed their own local wall-clock time, and locale.formatTime
-    // converts back to local for display — both ends must agree on that, unlike this file's
-    // other date math (week-grid dates), which is deliberately UTC-anchored throughout.
-    const starts_at = Math.floor(new Date(`${state.selected}T${startTime}:00`).getTime()/1000);
+    const starts_at = meetingStart(state.selected, start);
+    if (starts_at == null) {
+        states.toast({message: trUI("Choose a valid date and start time in your time zone."), ms: 6000}); return;
+    }
     const ends_at = starts_at + duration*60;
     const response = await _restMeetings("create", {title, starts_at, ends_at, attendee_person_ids});
     if (response && panel.isConnected) await _view();
@@ -337,8 +335,7 @@ async function _pickSuggestion(root, date, epochMinutes) {
     const panel = root.querySelector("#cal-day");
     if (!panel?.querySelector('#meet-title') || state.selected != date) return;
     _applyDraft(panel, draft);
-    const d = new Date(epochMinutes*60*1000);
-    panel.querySelector("#meet-start").value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    selectMeetingStart(panel.querySelector("#meet-start"), epochMinutes*60);
     panel.querySelector("#meet-start").dispatchEvent(new Event("change"));
 }
 
@@ -421,11 +418,6 @@ const _mondayOf = iso => {
     const d = new Date(`${iso}T00:00:00Z`);
     const day = d.getUTCDay() || 7;
     d.setUTCDate(d.getUTCDate() - day + 1);
-    return d.toISOString().substring(0, 10);
-};
-const _dateFor = (weekStart, i) => {
-    const d = new Date(`${weekStart}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + i);
     return d.toISOString().substring(0, 10);
 };
 const _weekLabel = weekStart => {

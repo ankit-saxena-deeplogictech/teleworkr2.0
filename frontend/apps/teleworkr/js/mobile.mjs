@@ -43,6 +43,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate, setUserZone} from "./timezone.mjs";
 import {trUI, englishSuffix} from "./messages.mjs";
 import {apiman} from "./apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -56,7 +57,7 @@ const QUEUE_KEY = "tw_mobile_clock_queue";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
 const _now = _ => Math.floor(Date.now()/1000);
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 const _hm = seconds => `${Math.floor(seconds/3600)}h ${String(Math.floor((seconds%3600)/60)).padStart(2, "0")}m`;
 const _hms = total => {
     const h = Math.floor(total/3600), m = Math.floor((total%3600)/60), s = Math.floor(total%60);
@@ -81,6 +82,7 @@ export async function render(root) {
 async function _bootstrap() {
     try {
         const proj = await _call(API_SHELL, "bootstrap", {});
+        setUserZone(proj?.person?.home_timezone || proj?.window_timezone || "UTC");
         state.capabilities = proj?.capabilities || [];
     } catch (err) {/* degrades to no capabilities — Who-needs-me just stays empty-gated */}
     if (state.queue.queued.length || state.queue.running) await _flushQueue();
@@ -226,7 +228,7 @@ async function _clockOut() {
     const localRunning = state.queue.running;
 
     if (localRunning && !navigator.onLine) {
-        state.queue.queued.push({client_event_id: localRunning.client_event_id, entry_date: _today(),
+        state.queue.queued.push({client_event_id: localRunning.client_event_id, entry_date: localDate(undefined, "UTC"),
             task_ref: localRunning.task_ref, started_at: localRunning.started_at, ended_at: _now(),
             duration_seconds: Math.max(0, _now() - localRunning.started_at), source: "timer"});
         state.queue.running = null;
@@ -238,7 +240,7 @@ async function _clockOut() {
     if (localRunning && navigator.onLine) {
         await _flushQueue();   // register the open session for real first
         if (state.queue.running) {   // the flush itself failed — still not registered server-side
-            state.queue.queued.push({client_event_id: state.queue.running.client_event_id, entry_date: _today(),
+            state.queue.queued.push({client_event_id: state.queue.running.client_event_id, entry_date: localDate(undefined, "UTC"),
                 task_ref: state.queue.running.task_ref, started_at: state.queue.running.started_at,
                 ended_at: _now(), duration_seconds: Math.max(0, _now() - state.queue.running.started_at), source: "timer"});
             state.queue.running = null;
@@ -325,7 +327,7 @@ function _saveQueue() {
 async function _flushQueue() {
     const toSend = [...state.queue.queued];
     if (state.queue.running) toSend.push({client_event_id: state.queue.running.client_event_id,
-        entry_date: _today(), task_ref: state.queue.running.task_ref,
+        entry_date: localDate(undefined, "UTC"), task_ref: state.queue.running.task_ref,
         started_at: state.queue.running.started_at, source: "timer"});
     if (!toSend.length) return;
 

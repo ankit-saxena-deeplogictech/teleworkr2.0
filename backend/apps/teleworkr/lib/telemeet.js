@@ -40,6 +40,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
@@ -67,7 +68,6 @@ const DEFAULT_ICE = Object.freeze([{urls: "stun:stun.l.google.com:19302"}]);
 
 const _now = _ => Math.floor(Date.now()/1000);
 const _uuid = _ => serverutils.generateUUID(false);
-const _dateOf = epoch => new Date(epoch*1000).toISOString().substring(0, 10);
 
 async function _requireJoinAsync(org_id, actor_person_id) {
     await permissions.requireAsync({org_id, actor_person_id, capability: "telemeet.join"});
@@ -202,7 +202,8 @@ async function _presenceFactsAsync(org_id, person, at) {
     const facts = {local_time: null, asleep: false};
     try {
         const status = await windows.withinWindowAtAsync(org_id, person.person_id, at);
-        const timezone = status.window?.timezone || person.home_timezone;
+        const timezone = person.home_timezone || status.window?.timezone;
+        facts.timezone = timezone || null;
         if (timezone) facts.local_time = new Intl.DateTimeFormat("en-GB", {timeZone: timezone, hour: "2-digit", minute: "2-digit"}).format(new Date(at*1000));
         facts.asleep = Boolean(status.window) && !status.within;
     } catch (err) {LOG.error(`Could not read presence facts for ${person.person_id}: ${err}`);}
@@ -233,7 +234,7 @@ exports.roomAsync = async function(request) {
         const joinedEver = (await dblayer.getQueryOrThrow("SELECT 1 AS x FROM room_participant WHERE room_id=? AND person_id=? LIMIT 1", [room_id, person_id]))[0];
         people.push({person_id, display_name: person.display_name, is_me: person_id == actor_person_id,
             is_owner: person_id == fresh.created_by, in_call: liveIds.has(person_id), has_joined: Boolean(joinedEver),
-            local_time: facts.local_time, asleep: facts.asleep && !liveIds.has(person_id),
+            local_time: facts.local_time, timezone: facts.timezone, asleep: facts.asleep && !liveIds.has(person_id),
             hand_raised: Boolean(live.find(p => p.person_id == person_id)?.hand_raised_at),
             recording: Boolean(live.find(p => p.person_id == person_id)?.recording_since)});
     }
@@ -311,7 +312,7 @@ async function _finaliseStayAsync(room, participant, endedAt) {
     if (participant.time_logged || seconds < MIN_LOGGED_SECONDS) return;
     try {
         await time.recordEventAsync({org_id: room.org_id, person_id: participant.person_id,
-            client_event_id: `telemeet:${participant.participant_id}`, entry_date: _dateOf(participant.joined_at),
+            client_event_id: `telemeet:${participant.participant_id}`, entry_date: await profiletime.dateAsync(room.org_id, participant.person_id, participant.joined_at),
             task_ref: room.task_ref, source: "manual", category: "meeting", note: `Call — ${room.title}`,
             started_at: participant.joined_at, ended_at: left_at, duration_seconds: seconds, billable: 0});
         await dblayer.runCmdOrThrow("UPDATE room_participant SET time_logged=1 WHERE participant_id=?", [participant.participant_id]);

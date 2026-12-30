@@ -9,11 +9,22 @@ import {apimanager} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {locale} from "../locale.mjs";
+import {localDate, localClock, localEpoch, localTime, shiftDate, userZone} from "../timezone.mjs";
 
-const localDate = d => new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0, 10);
-const localTime = d => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 const slotLabel = epoch => new Date(epoch*1000).toLocaleDateString(uiLanguage,
-    {weekday: "short", day: "numeric", month: "short"}) + " · " + locale.formatTime(epoch);
+    {timeZone: userZone(), weekday: "short", day: "numeric", month: "short"}) + " · " + locale.formatTime(epoch) + " " + localTime(epoch).offset;
+
+// Keep a selected slot's exact instant, including during a repeated DST hour.
+export function selectMeetingStart(start, seconds) {
+    start.value = localClock(seconds);
+    start.dataset.selectedEpoch = String(seconds);
+}
+
+export function meetingStart(day, start) {
+    const seconds = Number(start.dataset.selectedEpoch);
+    if (Number.isFinite(seconds) && localDate(seconds) == day && localClock(seconds) == start.value) return seconds;
+    return localEpoch(day, start.value);
+}
 
 // POST preserves attendee arrays and keeps the agenda out of request URLs.
 async function request(op, fields={}) {
@@ -31,7 +42,7 @@ async function request(op, fields={}) {
 function describe(person, starts_at) {
     const details = [person.display_name || trUI("Participant")];
     if (person.timezone) details.push(new Date(starts_at*1000).toLocaleString(uiLanguage,
-        {timeZone: person.timezone, weekday: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short"}));
+        {timeZone: person.timezone, weekday: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short"}) + " " + person.timezone);
     if (person.on_leave) details.push(trUI("On leave"));
     if (person.busy) details.push(trUI("Meeting conflict"));
     if (person.reason == "undeclared") details.push(trUI("Working hours not declared"));
@@ -47,15 +58,15 @@ export function wireMeetingPlan(panel, date, pick) {
     const boxes = Array.from(panel.querySelectorAll("[data-meet-person]"));
     const start = find("#meet-start"), duration = find("#meet-duration"), dateInput = find("#meet-date");
     let version = 0;
+    for (const field of [dateInput, start]) field?.addEventListener("input", () => {delete start.dataset.selectedEpoch;});
     function selection() {
         const day = dateInput?.value || date;
-        const instant = new Date(`${day}T${start.value}:00`);
-        if (!Number.isFinite(instant.getTime()) || localDate(instant) != day || localTime(instant) != start.value)
+        const starts_at = meetingStart(day, start);
+        if (starts_at == null)
             throw new Error(trUI("Choose a valid date and start time in your time zone."));
         const attendee_person_ids = boxes.filter(box => box.checked).map(box => box.dataset.meetPerson);
         if (!attendee_person_ids.length) throw new Error(trUI("Select participants to check availability and meeting cost."));
         if (dateInput && attendee_person_ids.length > 5) throw new Error(trUI("Choose up to five other participants."));
-        const starts_at = instant.getTime()/1000;
         return {starts_at, ends_at: starts_at + Number(duration.value)*60, attendee_person_ids};
     }
 
@@ -97,11 +108,11 @@ export function wireMeetingPlan(panel, date, pick) {
                 `<button type="button" class="btn sm" data-meet="pick" data-start="${slot.starts_at}">${slotLabel(slot.starts_at)}</button>`).join("")}</div>` :
                 trUI("No common time in the next seven days. Try another date or a shorter meeting.");
             for (const b of suggestions.querySelectorAll("[data-start]")) b.onclick = () => {
-                const seconds = Number(b.dataset.start), d = new Date(seconds*1000);
-                if (pick) return pick(localDate(d), seconds/60);
-                dateInput.value = localDate(d);
-                start.value = localTime(d);
-                start.dispatchEvent(new Event("input", {bubbles: true}));
+                const seconds = Number(b.dataset.start);
+                if (pick) return pick(localDate(seconds), seconds/60);
+                dateInput.value = localDate(seconds);
+                dateInput.dispatchEvent(new Event("input", {bubbles: true}));
+                selectMeetingStart(start, seconds);
                 check();
             };
         } catch (err) {
@@ -122,13 +133,12 @@ export async function renderMeetingScheduler(host, saved) {
         return;
     }
     if (!host.isConnected) return;
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate()+1);
+    const today = localDate(), tomorrow = shiftDate(today, 1);
     host.innerHTML = `<form class="tmt-schedule col">
         <div class="row wrap">
             <label class="col sm grow">${trUI("Meeting title")}<input class="inp" id="meet-title" required maxlength="120" placeholder="${trUI("Meeting title")}"></label>
-            <label class="col sm">${trUI("Date")}<input class="inp" id="meet-date" type="date" required min="${localDate(new Date())}" value="${localDate(tomorrow)}"></label>
-            <label class="col sm">${trUI`Start · ${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}`}
+            <label class="col sm">${trUI("Date")}<input class="inp" id="meet-date" type="date" required min="${today}" value="${tomorrow}"></label>
+            <label class="col sm">${trUI`Start · ${states.esc(userZone())}`}
                 <input class="inp" id="meet-start" type="time" required value="10:00"></label>
             <label class="col sm">${trUI("Duration")}<select class="inp" id="meet-duration" aria-required="true">
                 ${[15,30,45,60,90,120].map(n => `<option value="${n}"${n == 60 ? " selected" : ""}>${trUI`${n} min`}</option>`).join("")}

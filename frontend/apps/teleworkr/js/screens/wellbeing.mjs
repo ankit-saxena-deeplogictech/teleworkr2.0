@@ -12,6 +12,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -317,7 +318,7 @@ function _openSignalEditor(root, result, signal_code) {
 // ---------------------------------------------------------------------------
 
 const _hm = locale.formatDuration;
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 function _isoAddDays(iso, days) {
     const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + days);
     return d.toISOString().substring(0, 10);

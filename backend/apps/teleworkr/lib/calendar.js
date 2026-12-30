@@ -10,6 +10,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
 const leave = require(`${TELEWORKR_CONSTANTS.LIBDIR}/leave.js`);
@@ -115,7 +116,8 @@ exports.teamPresenceAsync = async function(org_id, actor_person_id, person_ids, 
     const today = new Date().toISOString().slice(0, 10);
     const actor = await spine.employmentAsOfAsync(org_id, actor_person_id, today);
     if (!["active","probation","notice"].includes(actor?.status)) throw new Error("Active employment is required to view this team.");
-    if (date != today) return null;
+    // Only show live presence on the viewer's current day. Clock entries retain their UTC ledger date.
+    if (date != await profiletime.dateAsync(org_id, actor_person_id)) return null;
     if (!person_ids.length) return {};
     const now = Math.floor(Date.now()/1000);
     const rows = await dblayer.getQueryOrThrow(

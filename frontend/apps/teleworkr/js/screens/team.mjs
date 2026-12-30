@@ -11,7 +11,8 @@ import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {revealResult} from "./findresult.mjs";
 
-import {timeline, updateNow} from "./teamtimeline.mjs";
+import {timeline, updateNow, clockRange, utcProposal} from "./teamtimeline.mjs";
+import {userZone, localDate, localClock, shiftDate} from "../timezone.mjs";
 import {clientEventId} from "../clientevent.mjs";
 
 const API = "calendar";
@@ -22,7 +23,7 @@ let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root, item) {
-    state = {root, date: new Date().toISOString().substring(0, 10)};
+    state = {root, date: localDate()};
     await _view(item);
 }
 
@@ -45,8 +46,8 @@ async function _view(item) {
     const {shell} = await import("../shell.mjs");
     if (!loading.isConnected) return;
     const shared = boardResponse.shared_minutes ? locale.formatDuration(boardResponse.shared_minutes*60) : null;
-    const spanLabel = boardResponse.span ? `${_clock(state.date, boardResponse.span.from)} – ${
-        _clock(state.date, boardResponse.span.to)}` : null;
+    const zone = userZone();
+    const spanLabel = boardResponse.span && clockRange(boardResponse.span, state.date, zone);
 
     root.innerHTML = `<div class="page tm">
         <div class="tm-head">
@@ -60,7 +61,7 @@ async function _view(item) {
         </div>
 
         <div class="tm-card tm-headline">
-            <div class="up t3">${trUI("Shared working window · UTC")}</div>
+            <div class="up t3">${trUI("Shared working window")} · ${states.esc(zone)}</div>
             ${shared ? `<p class="tm-big"><span class="mono">${shared}</span> ${trUI`shared${spanLabel ?
                 ` · <span class="mono">${states.esc(spanLabel)}</span>` : ""}`}</p>` :
                 `<p class="tm-big">${trUI("No shared window on this date.")}</p>`}
@@ -69,23 +70,21 @@ async function _view(item) {
                 boardResponse.off_day.length} off · ${boardResponse.undeclared.length} undeclared`}</p>
         </div>
 
-        ${timeline(boardResponse, state.date, names)}
+        ${timeline(boardResponse, state.date, names, zone)}
         <div class="tm-card" data-tm-actions hidden></div>
 
         <div class="tm-card">
             <div class="row wrap"><div class="up t3">${trUI("The day, by person")}</div>
                 <strong class="push sm" data-tm-count aria-live="polite"></strong></div>
-            ${roster.map(person => _personRow(person, boardResponse, names)).join("")}
+            ${roster.map(person => _personRow(person, boardResponse, names, zone)).join("")}
         </div>
 
         ${boardResponse.zero_overlap_pairs.length ? `<div class="tm-card">
-            <div class="up t3">${trUI("No overlap — the pairs to work around · UTC")}</div>
+            <div class="up t3">${trUI("No overlap — the pairs to work around")} · ${states.esc(zone)}</div>
             ${boardResponse.zero_overlap_pairs.map(pair => `<div class="tm-zero">
-                <span><b>${states.esc(names[pair.a] || pair.a)}</b> · ${_clock(state.date, pair.a_span.from)}–${
-                    _clock(state.date, pair.a_span.to)}</span>
+                <span><b>${states.esc(names[pair.a] || pair.a)}</b> · ${clockRange(pair.a_span, state.date, zone)}</span>
                 <span class="t3">${trUI("shares no common hour with")}</span>
-                <span><b>${states.esc(names[pair.b] || pair.b)}</b> · ${_clock(state.date, pair.b_span.from)}–${
-                    _clock(state.date, pair.b_span.to)}</span>
+                <span><b>${states.esc(names[pair.b] || pair.b)}</b> · ${clockRange(pair.b_span, state.date, zone)}</span>
             </div>`).join("")}
         </div>` : ""}
     </div>`;
@@ -93,12 +92,12 @@ async function _view(item) {
     root.querySelector("[data-tm=\"prev\"]").addEventListener("click", _ => _shift(-1));
     root.querySelector("[data-tm=\"next\"]").addEventListener("click", _ => _shift(1));
     const board = root.firstElementChild;
-    _wireActions(board.querySelector("[data-tm-actions]"), boardResponse, names, shell);
-    updateNow(board, query.date);
+    _wireActions(board.querySelector("[data-tm-actions]"), boardResponse, names, shell, zone);
+    updateNow(board, query.date, zone);
     let poll = 0;
     board.addEventListener("clockrefresh", async () => {
         if (!board.isConnected || state.date != query.date) return;
-        updateNow(board, query.date);
+        updateNow(board, query.date, zone);
         const request = ++poll;
         const current = await _rest("presence", query);
         if (board.isConnected && request == poll) _presence(board, current?.presence, query.date);
@@ -115,7 +114,7 @@ function _error(root) {
 }
 
 function _presence(board, presence, date) {
-    const live = date == new Date().toISOString().slice(0,10);
+    const live = date == localDate();
     const summary = board.querySelector("[data-tm-count]");
     const labels = {working: trUI("Working"), break: trUI("Break"), not_clocked_in: trUI("Not Clocked In")};
     const counts = {working: 0, break: 0, not_clocked_in: 0};
@@ -132,15 +131,14 @@ function _presence(board, presence, date) {
         trUI`${counts.working} active · ${counts.break} on break · ${counts.not_clocked_in} not clocked in`;
 }
 
-function _personRow(person, board, names) {
+function _personRow(person, board, names, zone) {
     const stateRow = board.per_person.find(row => row.person_id == person.person_id);
     const onLeave = (board.on_leave || []).find(fact => fact.person_id == person.person_id);
     let chip, detail = "";
     if (stateRow?.workday) {
         const {span, timezone} = stateRow;
-        const local = minutes => new Date(minutes * 60000).toLocaleTimeString(uiLanguage,
-            {timeZone: timezone || "UTC", hourCycle: "h23", hour: "2-digit", minute: "2-digit"});
-        detail = `${stateRow.kind == "travel" ? trUI("Travel") : trUI("Scheduled")} · ${local(span.from)}–${local(span.to)} · ${states.esc(timezone || "UTC")}`;
+        detail = `${stateRow.kind == "travel" ? trUI("Travel") : trUI("Scheduled")} · ${clockRange(span, state.date, zone)} ${states.esc(zone)}`;
+        if (timezone && timezone != zone) detail += ` · ${clockRange(span, state.date, timezone)} ${states.esc(timezone)}`;
     }
     if (onLeave) {
         chip = `<span class="tm-chip leave">${trUI("On leave")}</span>`;
@@ -158,7 +156,7 @@ function _personRow(person, board, names) {
 }
 
 
-function _wireActions(host, board, names, shell) {
+function _wireActions(host, board, names, shell, zone) {
     const me = shell.projection.person.person_id;
     const others = board.per_person.filter(p => p.person_id != me);
     const attendees = board.per_person.filter(p => p.workday);
@@ -190,8 +188,8 @@ function _wireActions(host, board, names, shell) {
             ${queue ? `<label>${trUI("Message")}<textarea name="body" class="inp" rows="2" required maxlength="4000"></textarea></label>
                 <p class="sm t2">${trUI("Sent in chat when their next working window opens.")}</p>` :
                 `<div class="row wrap">
-                    <label>${trUI("From")} · UTC<input class="inp" type="time" name="from" required value="${board.span ? _clock(state.date, board.span.from) : ""}"></label>
-                    <label>${trUI("To")} · UTC<input class="inp" type="time" name="to" required value="${board.span ? _clock(state.date, board.span.to) : ""}"></label>
+                    <label>${trUI("From")} · ${states.esc(zone)}<input class="inp" type="time" name="from" required value="${board.span ? localClock(board.span.from*60, zone) : ""}"></label>
+                    <label>${trUI("To")} · ${states.esc(zone)}<input class="inp" type="time" name="to" required value="${board.span ? localClock(board.span.to*60, zone) : ""}"></label>
                 </div><p class="sm t2">${trUI("Send a suggestion in chat. Schedules stay unchanged.")}</p>`}
             <div class="row"><button class="btn pri" type="submit">${label}</button>
                 <button class="btn" type="button">${trUI("Cancel")}</button></div>
@@ -207,13 +205,18 @@ function _wireActions(host, board, names, shell) {
             const fields = Object.fromEntries(new FormData(form));
             host.inert = true;
             try {
+                if (!queue) {
+                    const hours = utcProposal(state.date, fields.from, fields.to, zone);
+                    if (!hours) throw new Error(trUI("Choose two different times outside a daylight-saving change."));
+                    Object.assign(fields, hours);
+                }
                 eventId ||= clientEventId();
                 const response = await apiman.rest(APP_CONSTANTS.API_PATH + "/chatpost", "POST",
                     {..._me(), ...fields, op: queue ? "queue_morning" : "propose_hours", event_id: eventId},
                     true, false, false, false, false, 15000);
                 if (!response?.result) throw new Error(response?.reason || trUI("The service did not respond."));
                 panel.textContent = queue ? trUI("Queued for") + " " +
-                    new Date(response.deliver_at*1000).toLocaleString(uiLanguage, {timeZone: "UTC"}) + " UTC" : trUI("Proposal sent.");
+                    new Date(response.deliver_at*1000).toLocaleString(uiLanguage, {timeZone: zone}) + " " + zone : trUI("Proposal sent.");
             } catch (err) {form.querySelector("[role=status]").textContent = err.message || trUI("The service did not respond.");}
             finally {host.inert = false;}
         };
@@ -223,9 +226,7 @@ function _wireActions(host, board, names, shell) {
 }
 
 function _shift(days) {
-    const d = new Date(`${state.date}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + days);
-    state.date = d.toISOString().substring(0, 10);
+    state.date = shiftDate(state.date, days);
     _view();
 }
 
@@ -239,11 +240,5 @@ async function _rest(op, extra={}) {
     return response;
 }
 
-/** Span values are epoch minutes — subtract the day's UTC midnight for clock time. */
-const _clock = (date, epochMinutes) => {
-    const midnight = Date.parse(`${date}T00:00:00Z`)/60000;
-    const minutes = ((epochMinutes - midnight) % 1440 + 1440) % 1440;
-    return `${String(Math.floor(minutes/60)).padStart(2, "0")}:${String(Math.round(minutes%60)).padStart(2, "0")}`;
-};
 const _longDate = iso => new Date(`${iso}T00:00:00Z`).toLocaleDateString(uiLanguage,
     {timeZone: "UTC", weekday: "long", day: "numeric", month: "long"});

@@ -18,6 +18,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone} from "./timezone.mjs";
 import {uiLanguage} from "./messages.mjs";
 import {session} from "/framework/js/session.mjs";
 
@@ -46,7 +47,7 @@ function formatDuration(seconds) {
 /** @param {number} epochSeconds @returns a HH:MM wall-clock time, 24h or 12h per time_format */
 function formatTime(epochSeconds) {
     return new Date(epochSeconds*1000).toLocaleTimeString(uiLanguage,
-        {hour: "2-digit", minute: "2-digit", hour12: prefs().time_format == "12h"});
+        {timeZone: userZone(), hour: "2-digit", minute: "2-digit", hourCycle: prefs().time_format == "12h" ? "h12" : "h23"});
 }
 
 export const locale = {prefs, setPrefs, formatDuration, formatTime};

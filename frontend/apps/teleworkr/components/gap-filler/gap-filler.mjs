@@ -18,6 +18,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone} from "../../js/timezone.mjs";
 import {trUI, uiLanguage} from "../../js/messages.mjs";
 import {apimanager as apiman} from "/framework/js/apimanager.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -126,7 +127,7 @@ function _gapRowHtml(gap, index) {
 }
 
 const _clock = epochSeconds =>
-    new Date(epochSeconds*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
+    new Date(epochSeconds*1000).toLocaleTimeString(uiLanguage, {timeZone: userZone(), hour: "2-digit", minute: "2-digit"});
 const _hm = seconds => `${Math.floor(seconds/3600)}h ${String(Math.floor((seconds%3600)/60)).padStart(2, "0")}m`;
 const _mondayOf = isoDate => {
     const d = new Date(`${isoDate}T00:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay()+6)%7));

@@ -17,6 +17,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate} from "../timezone.mjs";
 import {trUI, englishSuffix, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -26,7 +27,7 @@ import {revealResult} from "./findresult.mjs";
 const API = "apps", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 const _money = (minor, currency) => {
     if (minor == null) return null;
     const symbol = currency == "GBP" ? "£" : currency == "USD" ? "$" : currency == "EUR" ? "€" : currency ? `${currency} ` : "";
@@ -38,7 +39,7 @@ const _rel = epochSeconds => {
     if (days <= 0) return trUI("today");
     if (days == 1) return trUI("yesterday");
     if (days < 14) return trUI`${days} days ago`;
-    return new Date(epochSeconds*1000).toLocaleDateString(uiLanguage);
+    return new Date(epochSeconds*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()});
 };
 const _hoursText = seconds => seconds < 3600 ? trUI`${Math.max(1, Math.round(seconds/60))} minutes` : trUI`${Math.round(seconds/3600)} hours`;
 

@@ -10,6 +10,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate, shiftDate} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {clientEventId} from "../clientevent.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -151,7 +152,7 @@ function _selectPage(id, edit = false) {
 const _space = () => state.spaces.find(s => s.space_id == state.selectedSpaceId);
 const _audience = value => ({space: trUI("space members"), private: trUI("private"), org: trUI("whole org")}[value] || statusLabel(value));
 const _owner = id => state.candidates.find(p => p.person_id == id)?.display_name || (id == _myId() ? trUI("You") : "—");
-const _reviewDate = months => new Date(Date.now() + months*30*86400000).toISOString().slice(0,10);
+const _reviewDate = months => shiftDate(localDate(), months*30);
 
 function _creationHtml(space) {
     const kind = space ? "space" : "page";
@@ -294,7 +295,7 @@ function _paintDrawer(drawer, data, taskRefs, shares) {
         ${_reviewHtml(data, isOwner)}
 
         <div class="sm t3" style="margin-top:8px">${trUI`Reviewed ${page.last_reviewed_at ?
-            new Date(page.last_reviewed_at*1000).toLocaleDateString(uiLanguage) : trUI("never")} by ${states.esc(page.last_reviewed_by || "—")}
+            new Date(page.last_reviewed_at*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()}) : trUI("never")} by ${states.esc(page.last_reviewed_by || "—")}
             · review every ${page.review_cadence_months || "—"} month(s)`}</div>
 
         ${taskRefs.length ? `<div class="sm t3" style="margin-top:6px">${trUI`Linked tasks: ${taskRefs.map(t => states.esc(t)).join(", ")}`}</div>` : ""}
@@ -386,7 +387,7 @@ function _reviewHtml(data, isOwner) {
     const history = isOwner && version_history.length ? `
         <details style="margin-top:10px" id="wk-history"><summary>${trUI`Version history (${version_history.length})`}</summary>
             ${version_history.map(v => `<details style="margin:6px 16px">
-                <summary>v${v.version} · ${v.published ? trUI("Published") : trUI("Draft")} · ${new Date(v.created_at*1000).toLocaleString(uiLanguage)}
+                <summary>v${v.version} · ${v.published ? trUI("Published") : trUI("Draft")} · ${new Date(v.created_at*1000).toLocaleString(uiLanguage, {timeZone: userZone()})}
                     ${states.esc(v.reason || "")}</summary>${_viewerHtml(v)}</details>`).join("")}
         </details>` : "";
     if (!["draft", "in_review"].includes(page.status)) return history;
@@ -478,7 +479,7 @@ function _shareHtml(shares) {
         </div>
         ${shares.map(s => `<div class="tr-track-row"><span class="grow">${states.esc(s.recipient_name)}${
             s.revoked_at ? trUI(" (revoked)") : ""}</span>
-            <span class="sm t3">${trUI`expires ${new Date(s.expires_at*1000).toLocaleDateString(uiLanguage)}`}</span>
+            <span class="sm t3">${trUI`expires ${new Date(s.expires_at*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()})}`}</span>
             ${!s.revoked_at ? `<button class="btn" data-wk="revoke-share" data-id="${states.esc(s.share_link_id)}" style="padding:3px 7px">${trUI("Revoke")}</button>` : ""}
         </div>`).join("")}
     </div>`;

@@ -6,6 +6,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI, englishSuffix} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -19,7 +20,7 @@ const _iso = ms => new Date(ms).toISOString().slice(0, 10);
 // There is no sprint catalogue. Anchor consecutive fortnights to the first
 // Monday of the Unix epoch so they stay stable across weeks and year boundaries.
 function _sprintStart() {
-    const now = new Date(), today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const today = Date.parse(localDate()+"T00:00:00Z");
     const monday = Date.UTC(1970, 0, 5), length = SPRINT_DAYS * DAY;
     return monday + Math.floor((today - monday) / length) * length;
 }

@@ -30,6 +30,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
@@ -261,7 +262,7 @@ exports.assignAudienceAsync = async function(request) {
     const reason = typeof request.reason == "string" && request.reason.trim();
     if (!reason || reason.length > 500) throw new Error("Enter a reason of up to 500 characters.");
     _assertISODate(due_date, "due_date");
-    if (!Number.isFinite(Date.parse(due_date)) || new Date(due_date).toISOString().slice(0, 10) != due_date || due_date < _today())
+    if (!Number.isFinite(Date.parse(due_date)) || new Date(due_date).toISOString().slice(0, 10) != due_date || due_date < await profiletime.dateAsync(org_id, actor_person_id))
         throw new Error("Choose a valid due date today or later.");
     if (Boolean(subject_person_id) == Boolean(group) || typeof (group || subject_person_id) != "string")
         throw new Error("Select one employee or one group.");

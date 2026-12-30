@@ -3,6 +3,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {runInNewContext} from "node:vm";
+import {meetingAlert} from "../apps/teleworkr/push/meeting.mjs";
+
+test("meeting alerts use the push recipient's zone unless the current profile overrides it", () => {
+    const payload = {title: "Rollover check", starts_at: Date.parse("2027-01-01T18:45:00Z")/1000};
+    const row = {category: "meeting_starting", language: "en-GB", timezone: "Asia/Kolkata", payload};
+    assert.match(meetingAlert(row).body, /2 Jan.*00:15 Asia\/Kolkata/);
+    assert.match(meetingAlert({...row, payload: JSON.stringify(payload)}, "America/New_York").body,
+        /1 Jan.*13:45 America\/New_York/);
+    assert.equal(meetingAlert({...row, category: "meeting_started"}).body, payload.title);
+    assert.doesNotThrow(() => meetingAlert({...row, timezone: "Invalid/Zone"}));
+});
 
 // Keep browser-only imports out of Node. Exercise the real screen lifecycle
 // with an already joined room and observable track, connection and timer stops.

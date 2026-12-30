@@ -13,6 +13,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -21,7 +22,7 @@ import {states} from "../states.mjs";
 const API = "identity";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _when = ts => ts ? new Date(ts*1000).toLocaleDateString(uiLanguage) : "—";
+const _when = ts => ts ? new Date(ts*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()}) : "—";
 
 const EMPLOYMENT_STATUSES = ["active", "probation", "notice", "suspended", "ended"];
 const MFA_STRENGTH_LABELS = {idp_enforced: trUI("IdP-enforced"), phishing_resistant: trUI("Phishing-resistant"), hardware_key: trUI("Hardware key, no fallback")};

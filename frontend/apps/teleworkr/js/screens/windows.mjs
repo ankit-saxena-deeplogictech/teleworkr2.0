@@ -17,6 +17,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate, shiftDate} from "../timezone.mjs";
 import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -26,8 +27,8 @@ import {states} from "../states.mjs";
 const API = "windows", API_LEAVE = "leave", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
-const _inDays = days => new Date(Date.now() + days*86400000).toISOString().substring(0, 10);
+const _today = _ => localDate();
+const _inDays = days => shiftDate(localDate(), days);
 const _midDate = (fromISO, toISO) => new Date(
     (Date.parse(`${fromISO}T00:00:00Z`) + Date.parse(`${toISO}T00:00:00Z`)) / 2).toISOString().substring(0, 10);
 
@@ -230,7 +231,13 @@ function _wire(root) {
             start_minute: _minutesFromHHMM(root.querySelector("#wd-start").value),
             end_minute: _minutesFromHHMM(root.querySelector("#wd-end").value),
             days, valid_from: _today()});
-        if (result) {states.toast({message: trUI("Saved.")}); state.editOpen = false; await _view();}
+        if (result) {
+            states.toast({message: trUI("Saved.")});
+            state.editOpen = false;
+            const {shell} = await import("../shell.mjs");
+            if (!await shell.refreshProjection()) return;
+            await _view();
+        }
     });
     root.querySelector("[data-wd=\"drift-update\"]")?.addEventListener("click", async _ => {
         const w = state.window;

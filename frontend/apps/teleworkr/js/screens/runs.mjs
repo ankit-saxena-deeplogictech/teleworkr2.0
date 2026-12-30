@@ -3,6 +3,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+import {userZone} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {session} from "/framework/js/session.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -73,9 +74,9 @@ export async function render(root) {
     function showPeriod() {
         const kind = form.elements.kind.value;
         const today = localDate();
-        const lastQuarter = new Date();
-        lastQuarter.setMonth(lastQuarter.getMonth() - 3, 1);
-        const quarter = `${lastQuarter.getFullYear()}-Q${Math.floor(lastQuarter.getMonth() / 3) + 1}`;
+        const lastQuarter = new Date(localDate()+"T00:00:00Z");
+        lastQuarter.setUTCMonth(lastQuarter.getUTCMonth() - 3, 1);
+        const quarter = `${lastQuarter.getUTCFullYear()}-Q${Math.floor(lastQuarter.getUTCMonth() / 3) + 1}`;
         const fields = {
             accrual: `<label class="col sm t2">${trUI("Through month")}
                 <input class="inp" name="period" type="month" required value="${today.slice(0, 7)}"
@@ -163,7 +164,7 @@ export async function render(root) {
             const duplicate = runs?.some(previous => previous.status == "executed" &&
                 previous.kind == run.kind && _period(previous) == _period(run));
             if (!duplicate && !run.preview_id) throw new Error(trUI("The preview is incomplete. Preview the run again."));
-            const validity = run.expires_at ? trUI`Preview expires at ${new Date(run.expires_at * 1000).toLocaleTimeString(uiLanguage)}.` : "";
+            const validity = run.expires_at ? trUI`Preview expires at ${new Date(run.expires_at * 1000).toLocaleTimeString(uiLanguage, {timeZone: userZone()})}.` : "";
             preview.innerHTML = `<div class="lv-card">
                 <h3>${trUI`${esc(KINDS[run.kind].label)} preview · ${esc(_period(run))}`}</h3>
                 <div>${esc(summary)}</div>
@@ -271,7 +272,7 @@ function _impact(run, names) {
 
 function _historyCard(run, index, names) {
     const executed = run.status == "executed";
-    const date = seconds => new Date(seconds * 1000).toLocaleString(uiLanguage);
+    const date = seconds => new Date(seconds * 1000).toLocaleString(uiLanguage, {timeZone: userZone()});
     return `<div class="lv-card" style="overflow-wrap:anywhere">
         <div class="row wrap">
             <strong>${esc(KINDS[run.kind].label)}</strong>

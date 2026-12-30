@@ -16,6 +16,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate, shiftDate} from "../timezone.mjs";
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -516,7 +517,7 @@ function _renderPipeline(root, board, approved, load) {
             <div class="up t3">${trUI("Pending deletion — paused, decided under Retention")}</div>
             ${board.deletion_pending.map(card => `<div class="tr-track-row">
                 <span class="grow"><b>${states.esc(card.candidate_name)}</b>${card.reason ? ` — ${states.esc(card.reason)}` : ""}</span>
-                <span class="sm t3">${trUI`requested ${new Date(card.requested_at*1000).toLocaleDateString(uiLanguage)}`}</span></div>`).join("")}
+                <span class="sm t3">${trUI`requested ${new Date(card.requested_at*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()})}`}</span></div>`).join("")}
         </div>
         <div class="row wrap mt2" style="gap:16px">
             <details data-rejected><summary class="sm">${trUI`Rejected: ${board.rejected.length}`}</summary>
@@ -674,7 +675,7 @@ async function _renderDrawer(root, focus=false) {
         <div class="tr-panel">
             ${record.activity.map(item => `<div class="sm" data-rc-event="${states.esc(item.kind)}">
                 <b>${states.esc(statusLabel(item.kind))}</b> · ${states.esc(record.workflow.find(r => r.id == item.round_id)?.title || item.round_id)}
-                · ${states.esc(item.actor_name || item.actor_person_id)} · ${new Date(item.occurred_at*1000).toLocaleString(uiLanguage)}
+                · ${states.esc(item.actor_name || item.actor_person_id)} · ${new Date(item.occurred_at*1000).toLocaleString(uiLanguage, {timeZone: userZone()})}
                 · ${trUI("Workflow")} v${states.esc(item.workflow_version)}
                 ${item.reason ? " · " + states.esc(_reasonLabel(item.reason)) : ""}
                 ${item.reason_detail ? " · " + states.esc(item.reason_detail) : ""}</div>`).join("") || `<div class="sm t3">${trUI("Nothing yet.")}</div>`}
@@ -861,7 +862,7 @@ function _portalLinkHtml(links, suppliedToken) {
     return `<div class="up t3">${trUI("Candidate portal")}</div>
         <div class="tr-panel">
             ${active || suppliedToken ? `<div class="sm">${trUI`Active${active?.last_used_at ?
-                    trUI` · last opened ${new Date(active.last_used_at*1000).toLocaleDateString(uiLanguage)}` : trUI(" · not opened yet")}`}</div>
+                    trUI` · last opened ${new Date(active.last_used_at*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()})}` : trUI(" · not opened yet")}`}</div>
                 <div class="row wrap" style="gap:6px">
                     <label class="tw-field grow">${trUI("Candidate portal link")}<input class="inp" aria-label="${trUI("Candidate portal link")}" readonly value="${states.esc(_portalUrl(active?.token || suppliedToken))}" onclick="this.select()"></label>
                     ${active ? `<button class="btn sm" data-rc="revoke-portal-link" data-id="${states.esc(active.link_id)}">${trUI("Revoke")}</button>` : ""}
@@ -1211,7 +1212,7 @@ function _retentionRunCardHtml(policy) {
         ${preview ? (preview.eligible.length ? `<div style="margin-top:8px">
                 ${preview.eligible.map(c => `<div class="tr-track-row">
                     <span class="grow">${states.esc(c.full_name)}</span>
-                    <span class="sm t3">${trUI`eligible since ${new Date(c.eligible_since*1000).toLocaleDateString(uiLanguage)}`}</span>
+                    <span class="sm t3">${trUI`eligible since ${new Date(c.eligible_since*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()})}`}</span>
                 </div>`).join("")}
             </div>` : `<div class="tr-empty" style="margin-top:8px">${trUI("Nobody is due — nothing for this run to do.")}</div>`) : ""}
         ${state.retentionResult ? `<p class="sm t3" style="margin-top:8px">${trUI`Last run erased ${state.retentionResult.erased_count} candidate(s).`}</p>` : ""}
@@ -1232,7 +1233,7 @@ function _deletionRequestRowHtml(r) {
     return `<div class="tr-track-row">
         <span class="grow"><b>${states.esc(r.full_name)}</b> · ${states.esc(r.requisition_title)}
             <br><span class="sm t3">${trUI`${r.reason ? states.esc(r.reason) : trUI("no reason given")} ·
-                requested ${new Date(r.requested_at*1000).toLocaleDateString(uiLanguage)}`}</span></span>
+                requested ${new Date(r.requested_at*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()})}`}</span></span>
         <button class="btn sm danger" data-rc="approve-deletion" data-id="${states.esc(r.application_id)}">${trUI("Approve")}</button>
         <button class="btn sm" data-rc="decline-deletion-open" data-id="${states.esc(r.application_id)}">${open ? trUI("Close") : trUI("Decline")}</button>
     </div>
@@ -1372,8 +1373,8 @@ function _wireFairness(root, workflows) {
 }
 
 // ---------------------------------------------------------------------------
-const _today = _ => new Date().toISOString().substring(0, 10);
-const _tomorrow = _ => new Date(Date.now() + 86400000).toISOString().substring(0, 10);
+const _today = _ => localDate();
+const _tomorrow = _ => shiftDate(localDate(), 1);
 
 /** Monday to Sunday of the current week, as ISO dates. */
 function _thisWeek() {

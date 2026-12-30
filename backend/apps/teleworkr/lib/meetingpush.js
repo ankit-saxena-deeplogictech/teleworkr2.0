@@ -6,6 +6,7 @@
 const db = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 const languages = require(`${TELEWORKR_CONSTANTS.LIBDIR}/language.js`);
+const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const notifications = require(`${TELEWORKR_CONSTANTS.LIBDIR}/notifications.js`);
 const CATEGORIES = ["meeting_scheduled", "meeting_starting", "meeting_started"];
 const MAX_BROWSERS = 10;
@@ -77,13 +78,16 @@ exports.sendAsync = async (row, sender) => {
         [org_id, recipient_person_id]);
     if (!browsers.length || !await exports.employedAsync(org_id, recipient_person_id)) return;
     const payload = typeof row.payload == "string" ? JSON.parse(row.payload) : row.payload;
-    const language = await languages.preferenceAsync(org_id, recipient_person_id);
-    const message = JSON.stringify({notification_id, category, object_ref, payload,
-        ...notifications.presentation(row, language)});
     const now = Math.floor(Date.now()/1000);
     const expires = category == "meeting_started" ? now + 60 : payload.starts_at;
     const TTL = Math.min(600, expires - now);
     if (!Number.isFinite(TTL) || TTL < 0) return;
+    // Resolve the recipient's current profile at delivery. A background
+    // service worker cannot read the signed-in user's session.
+    const language = await languages.preferenceAsync(org_id, recipient_person_id);
+    const timezone = await profiletime.zoneAsync(org_id, recipient_person_id);
+    const message = JSON.stringify({notification_id, category, object_ref, payload, timezone,
+        ...notifications.presentation(row, language)});
     const transport = sender || _webPush();
     await Promise.all(browsers.map(async ({endpoint, p256dh, auth}) => {
         if (!_endpoint(endpoint)) return;

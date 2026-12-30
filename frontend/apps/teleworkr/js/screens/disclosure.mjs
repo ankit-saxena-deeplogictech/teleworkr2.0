@@ -14,6 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI, englishSuffix} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -182,7 +183,7 @@ async function _exportData() {
     const blob = new Blob([JSON.stringify(bundle, null, 2)], {type: "application/json"});
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `teleworkr-my-data-${new Date().toISOString().substring(0, 10)}.json`;
+    link.download = `teleworkr-my-data-${localDate()}.json`;
     link.click(); URL.revokeObjectURL(link.href);
     states.toast({message: trUI("Your record was exported — it leaves with you, which is the point.")});
 }

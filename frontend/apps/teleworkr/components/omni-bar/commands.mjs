@@ -1,5 +1,6 @@
 /** A3 command grammar. Parsing never executes a write or creates a task. */
 import {trUI} from "../../js/messages.mjs";
+import {localDate as profileDate, shiftDate} from "../../js/timezone.mjs";
 export const actions = {
     clock: {label: trUI("Clock in"), hint: trUI("Start the timer"), surface: "day", capability: "time.read_own"},
     focus: {label: trUI("Block focus time"), hint: trUI("Choose a slot on your calendar"), surface: "calendar"},
@@ -9,9 +10,7 @@ export const actions = {
 };
 
 export function localDate(days=0) {
-    const d = new Date();
-    d.setDate(d.getDate() + days);
-    return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0, 10);
+    return shiftDate(profileDate(), days);
 }
 
 export function parseCommand(query) {

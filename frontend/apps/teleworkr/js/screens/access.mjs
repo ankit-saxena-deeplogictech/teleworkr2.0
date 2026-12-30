@@ -13,6 +13,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -22,7 +23,7 @@ import {renderPendingRequests} from "./joinrequests.mjs";
 const API = "access", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 
 let state = null;
 

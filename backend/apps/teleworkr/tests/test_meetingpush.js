@@ -56,10 +56,17 @@ exports.runTestsAsync = async function(argv) {
             {recipient_person_id:bob.person_id}, {payload:{starts_at:1}}]) await push.sendAsync({...row, ...change}, sender);
         check("filter muted, expired, unrelated and other recipients", !sent.length);
         await languages.setOwnAsync(org, alice.person_id, "ja");
+        await spine.updateOwnProfileAsync(alice.person_id, {home_timezone: "Asia/Kolkata"});
         await push.sendAsync(row, sender);
         check("only the recipient can remove a subscription", sent.length == 1 && sent[0].payload.title == "Standup");
         check("push labels follow the recipient and meeting names are unchanged",
             sent[0].language == "ja" && sent[0].label.includes("会議") && sent[0].body == "Standup");
+        check("recipient timezone accompanies the original scheduled instant",
+            sent[0].timezone == "Asia/Kolkata" && sent[0].payload.starts_at == JSON.parse(row.payload).starts_at);
+        await spine.updateOwnProfileAsync(alice.person_id, {home_timezone: "America/New_York"});
+        const changed = [];
+        await push.sendAsync(row, {sendNotification: async (_, body) => changed.push(JSON.parse(body))});
+        check("a timezone change applies to the next alert without resubscribing", changed[0].timezone == "America/New_York");
         await push.sendAsync(row, {sendNotification: async () => {throw {statusCode:410};}});
         await push.sendAsync(row, sender);
         check("expired endpoint removed", sent.length == 1);

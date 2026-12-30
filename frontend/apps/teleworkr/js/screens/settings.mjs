@@ -61,7 +61,7 @@ export async function render(root) {
     const {shell} = await import("../shell.mjs");
     const reopen = session.get("__tw_reopen_language");
     session.remove("__tw_reopen_language");
-    state = {root, tab: reopen ? "locale" : "notifications", person: shell.projection?.person || {}};
+    state = {root, tab: reopen ? "locale" : "notifications", person: shell.projection?.person || {}, shell};
     await _view();
 }
 
@@ -154,8 +154,9 @@ function _profile(root) {
         const display_name = root.querySelector("#st-name").value.trim();
         const home_timezone = root.querySelector("#st-tz").value.trim();
         const result = await _call(API_SETTINGS, "update_profile", {display_name, home_timezone});
-        if (!result) return;
+        if (!result || result.person?.person_id !== state.person.person_id) return;
         state.person = result.person;
+        state.shell.applyProfile(result.person);
         states.toast({message: trUI("Saved.")});
     });
 }

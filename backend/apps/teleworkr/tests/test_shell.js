@@ -19,6 +19,7 @@ const capabilities = require(`${TELEWORKR_CONSTANTS.LIBDIR}/capabilities.js`);
 const shell = require(`${TELEWORKR_CONSTANTS.LIBDIR}/shell.js`);
 const shellapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/shell.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
+const windowsapi = require(`${TELEWORKR_CONSTANTS.APIDIR}/windows.js`);
 
 const TODAY = "2026-06-15";
 let passed = 0, failed = 0;
@@ -49,6 +50,7 @@ exports.runTestsAsync = async function(argv) {
         await _testCatalogue(w);
         await _testProjection(w);
         await _testWindowDeclaration(w);
+        await _testProfileTimezone(w);
         await _testHidingIsNotAuthorization(w);
         await _testNoEmployment(w);
         await _testOrgMissing(w);
@@ -211,6 +213,36 @@ async function _testWindowDeclaration(w) {
     const after = await shell.projectAsync({org_id: w.org_id, person_id: w.alice, asOf: TODAY});
     _check("declaring a window flips the signal", after.window_declared === true);
     _check("and the nag banner is gone", after.banners.length == 0, JSON.stringify(after.banners));
+}
+
+async function _testProfileTimezone(w) {
+    const actor = {org: w.org_id, id: `bob.${w.stamp}@example.invalid`};
+    const bootstrap = () => shellapi.doService({...actor, op: "bootstrap", asOf: TODAY});
+    const saveWindow = extra => windowsapi.doService({...actor, op: "set", timezone: "Europe/Berlin",
+        start_minute: 540, end_minute: 1020, days: [1,2,3,4,5], valid_from: TODAY, ...extra});
+    const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
+    const invalid = await saveWindow({home_timezone: "Not/AZone"});
+    _check("bad profile zone cannot leave setup half complete", !invalid.result && !(await bootstrap()).window_declared);
+    const saved = await saveWindow({home_timezone: "Asia/Kolkata", person_id: w.alice});
+    const fresh = await bootstrap();
+    _check("first-run home zone and work zone persist separately", saved.result &&
+        fresh.person.home_timezone == "Asia/Kolkata" && fresh.window_timezone == "Europe/Berlin");
+    _check("deadlines use the profile date ahead of UTC even when the window differs",
+        await profiletime.dateAsync(w.org_id, w.bob, Date.parse("2026-06-15T19:00:00Z")/1000) == "2026-06-16");
+    _check("a supplied person id cannot change another account's zone",
+        (await spine.getPersonAsync(w.alice)).home_timezone == "Europe/London");
+    const failed = await saveWindow({home_timezone: "Europe/London", valid_from: "2026-01-01"});
+    _check("a rejected schedule rolls back the profile change", !failed.result &&
+        (await bootstrap()).person.home_timezone == "Asia/Kolkata");
+    const later = await saveWindow({timezone: "America/New_York", valid_from: "2026-06-16"});
+    _check("a later work schedule does not reset the home zone", later.result &&
+        (await bootstrap()).person.home_timezone == "Asia/Kolkata");
+    await spine.updateOwnProfileAsync(w.bob, {home_timezone: ""});
+    const legacy = await bootstrap();
+    _check("legacy window fallback handles the previous local day",
+        await profiletime.dateAsync(w.org_id, w.bob, Date.parse("2026-06-15T01:00:00Z")/1000) == "2026-06-14");
+    _check("a window-only account retains a fallback without inventing a profile zone",
+        legacy.person.home_timezone == null && legacy.window_timezone == "America/New_York");
 }
 
 async function _testHidingIsNotAuthorization(w) {

@@ -19,6 +19,7 @@ import {session} from "/framework/js/session.mjs";
 import {apiman} from "./apiclient.mjs";
 import {states} from "./states.mjs";
 import {locale} from "./locale.mjs";
+import {localClock, localDate, safeZone, setUserZone, userZone} from "./timezone.mjs";
 import {meetingAlert, meetingCategories} from "../push/meeting.mjs";
 import {alertMeetings, watchMeetings, wireMeetingAlerts} from "./meetingalerts.mjs";
 import {render as renderDayBoard} from "./screens/dayboard.mjs";
@@ -96,7 +97,7 @@ const CATEGORY_META = {
     comment_mention: {label: trUI("Comment, mention, wiki change"), mutable: true}
 };
 
-let projection = null, currentSurface = null, clockState = null, clockTimer = null, pollTimer = null;
+let projection = null, currentSurface = null, clockState = null, clockTimer = null, pollTimer = null, dateTimer = null;
 let notifWatch = null, notifTimer = null, notifTab = "feed", chatTimer = null;
 let wizardStep = 1, wizardSkipped = false, wizardTimezone = null, wizardRoster = null;
 
@@ -107,14 +108,15 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
  * Boots the shell into the page. Called once, from main.html.
  */
 async function initShell() {
+    wizardStep = 1; wizardSkipped = false; wizardTimezone = wizardRoster = null;
     document.documentElement.lang = uiLanguage;
     _applyTheme(session.get(THEME_KEY)?.toString());
     _applyA11yPrefs(_a11yPrefs());
     document.querySelector("#surface").innerHTML = states.loading({rows: 4});
     if (!await refreshProjection()) return;
     _wireChrome();
-    _paintWhen();
-    setInterval(_paintWhen, 30000);
+    clearInterval(dateTimer);
+    dateTimer = setInterval(_paintWhen, 30000);
 
     // B2: first sign-in, no working window declared yet. Skippable — the
     // ongoing nag lives in the banner projectAsync now populates, not in
@@ -167,6 +169,7 @@ async function refreshProjection() {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_SHELL}`, "GET", {op: "bootstrap", ...me}, true);
     } catch (err) {response = null; LOG.error(`Shell bootstrap failed: ${err}`);}
 
+    if (me.id !== _me().id || me.org !== _me().org) return false;
     if (!response || !response.result) {
         // First-run: the org named by the IdP does not exist yet. Phase 0's
         // gate is "create an org, sign in via IdP" — this is the create half,
@@ -196,6 +199,8 @@ async function refreshProjection() {
         return false;
     }
     projection = response;
+    setUserZone(projection.person?.home_timezone || projection.window_timezone || "UTC");
+    _paintWhen();
     if (projection.access_required) {
         document.querySelector(".hdr").classList.add("awaiting-access");
         await renderJoinRequest(document.querySelector("#surface"));
@@ -223,7 +228,7 @@ async function refreshProjection() {
  */
 function _renderOrgBootstrap(loginResponse) {
     const root = document.querySelector("#surface");
-    const today = new Date().toISOString().substring(0, 10);
+    const today = localDate();
     const orgName = loginResponse.suborg || loginResponse.org || "";
     root.innerHTML = `<div class="page">
         <div class="orgboot">
@@ -293,7 +298,8 @@ function _renderWizardStep1() {
     const root = document.querySelector("#surface");
     document.querySelector("#tabs").innerHTML = "";
     const person = projection.person || {};
-    if (!wizardTimezone) wizardTimezone = person.home_timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (!wizardTimezone) wizardTimezone = projection.person?.home_timezone || projection.window_timezone ||
+        safeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) || "UTC";
 
     root.innerHTML = `<div class="page">
         <div class="orgboot">
@@ -301,7 +307,7 @@ function _renderWizardStep1() {
             <h2>${trUI`Welcome, ${states.esc(person.display_name || person.email || "")}`}</h2>
             <p class="t2 sm">${states.esc(person.email || "")}</p>
             <div class="orgboot-form">
-                <label class="col sm t3" style="grid-column:1/-1">${trUI("Timezone")}
+                <label class="col sm t3" style="grid-column:1/-1">${trUI("Home timezone")}
                     <input class="inp" id="wz-tz" data-optional value="${states.esc(wizardTimezone)}"></label>
                 <button class="btn pri" id="wz-continue">${trUI("Continue")}</button>
                 <button class="btn" id="wz-skip">${trUI("Skip — you can finish later")}</button>
@@ -311,6 +317,7 @@ function _renderWizardStep1() {
 
     root.querySelector("#wz-continue").addEventListener("click", _ => {
         wizardTimezone = root.querySelector("#wz-tz").value.trim() || wizardTimezone;
+        if (!_validWizardZone(wizardTimezone)) return;
         wizardStep = 2; _renderFirstRunWizard();
     });
     root.querySelector("#wz-skip").addEventListener("click", _ => {wizardSkipped = true; _enterShell();});
@@ -321,7 +328,7 @@ async function _renderWizardStep2() {
     root.innerHTML = `<div class="page">${states.loading({rows: 4})}</div>`;
     if (!wizardRoster) {
         const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/calendar`, "GET",
-            {op: "roster", date: new Date().toISOString().substring(0,10), ..._me()}, true);
+            {op: "roster", date: localDate(undefined, wizardTimezone), ..._me()}, true);
         wizardRoster = response?.roster || [];
     }
 
@@ -389,7 +396,7 @@ async function _renderWizardStep2() {
         // and there is nothing to preview against for someone who hasn't saved yet.
         const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/windows`, "GET",
             {op: "team_overlap", person_ids: cohort.map(p => p.person_id),
-                date: new Date().toISOString().substring(0,10), ..._me()}, true);
+                date: localDate(undefined, wizardTimezone), ..._me()}, true);
         if (!response?.result) {result.textContent = trUI("Couldn't check right now."); return;}
 
         const declared = response.per_person.filter(p => p.workday && p.span);
@@ -399,7 +406,8 @@ async function _renderWizardStep2() {
         }
         result.innerHTML = declared.map(p => {
             const name = cohort.find(c => c.person_id == p.person_id)?.display_name || p.person_id;
-            return `${states.esc(name)}: ${_wzClock(p.span.from)}–${_wzClock(p.span.to)} ${states.esc(p.timezone)}`;
+            const zone = p.timezone || userZone();
+            return `${states.esc(name)}: ${localClock(p.span.from*60, zone)}–${localClock(p.span.to*60, zone)} ${states.esc(zone)}`;
         }).join("<br>");
     });
 
@@ -407,26 +415,34 @@ async function _renderWizardStep2() {
         const days = [...root.querySelectorAll("[data-wz-day]:checked")].map(b => Number(b.getAttribute("data-wz-day")));
         if (!days.length) {states.toast({message: trUI("Pick at least one working day.")}); return;}
         const timezone = root.querySelector("#wz-window-tz").value.trim();
+        if (!_validWizardZone(timezone)) return;
         const button = root.querySelector("#wz-finish");
         button.disabled = true;
-        const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/windows`, "GET",
-            {op: "set", timezone, start_minute: _wzMinutes(root.querySelector("#wz-start").value),
-                end_minute: _wzMinutes(root.querySelector("#wz-end").value), days,
-                valid_from: new Date().toISOString().substring(0,10), ..._me()}, true);
+        let response;
+        try {
+            response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/windows`, "GET",
+                {op: "set", timezone, home_timezone: wizardTimezone,
+                    start_minute: _wzMinutes(root.querySelector("#wz-start").value),
+                    end_minute: _wzMinutes(root.querySelector("#wz-end").value), days,
+                    valid_from: localDate(undefined, timezone), ..._me()}, true);
+        } catch (err) {LOG.error(`Window setup failed: ${err}`);}
+        if (!button.isConnected) return;
         if (!response?.result) {
             button.disabled = false;
             states.toast({message: response?.reason || trUI("Could not save your working window.")});
             return;
         }
         states.toast({message: trUI("Working window set.")});
-        await refreshProjection();
-        await _enterShell();
+        if (await refreshProjection()) await _enterShell();
     });
 }
 
 const _wzMinutes = hhmm => {const [h, m] = (hhmm||"0:0").split(":").map(Number); return h*60 + (m||0);};
-const _wzClock = epochMinutes =>
-    new Date(epochMinutes*60000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
+function _validWizardZone(timeZone) {
+    if (safeZone(timeZone)) return true;
+    states.toast({message: trUI("Enter an IANA time zone, such as Europe/London.")});
+    return false;
+}
 
 /**
  * Switches the visible surface. Refuses to open one the projection does not
@@ -590,10 +606,20 @@ function _paintClock() {
 /** A2 carries the date and what is logged beside the instrument that produces it. */
 function _paintWhen() {
     const now = new Date();
-    const date = now.toLocaleDateString(uiLanguage, {weekday: "short", day: "numeric", month: "short"});
+    const zone = userZone();
+    const date = now.toLocaleDateString(uiLanguage, {timeZone: zone, weekday: "short", day: "numeric", month: "short"});
     const time = locale.formatTime(Math.floor(now.getTime()/1000));
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    document.querySelector("#hdr-date").textContent = `${date} · ${time} ${zone}`;
+    const header = document.querySelector("#hdr-date");
+    if (header) header.textContent = `${date} · ${time} ${zone}`;
+}
+
+function applyProfile(person) {
+    if (!person || person.person_id !== projection?.person?.person_id) return;
+    projection.person = person;
+    setUserZone(person.home_timezone || projection.window_timezone || "UTC");
+    _paintWhen();
+    _renderIdentity();
+    _renderMeMenu();
 }
 
 const _hms = total => {
@@ -661,8 +687,7 @@ async function _clockOp(op, extra={}) {
     return response;
 }
 
-const _time = seconds => seconds ?
-    new Date(seconds*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"}) : trUI("now");
+const _time = seconds => seconds ? locale.formatTime(seconds) : trUI("now");
 
 // ---------------------------------------------------------------------------
 // A9 — the notification bell: opens a panel, never a page
@@ -782,18 +807,18 @@ async function _renderNotifPanel() {
 
 /** Rows raised since the *previous* visit stay visually distinct for this viewing, then the watermark moves. */
 function _renderNotifFeed(body, feed) {
-    const ids = JSON.stringify(feed.notifications.map(n => n.notification_id));
+    const ids = JSON.stringify([userZone(), ...feed.notifications.map(n => n.notification_id)]);
     if (body.dataset.loaded == ids) return;
     body.dataset.loaded = ids;
     body.innerHTML = feed.notifications.length ? feed.notifications.map(row => {
-        const meeting = meetingAlert(row);
+        const meeting = meetingAlert(row, userZone());
         return `
         <div class="notif-item${row.unread ? " unread" : ""}">
             <div class="sm">${states.esc(row.label || trUI(CATEGORY_META[row.category]?.label) || statusLabel(row.category))}</div>
             ${meeting ? `<button class="btn sm" data-notif="meeting">${states.esc(meeting.body)}</button>` : ""}
             ${row.category == "access_requested" && _canReach("permissions") ?
                 `<button class="btn sm" data-notif="join">${trUI("Access requests")}</button>` : ""}
-            <div class="sm t3">${_relativeTime(row.raised_at)}</div>
+            <div class="sm t3">${_relativeTime(row.raised_at)} · ${localDate(row.raised_at)} ${locale.formatTime(row.raised_at)} ${states.esc(userZone())}</div>
         </div>`;
     }).join("") : `<div class="tr-empty">${trUI("Nothing yet.")}</div>`;
     for (const button of body.querySelectorAll("[data-notif=meeting]")) button.onclick = _openMeetings;
@@ -991,11 +1016,12 @@ function stopShell() {
     window.removeEventListener("hashchange", _taskLocationChanged);
     if (clockTimer) clearInterval(clockTimer);
     if (pollTimer) clearInterval(pollTimer);
+    clearInterval(dateTimer);
     if (notifTimer) clearInterval(notifTimer);
     if (chatTimer) clearInterval(chatTimer);
     clockTimer = pollTimer = notifTimer = null;
 }
 
-export const shell = {initShell, refreshProjection, setSurface, stopShell, toggleClock, refreshChatBadge: _refreshChatBadge,
+export const shell = {initShell, refreshProjection, applyProfile, setSurface, stopShell, toggleClock, refreshChatBadge: _refreshChatBadge,
     a11yPrefs: _a11yPrefs, setA11yPrefs,
     get projection() {return projection;}};

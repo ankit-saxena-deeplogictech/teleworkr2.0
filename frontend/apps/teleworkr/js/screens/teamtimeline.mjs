@@ -1,18 +1,38 @@
-/** E3 — render the calendar's leave-adjusted epoch-minute spans on one UTC axis. */
+/** E3 — render the calendar's leave-adjusted epoch-minute spans on the viewer's local day. */
 import {trUI} from "../messages.mjs";
 import {states} from "../states.mjs";
+import {userZone, localTime, localClock, localEpoch, dayStart, shiftDate} from "../timezone.mjs";
 
-const DAY = 1440;
-const percent = minutes => minutes / DAY * 100 + "%";
-const midnight = date => Date.parse(date + "T00:00:00Z") / 60000;
-const clock = minutes => new Date(minutes * 60000).toISOString().slice(11, 16);
+// Use elapsed minutes between local midnights. A clock change can add or
+// remove time, so a fixed 1,440-minute axis would misplace both bars and now.
+function dayAxis(date, zone) {
+    const start = dayStart(date, zone)/60, end = dayStart(shiftDate(date, 1), zone)/60;
+    return {start, end, percent: minutes => minutes / Math.max(1, end - start) * 100 + "%"};
+}
+
+export function clockRange(span, date, zone=userZone()) {
+    const time = minutes => {
+        const local = localTime(minutes*60, zone);
+        return local.date == date ? local.time : local.date + " " + local.time;
+    };
+    return time(span.from) + "–" + time(span.to);
+}
+
+// The chat API expects core hours as UTC clock values, not epoch seconds.
+export function utcProposal(date, from, to, zone=userZone()) {
+    const first = localEpoch(date, from, zone);
+    const last = localEpoch(to < from ? shiftDate(date, 1) : date, to, zone);
+    if (first == null || last == null || first >= last) return null;
+    const start = localClock(first, "UTC"), end = localClock(last, "UTC");
+    return start == end ? null : {from: start, to: end};
+}
 
 // Work in absolute minutes until clipping. Folding a night shift at midnight
 // would suggest a shared window with people working the previous morning.
-function periods(people, start) {
+function periods(people, start, end) {
     const changes = new Map();
     for (const {span} of people) {
-        const from = Math.max(start, span.from), to = Math.min(start + DAY, span.to);
+        const from = Math.max(start, span.from), to = Math.min(end, span.to);
         if (from >= to) continue;
         changes.set(from, (changes.get(from) || 0) + 1);
         changes.set(to, (changes.get(to) || 0) - 1);
@@ -35,16 +55,17 @@ function detail(person) {
         (person.unavailable_half == "am" ? trUI("Morning") : trUI("Afternoon"))].filter(Boolean).join(" · ");
 }
 
-export function timeline(board, date, names) {
-    const start = midnight(date);
+export function timeline(board, date, names, zone=userZone()) {
+    const {start, end, percent} = dayAxis(date, zone);
     const scheduled = board.per_person.filter(p => p.workday && p.span);
-    const parts = periods(scheduled, start);
-    const time = minutes => minutes >= start && minutes < start + DAY ? clock(minutes) :
-        new Date(minutes * 60000).toISOString().slice(0, 16).replace("T", " ");
-    const range = span => time(span.from) + "–" + time(span.to);
+    const range = span => clockRange(span, date, zone);
+    const parts = periods(scheduled, start, end).map(part => ({...part, label: range(part)}));
+    const ticks = [];
+    for (let t = start; t < end - 90; t += 180)
+        ticks.push(`<span style="left:${percent(t - start)}">${localClock(t*60, zone).replace(/:00$/, "")}</span>`);
     const band = span => parts.filter(p => p.from >= span.from && p.to <= span.to).map(p => {
         const kind = p.count == scheduled.length ? "tm-full" : p.count > 1 ? "tm-part" : "tm-solo";
-        return `<span class="tm-band ${kind}" title="${range(p)} UTC · ${trUI("Available")} ${p.count}"
+        return `<span class="tm-band ${kind}" title="${p.label} ${states.esc(zone)} · ${trUI("Available")} ${p.count}"
             style="left:${percent(p.from-start)};width:${percent(p.to-p.from)}"></span>`;
     }).join("");
     const row = (name, span, state, all=false) => `<div class="tm-lane${all ? " tm-all" : ""}">
@@ -53,18 +74,18 @@ export function timeline(board, date, names) {
         <div class="tm-track" aria-hidden="true">
             ${span ? band(span) : ""}
             ${span?.from < start ? '<b class="tm-before">‹</b>' : ""}
-            ${span?.to > start + DAY ? '<b class="tm-after">›</b>' : ""}
+            ${span?.to > end ? '<b class="tm-after">›</b>' : ""}
         </div></div>`;
     const available = board.span ? scheduled.length : 0;
     return `<section class="tm-card tm-timeline sm">
-        <div class="row wrap tm-key"><b>${trUI("Working hours")} · UTC</b>
+        <div class="row wrap tm-key"><b>${trUI("Working hours")} · ${states.esc(zone)}</b>
             <span><i class="tm-solo"></i>${trUI("Scheduled")}</span>
             <span><i class="tm-part"></i>${trUI("Partial overlap")}</span>
             <span><i class="tm-full"></i>${trUI("All-hands")}</span>
             <span class="push" data-tm-time hidden></span></div>
-        <div class="tm-chart">
+        <div class="tm-chart" style="--tm-step:${percent(180)}">
             <div class="tm-axis mono xs t2" aria-hidden="true">
-                ${["00","03","06","09","12","15","18","21","24"].map(h => `<span>${h}</span>`).join("")}
+                ${ticks.join("")}<span style="left:100%">24</span>
             </div>
             <div class="tm-lanes">
                 ${board.per_person.map(p => row(names[p.person_id] || p.person_id,
@@ -76,12 +97,13 @@ export function timeline(board, date, names) {
         </div></section>`;
 }
 
-export function updateNow(root, date) {
+export function updateNow(root, date, zone=userZone()) {
     const mark = root.querySelector("[data-tm-now]"), text = root.querySelector("[data-tm-time]");
     if (!mark || !text) return;
-    const now = Math.floor(Date.now()/60000), minute = now - midnight(date);
-    mark.hidden = text.hidden = minute < 0 || minute >= DAY;
+    const {start, end, percent} = dayAxis(date, zone);
+    const now = Math.floor(Date.now()/60000);
+    mark.hidden = text.hidden = now < start || now >= end;
     if (mark.hidden) return;
-    mark.style.left = percent(minute);
-    text.textContent = trUI("Now") + " " + clock(now) + " UTC";
+    mark.style.left = percent(now - start);
+    text.textContent = trUI("Now") + " " + localClock(now*60, zone) + " " + zone;
 }

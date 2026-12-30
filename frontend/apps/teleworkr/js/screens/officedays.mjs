@@ -4,6 +4,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate} from "../timezone.mjs";
 import {trUI, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -19,8 +20,7 @@ let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
-    const now = new Date();
-    const today = new Date(now.getTime() - now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+    const today = localDate();
     state = {root, weekStart: _mondayOf(today), today, editingDate: null};
     await _view();
 }
@@ -196,7 +196,7 @@ function _officeSetup(office) {
         <div class="row wrap od-inputs">
             <label>${trUI("Office name")} <input class="inp" name="office" maxlength="100" required pattern=".*\\S.*" value="${states.esc(office?.name || "")}"></label>
             <label>${trUI("Time zone")} <input class="inp" name="timezone" maxlength="80" required pattern=".*\\S.*" value="${states.esc(office?.timezone ||
-                Intl.DateTimeFormat().resolvedOptions().timeZone)}"></label>
+                userZone())}"></label>
             <label>${trUI("Release unclaimed desks at")} <input class="inp" data-optional type="time" name="release" value="${states.esc(office?.release_time || "")}"></label>
         </div>
         <p class="sm t2">${trUI("Leave the time blank to disable automatic release. Keep existing desk labels to preserve reservations.")}</p>

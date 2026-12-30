@@ -14,6 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -22,8 +23,8 @@ import {states} from "../states.mjs";
 const API = "security", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
-const _when = ts => ts ? new Date(ts*1000).toLocaleString(uiLanguage) : "—";
+const _today = _ => localDate();
+const _when = ts => ts ? new Date(ts*1000).toLocaleString(uiLanguage, {timeZone: userZone()}) : "—";
 
 const SIGNAL_LABELS = {new_device: trUI("new device"), outside_declared_window: trUI("outside declared working window")};
 

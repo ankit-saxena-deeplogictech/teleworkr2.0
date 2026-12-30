@@ -7,6 +7,8 @@ import {apiman} from "../../js/apiclient.mjs";
 import {clientEventId} from "../../js/clientevent.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../../js/states.mjs";
+import {localEpoch, shiftDate, userZone} from "../../js/timezone.mjs";
+import {locale} from "../../js/locale.mjs";
 import {actions, localDate, parseCommand, suggest, matchesTarget, findSections} from "./commands.mjs";
 
 const TYPES = {
@@ -123,7 +125,7 @@ function _open(options) {
             heading(name);
             for (const item of matches) add({key: type + item.id + (item.file_index ?? ""), item,
                 label: item.label, sub: type == "meeting" ? new Date(item.starts_at*1000).toLocaleString(uiLanguage,
-                    {dateStyle: "medium", timeStyle: "short"}) : item.sub, hint: "↗"});
+                    {timeZone: userZone(), dateStyle: "medium", timeStyle: "short"}) + " " + userZone() : item.sub, hint: "↗"});
         }
         list.innerHTML = html;
         const chosen = rows.findIndex(row => row.key == lastKey);
@@ -247,7 +249,7 @@ async function _execute(command, options) {
         }
         await options.refreshClock();
     } else if (action == "submit") {
-        const monday = localDate(-((new Date().getDay()+6)%7));
+        const today = localDate(), monday = shiftDate(today, -((new Date(today).getUTCDay()+6)%7));
         await _call("time", "submit", {week_start: monday});
         states.toast({message: trUI("Timesheet submitted.")});
     } else {
@@ -264,9 +266,10 @@ async function _workingHours(match, options) {
     if (meridiem == "pm" && hour < 12) hour += 12;
     if (meridiem == "am" && hour == 12) hour = 0;
     if (!meridiem && hour >= 1 && hour <= 7) hour += 12;
-    const target = new Date();
-    target.setHours(hour, minute, 0, 0);
-    const date = localDate(), minutes = target.getTime()/60000;   // Windows returns UTC epoch minutes.
+    const date = localDate();
+    const target = localEpoch(date, `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`);
+    if (target == null) return trUI("Choose a valid date and start time in your time zone.");
+    const minutes = target/60;   // Windows returns UTC epoch minutes.
     const {roster} = await _call("calendar", "roster", {date});
     const others = roster.filter(p => p.person_id != options.myPersonId);
     const team = others.filter(p => p.manager_person_id == options.managerId);
@@ -276,7 +279,7 @@ async function _workingHours(match, options) {
     const result = await _call("windows", "team_overlap", {person_ids: [...names.keys()], date});
     const working = result.per_person.filter(p => p.workday && p.span && minutes >= p.span.from && minutes < p.span.to)
         .map(p => names.get(p.person_id));
-    const label = target.toLocaleTimeString(uiLanguage, {hour: "numeric", minute: "2-digit"});
+    const label = locale.formatTime(target) + " " + userZone();
     return working.length ? trUI`Working at ${label} · ${working.join(", ")}` : trUI`Nobody nearby is working at ${label}.`;
 }
 

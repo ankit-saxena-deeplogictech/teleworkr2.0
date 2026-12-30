@@ -11,6 +11,7 @@
  * (C) 2026 TekMonks. All rights reserved.
  */
 
+const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const taskVisibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const windows = require(`${TELEWORKR_CONSTANTS.LIBDIR}/windows.js`);
@@ -60,15 +61,16 @@ exports.briefAsync = async function(request) {
         ...await _assignedItemsAsync(org_id, person_id, mine, since, copy)];
     items.sort((a, b) => a.at - b.at);
 
+    const today = await profiletime.dateAsync(org_id, person_id);
     const summary = {
         meetings: 0,     // honest zero until the calendar exists
         blocked_tasks: mine.filter(task => task.status == "blocked").length,
-        due_today: mine.filter(task => task.due_date == _todayISO()).length,
-        overdue: mine.filter(task => task.due_date && task.due_date < _todayISO() &&
+        due_today: mine.filter(task => task.due_date == today).length,
+        overdue: mine.filter(task => task.due_date && task.due_date < today &&
             task.status != "done" && task.status != "blocked").length};
 
     // no declared window -> "who's awake" cannot be computed; plain chronological fallback
-    const ownWindow = await windows.windowAsOfAsync(org_id, person_id, _todayISO());
+    const ownWindow = await windows.windowAsOfAsync(org_id, person_id, today);
     if (!ownWindow) return {state: "chronological", since, items, notifications:
         await notifications.briefQueueAsync(org_id, person_id, language), summary: null, suggested_order: null};
 
@@ -214,6 +216,5 @@ async function _itemAsync(org_id, row, copy, bucket, why) {
         why, other_availability: otherAvailability};
 }
 
-const _todayISO = () => new Date().toISOString().substring(0, 10);
 
 exports.BUCKETS = BUCKETS;

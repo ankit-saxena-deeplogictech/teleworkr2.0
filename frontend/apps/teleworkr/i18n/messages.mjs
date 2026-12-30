@@ -1,5 +1,8 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Shared working window": ["काम का साझा समय","共通勤務時間帯"],
+    "No overlap — the pairs to work around": ["साझा समय नहीं — समन्वय की ज़रूरत वाले जोड़े","勤務時間が重ならない組み合わせ"],
+    "Choose two different times outside a daylight-saving change.": ["घड़ी बदलने की अवधि के बाहर दो अलग-अलग समय चुनें।","夏時間の切り替えを避けて、異なる時刻を2つ選択してください。"],
     "At least {0} invitees required": ["कम से कम {0} आमंत्रित लोग ज़रूरी हैं","招待者が{0}人以上必要です"],
     "{0} of {1} responses": ["{1} में से {0} जवाब","必要な{1}件のうち{0}件の回答"],
     "Audience too small": ["आमंत्रित लोगों की संख्या बहुत कम है","招待人数が不足しています"],

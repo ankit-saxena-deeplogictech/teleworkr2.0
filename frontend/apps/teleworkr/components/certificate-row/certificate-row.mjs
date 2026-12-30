@@ -10,12 +10,13 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone} from "../../js/timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../../js/messages.mjs";
 import {states} from "../../js/states.mjs";
 
 const _esc = states.esc;
 const _ymd = seconds => seconds ? new Date(seconds*1000).toLocaleDateString(uiLanguage,
-    {year: "numeric", month: "short", day: "numeric"}) : "—";
+    {timeZone: userZone(), year: "numeric", month: "short", day: "numeric"}) : "—";
 
 /**
  * Renders one certificate row.

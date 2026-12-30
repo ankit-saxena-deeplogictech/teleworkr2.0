@@ -11,6 +11,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate, shiftDate} from "../timezone.mjs";
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -20,9 +21,9 @@ import {states} from "../states.mjs";
 const API = "activity", API_CALENDAR = "calendar";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
-const _daysAgo = n => new Date(Date.now() - n*86400000).toISOString().substring(0, 10);
-const _when = ts => ts ? new Date(ts*1000).toLocaleString(uiLanguage) : "—";
+const _today = _ => localDate();
+const _daysAgo = n => shiftDate(localDate(), -n);
+const _when = ts => ts ? new Date(ts*1000).toLocaleString(uiLanguage, {timeZone: userZone()}) : "—";
 // CSV durations retain the existing machine-readable units.
 const _csvDuration = seconds => `${Math.floor((seconds||0)/3600)}h ${String(Math.floor(((seconds||0)%3600)/60)).padStart(2, "0")}m`;
 const _hm = seconds => locale.formatDuration(seconds || 0);

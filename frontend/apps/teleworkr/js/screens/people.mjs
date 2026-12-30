@@ -10,6 +10,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI, englishSuffix} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
@@ -32,7 +33,7 @@ let state = null;
 export async function render(root) {
     state = {root, tab: "checklist", status: null,
         peopleImport: {},
-        balancesImport: {text: "", cutover: new Date().toISOString().substring(0, 10), preview: null, batch: null}};
+        balancesImport: {text: "", cutover: localDate(), preview: null, batch: null}};
     await _view();
 }
 

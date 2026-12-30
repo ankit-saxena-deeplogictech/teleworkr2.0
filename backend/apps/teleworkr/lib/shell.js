@@ -288,6 +288,8 @@ exports.projectAsync = async function(request) {
         // A7 publishes coverage per role so "what is this person's product" is answerable
         coverage: {visible: visible.length, total: Object.keys(SURFACES).length},
         window_declared: Boolean(openWindow),
+        // Legacy onboarding only stored the zone on the working window.
+        window_timezone: openWindow?.timezone || null,
         // A2's system banner slot. Sources attach here as integrations land; an
         // empty list means nothing is degraded, never that nothing was checked.
         banners: openWindow ? [] : [{level: "degraded", source: "window_missing",

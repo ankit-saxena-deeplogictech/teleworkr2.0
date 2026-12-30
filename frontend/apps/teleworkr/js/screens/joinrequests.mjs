@@ -1,4 +1,5 @@
 /** Workspace membership starts with the identity and organisation in the signed session. */
+import {userZone} from "../timezone.mjs";
 import {trUI, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -97,7 +98,7 @@ export async function renderPendingRequests(root, refresh) {
         <div class="row"><h2 class="grow">${trUI("Access requests")}</h2><button class="btn" data-refresh>${trUI("Refresh")}</button></div>
         ${requests.map(row => `<form class="tr-track-row row">
             <div class="col grow"><b>${states.esc(row.display_name)}</b><span class="sm">${states.esc(row.email)}</span>
-                <span class="sm t3">${states.esc(row.org_id)} · ${new Date(row.created_at*1000).toLocaleString(uiLanguage)}</span>
+                <span class="sm t3">${states.esc(row.org_id)} · ${new Date(row.created_at*1000).toLocaleString(uiLanguage, {timeZone: userZone()})}</span>
                 <span class="sm" role="alert"></span></div>
             <label class="col sm">${trUI("Jurisdiction")}<input class="inp" name="jurisdiction" required maxlength="80"
                 value="${states.esc(row.jurisdiction)}"></label>

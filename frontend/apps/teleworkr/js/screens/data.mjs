@@ -13,6 +13,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate} from "../timezone.mjs";
 import {trUI, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -21,8 +22,8 @@ import {states} from "../states.mjs";
 const API = "data", API_CALENDAR = "calendar", API_DISCLOSURE = "disclosure";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
-const _when = ts => ts ? new Date(ts*1000).toLocaleDateString(uiLanguage) : "—";
+const _today = _ => localDate();
+const _when = ts => ts ? new Date(ts*1000).toLocaleDateString(uiLanguage, {timeZone: userZone()}) : "—";
 
 let state = null;
 

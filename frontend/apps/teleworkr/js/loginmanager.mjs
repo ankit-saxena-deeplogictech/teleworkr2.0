@@ -9,6 +9,7 @@ import {session} from "/framework/js/session.mjs";
 import {securityguard} from "/framework/js/securityguard.mjs";
 import {apiman} from "./apiclient.mjs";
 import {disableMeetingAlerts, watchMeetings} from "./meetingalerts.mjs";
+import {setUserZone} from "./timezone.mjs";
 
 const LOGOUT_LISTENERS = "__loginmanager_logout_listeners", 
     TIMEOUT_CURRENT = "__loginmanager_timeout_current";
@@ -18,6 +19,7 @@ function handleLoginResult(fetchResponse) {
 
     const apiURL = fetchResponse.url, headers = fetchResponse.headers, jsonResponseObject = fetchResponse.response;
     if (jsonResponseObject && jsonResponseObject.result) {
+        setUserZone(jsonResponseObject.home_timezone);
         apiman.addJWTToken(apiURL, headers, jsonResponseObject);
         session.set(APP_CONSTANTS.USERID, jsonResponseObject.id); 
         session.set(APP_CONSTANTS.USERNAME, jsonResponseObject.name);
@@ -39,6 +41,7 @@ const addLogoutListener = (modulePath, exportToCall, functionToCall) => {
 }
 
 async function logout(dueToTimeout) {
+    setUserZone(null);
     watchMeetings(null);
     try {await disableMeetingAlerts();} catch {LOG.warn("Could not unregister meeting alerts on logout.");}
     LOG.info(`Logout of user ID: ${session.get(APP_CONSTANTS.USERID)}${dueToTimeout?" due to timeout":""}.`);

@@ -16,6 +16,7 @@
  * License: See enclosed LICENSE file.
  */
 
+import {localClock} from "../timezone.mjs";
 import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -81,7 +82,7 @@ export async function render(root) {
         if (card.isConnected) card.innerHTML = _presence(response?.result && response.presence);
     });
     root.querySelector('[data-db="reconstruct"]')?.addEventListener("click", async _ => {
-        const changed = await gapFiller.open({date: board.date});
+        const changed = await gapFiller.open({date: board.clock.date || board.date});
         if (changed) render(root);
     });
     _wireBrief(root, board);
@@ -155,7 +156,7 @@ async function _reconstructCardHtml(board) {
     if (board.clock.state == "not_clocked_in") return "";
     let response; try {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_TIME}`, "GET",
-            {op: "gaps", entry_date: board.date, ..._me()}, true);
+            {op: "gaps", entry_date: board.clock.date || board.date, ..._me()}, true);
     } catch (err) {response = null;}
     if (!response?.result || !response.window || !response.gaps.length) return "";
 
@@ -305,7 +306,7 @@ async function _overlapLineFor(board, topItem, shell) {
 }
 
 function _greeting(name) {
-    const hour = new Date().getHours();
+    const hour = Number(localClock(Date.now()/1000).slice(0, 2));
     const part = hour < 12 ? trUI("morning") : hour < 18 ? trUI("afternoon") : trUI("evening");
     return trUI`Good ${part}${name ? `, ${name}` : ""}`;
 }

@@ -24,7 +24,7 @@ exports.doService = async jsonReq => {
         switch (jsonReq.op) {
             case "set": {
                 const window = await windows.setWindowAsync({org_id: jsonReq.org, person_id: actor.person_id,
-                    timezone: jsonReq.timezone, start_minute: jsonReq.start_minute,
+                    timezone: jsonReq.timezone, home_timezone: jsonReq.home_timezone, start_minute: jsonReq.start_minute,
                     end_minute: jsonReq.end_minute, days: jsonReq.days,
                     valid_from: jsonReq.valid_from, note: jsonReq.note, recorded_by: actor.person_id});
                 return {...CONSTANTS.TRUE_RESULT, window};

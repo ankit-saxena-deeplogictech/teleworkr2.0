@@ -3,6 +3,7 @@
  * checked by the server. Local edits invalidate the review and publication UI.
  * (C) 2026 TekMonks. All rights reserved.
  */
+import {localDate} from "../timezone.mjs";
 import {trUI} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -14,7 +15,7 @@ const scopeStatuses = scope => Array.isArray(scope.status) ? scope.status.slice(
 const scopeLabel = scope => [scope.jurisdiction, scope.contract_type, scopeStatuses(scope).join(", ")].filter(Boolean).join(" · ");
 const scopeKey = scope => [scope.jurisdiction, scope.contract_type || "", scopeStatuses(scope).sort().join(",")].join("|");
 const ref = draft => draft ? {draft_id: draft.draft_id, revision: draft.revision} : {};
-const _today = () => new Date().toISOString().slice(0, 10);
+const _today = () => localDate();
 
 async function _call(op, extra={}) {
     const response = await apiman.rest({url: APP_CONSTANTS.API_PATH + "/leavepolicy", type: "POST",

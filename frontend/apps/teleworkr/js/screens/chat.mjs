@@ -14,6 +14,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate} from "../timezone.mjs";
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -26,12 +27,12 @@ const EMOJI = ["👍", "🙏", "😀", "😂", "😍", "🎉", "👀", "✅", "�
 
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 /** The server JSON-parses every GET value ("42" -> 42, "true" -> true, "null" -> null), so free text is sent
  *  JSON-encoded and arrives as exactly the string typed. */
 const _text = value => JSON.stringify(String(value ?? ""));
-const _time = ts => new Date(ts*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
-const _dayLabel = ts => new Date(ts*1000).toLocaleDateString(uiLanguage, {weekday: "short", day: "numeric", month: "short"});
+const _time = ts => new Date(ts*1000).toLocaleTimeString(uiLanguage, {timeZone: userZone(), hour: "2-digit", minute: "2-digit"});
+const _dayLabel = ts => new Date(ts*1000).toLocaleDateString(uiLanguage, {timeZone: userZone(), weekday: "short", day: "numeric", month: "short"});
 const _initial = name => (name||"?").trim()[0]?.toUpperCase() || "?";
 
 let state = null;

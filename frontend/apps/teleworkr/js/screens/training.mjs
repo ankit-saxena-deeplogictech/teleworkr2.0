@@ -15,6 +15,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {userZone, localDate} from "../timezone.mjs";
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {clientEventId} from "../clientevent.mjs";
@@ -395,7 +396,7 @@ function _printCertificate(row) {
         <div class="rule"></div>
         <p><b>${trUI("Course:")}</b> ${row.title} (v${row.version})</p>
         <p><b>${trUI("Issued:")}</b> ${new Date(row.issued_at*1000).toLocaleDateString(uiLanguage,
-            {year:"numeric", month:"long", day:"numeric"})}</p>
+            {timeZone: userZone(), year:"numeric", month:"long", day:"numeric"})}</p>
         <p><b>${trUI("Expires:")}</b> ${row.expires_on || trUI("does not expire")}</p>
         <div class="rule"></div>
         <p class="mono">${trUI`Verification code: ${row.verification_code}`}</p>
@@ -409,7 +410,7 @@ async function _export() {
     const blob = new Blob([JSON.stringify(record, null, 2)], {type: "application/json"});
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `teleworkr-training-record-${new Date().toISOString().substring(0, 10)}.json`;
+    link.download = `teleworkr-training-record-${localDate()}.json`;
     link.click(); URL.revokeObjectURL(link.href);
     states.toast({message: trUI("Training record exported — it leaves with you, which is the point.")});
 }
@@ -445,7 +446,7 @@ async function _assign(root) {
                     ${courses.map(c => option(c.course_code, `${c.title} · ${c.course_code}`)).join("")}
                 </select></label>
             <label class="tw-field">${trUI("Due date")}
-                <input class="inp" required id="tr-assign-due" type="date" min="${new Date().toISOString().slice(0, 10)}"></label>
+                <input class="inp" required id="tr-assign-due" type="date" min="${localDate()}"></label>
         </div>
         <div class="row wrap">
             <label class="tw-field" ${groups.length ? "" : "hidden"}>${trUI("Assign to")}
@@ -635,7 +636,7 @@ function _courseComposerHtml(draft, board) {
         </div>
         ${existing ? `<details><summary>${trUI`Version history (${draft.history.length})`}</summary>
             ${draft.history.map(row => `<p class="sm">v${row.version} · ${states.esc(row.title)} ·
-                ${new Date(row.published_at * 1000).toISOString().slice(0, 10)}${row.version === existing.version ? trUI(" · Published") : ""}</p>`).join("")}
+                ${localDate(row.published_at)}${row.version === existing.version ? trUI(" · Published") : ""}</p>`).join("")}
             </details>` : ""}
         <div class="tc-fields">
             <label>${trUI("Course title")}<input class="inp" required id="tc-title" value="${states.esc(draft.title)}"></label>

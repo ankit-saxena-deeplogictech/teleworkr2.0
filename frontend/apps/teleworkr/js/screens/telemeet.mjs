@@ -24,6 +24,7 @@ import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {revealResult} from "./findresult.mjs";
 import {locale} from "../locale.mjs";
+import {localClock, localDate, userZone} from "../timezone.mjs";
 import {renderMeetingScheduler} from "./meetingplan.mjs";
 
 const API = "telemeet", API_POST = "telemeetpost", API_CALENDAR = "calendar";
@@ -31,12 +32,11 @@ const HEARTBEAT_MS = 4000, SIGNAL_MS = 1000, DEGRADED_AFTER_MS = 6000, LOBBY_POL
 
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
 const _initial = name => (name||"?").trim()[0]?.toUpperCase() || "?";
 /** The server JSON-parses every GET value, so free text is sent JSON-encoded and arrives exactly as typed. */
 const _text = value => JSON.stringify(String(value ?? ""));
-const _clock = epoch => new Date(epoch*1000).toLocaleTimeString(uiLanguage, {hour: "2-digit", minute: "2-digit"});
-const _meetingDate = new Intl.DateTimeFormat(uiLanguage, {weekday: "short", day: "numeric", month: "short", year: "numeric"});
+const _meetingDate = epoch => new Date(epoch*1000).toLocaleDateString(uiLanguage,
+    {timeZone: userZone(), weekday: "short", day: "numeric", month: "short", year: "numeric"});
 const _mins = seconds => trUI`${Math.max(1, Math.round(seconds/60))} min`;
 
 let state = null;    // the screen
@@ -93,7 +93,7 @@ export async function render(surface, item) {
     const shell = (await import("../shell.mjs")).shell;
     if (!root.isConnected) return;
     state = {surface, root, shell, myId: shell.projection?.person?.person_id, roster: [], view: "lobby", data: null};
-    state.roster = (await _call(API_CALENDAR, "roster", {date: _today()}))?.roster || [];
+    state.roster = (await _call(API_CALENDAR, "roster", {date: localDate()}))?.roster || [];
 
     if (!root.isConnected) return;
     if (pending) return await _enter(pending);
@@ -137,7 +137,7 @@ async function _lobby() {
         </div>
         <div class="tmt-card">
             <div class="tmt-head"><h2 class="disp grow">${trUI("Scheduled meetings")}</h2>
-                <span class="sm t3">${states.esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}</span></div>
+                <span class="sm t3">${states.esc(userZone())}</span></div>
             <div id="tmt-scheduled">${states.loading({rows: 2})}</div>
         </div>
     </div>`;
@@ -217,7 +217,7 @@ function _lobbyRow(meeting, room) {
     const people = ids.map(id => states.esc(_nameOf(id))).join(", ");
     let time;
     if (meeting) {
-        const start = _meetingDate.format(meeting.starts_at*1000), end = _meetingDate.format(meeting.ends_at*1000);
+        const start = _meetingDate(meeting.starts_at), end = _meetingDate(meeting.ends_at);
         time = `${start} · ${locale.formatTime(meeting.starts_at)} – ${start == end ? "" : end + " · "}${locale.formatTime(meeting.ends_at)}`;
     } else time = trUI`Started by ${states.esc(room.owner_name)} · ${locale.formatTime(room.created_at)}`;
     const action = meeting?.meeting_url ? `<a class="btn pri" href="${states.esc(meeting.meeting_url)}"
@@ -561,7 +561,8 @@ async function _stopRecording(tell, call=rtc) {
     if (tell && call === rtc) await _call(API, "recording", {room_id: call.room_id, on: false}, true);
     const blob = new Blob(rec.chunks, {type: rec.mime}), link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = `${rec.title.replace(/[^\w\- ]+/g, "").trim() || "call"} ${new Date().toISOString().substring(0, 16).replace(/[:T]/g, "-")}.webm`;
+    const now = Date.now()/1000;
+    link.download = `${rec.title.replace(/[^\w\- ]+/g, "").trim() || "call"} ${localDate(now)}-${localClock(now).replace(":", "-")}.webm`;
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(_ => URL.revokeObjectURL(link.href), 60000);
     if (rtc) {_paintControls(); _renderBanners();}
@@ -671,6 +672,7 @@ function _renderSide(full) {
         <span class="av">${states.esc(_initial(p.display_name))}</span>
         <div><div style="font-size:12.5px">${states.esc(p.display_name)}${p.is_me ? trUI(" · you") : ""}${p.is_owner ? trUI(" · host") : ""}${p.hand_raised ? ` · <b class="tmt-hand">${trUI("hand up")}</b>` : ""}${p.recording ? ` · <b class="tmt-rec">${trUI("REC")}</b>` : ""}</div>
             <div class="tmt-sub">${p.local_time ? trUI`${states.esc(p.local_time)} local` : trUI("local time unknown")}${
+                p.local_time && p.timezone ? " · " + states.esc(p.timezone) : ""}${
                 p.asleep ? trUI(" · outside their hours — gets the notes in their brief") : ""}</div></div>
         ${p.hand_raised && data.is_owner && !p.is_me ? `<button class="btn" data-lower="${states.esc(p.person_id)}">${trUI("Lower")}</button>` : ""}
         <span class="tmt-chip ${p.in_call ? "in" : (p.asleep ? "asleep" : "invited")}">${p.in_call ? trUI("in call") : (p.asleep ? "asleep" : "invited")}</span></div>`).join("");
@@ -679,7 +681,7 @@ function _renderSide(full) {
 
     const chat = side.querySelector("#tmt-chat"), atEnd = chat.scrollTop + chat.clientHeight >= chat.scrollHeight - 8;
     chat.innerHTML = (data.chat || []).length ? data.chat.map(m => `<div class="tmt-msg${m.person_id == state.myId ? " mine" : ""}">
-        <b>${states.esc(m.person_id == state.myId ? trUI("You") : _nameOf(m.person_id))}</b> <span class="t3">${states.esc(_clock(m.created_at))}</span><br>${states.esc(m.text)}</div>`).join("") :
+        <b>${states.esc(m.person_id == state.myId ? trUI("You") : _nameOf(m.person_id))}</b> <span class="t3">${states.esc(locale.formatTime(m.created_at))} ${states.esc(userZone())}</span><br>${states.esc(m.text)}</div>`).join("") :
         `<div class="sm t3">${trUI("No messages yet.")}</div>`;
     if (atEnd) chat.scrollTop = chat.scrollHeight;
 

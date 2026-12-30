@@ -15,6 +15,7 @@
  * License: See the enclosed LICENSE file.
  */
 
+import {localDate} from "../timezone.mjs";
 import {trUI, englishSuffix} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -23,7 +24,7 @@ import {states} from "../states.mjs";
 const API_TIME = "time", API_LEAVE = "leave", API_CALENDAR = "calendar", API_NOTIF = "notifications";
 const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
     org: session.get(APP_CONSTANTS.USERORG)?.toString()});
-const _today = _ => new Date().toISOString().substring(0, 10);
+const _today = _ => localDate();
 const _hm = seconds => `${Math.floor(seconds/3600)}:${String(Math.floor((seconds%3600)/60)).padStart(2, "0")}`;
 const _daysBetween = (fromISO, toISO) =>
     Math.round((Date.parse(`${toISO}T00:00:00Z`) - Date.parse(`${fromISO}T00:00:00Z`)) / 86400000);
