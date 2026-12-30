@@ -51,6 +51,7 @@ exports.runTestsAsync = async function(argv) {
         await _testAPI(w);
         await _testNotificationWiring(w);
         await _testCalendarDeadlines(w);
+        await _testRules(w);
         await _testVisibility(w);
         await _testAssignment(w);
     } catch (err) {
@@ -412,6 +413,44 @@ async function _testCalendarDeadlines(w) {
 // ---------------------------------------------------------------------------
 // world and cleanup
 // ---------------------------------------------------------------------------
+
+async function _testRules(w) {
+    const base = {org_id: w.org_id, actor_person_id: w.alice};
+    const create = title => tasks.createTaskAsync({...base, title});
+    const task = await tasks.createTaskAsync({...base, title: "  Handover  ", due_date: "2028-02-29", due_time_minutes: 0});
+    const target = {...base, task_ref: task.task_ref};
+    const update = changes => tasks.updateTaskAsync({...target, changes});
+    _check("creation trims the title and accepts leap day", task.title == "Handover" && task.due_date == "2028-02-29");
+    for (const invalid of [{due_date: "2027-02-29"}, {due_date: "2026-04-31"}, {title: "  "},
+        {due_time_minutes: 1440}, {status: "blocked"}]) {
+        await _checkThrows("invalid create", () => tasks.createTaskAsync({...base, title: "Invalid", ...invalid}));
+        await _checkThrows("invalid update", () => update(invalid));
+    }
+    await _checkThrows("a subtask cannot be created blocked", () => tasks.addSubtaskAsync({...base,
+        parent_task_ref: task.task_ref, title: "Invalid", status: "blocked"}));
+    const before = await tasks.taskDetailAsync(target);
+    _check("failed writes leave no activity or child", before.events.length == 1 && !before.subtasks.length &&
+        before.task.title === task.title && before.task.due_date === task.due_date);
+    const cleared = await update({due_date: null, title: "  Ready "});
+    _check("clearing a date clears the time, edits trim the title",
+        cleared.due_date === null && cleared.due_time_minutes === null && cleared.title == "Ready");
+
+    const link = blocker => ({...base, blocker_task_ref: blocker.task_ref, blocked_task_ref: task.task_ref});
+    const one = link(await create("One")), two = link(await create("Two"));
+    await _checkThrows("a blank block reason is refused", () => tasks.addBlockAsync({...one, reason: "  "}));
+    for (const pair of [one, two]) await tasks.addBlockAsync({...pair, reason: "  Waiting  "});
+    await _checkThrows("cannot finish over active blockers", () => update({status: "done"}));
+    await _checkThrows("a stale choice cannot clear two blockers", () => tasks.resolveBlockAsync({...one, next_status: "done"}));
+    _check("failed unblock rolls back", (await tasks.taskDetailAsync(target)).blockers.length == 2);
+    await tasks.resolveBlockAsync(one);
+    await _checkThrows("a repeated unblock cannot add history", () => tasks.resolveBlockAsync(one));
+    const last = await tasksapi.doService({op: "unblock", org: w.org_id, id: w.aliceEmail, ...two, next_status: "done"});
+    _check("last unblock and deliberate completion are atomic", last.result && (await tasks.taskDetailAsync(target)).task.status == "done");
+    await update({status: "in_review"});
+    const reopened = await tasks.taskDetailAsync(target);
+    _check("reopening records who changed the state", reopened.events.some(e => e.action == "task.status_changed" &&
+        e.actor_person_id == w.alice && JSON.parse(e.detail).from == "done" && JSON.parse(e.detail).to == "in_review"));
+}
 
 async function _testVisibility(w) {
     const create = (title, assignee_person_id) => tasks.createTaskAsync({org_id: w.org_id, actor_person_id: w.alice,

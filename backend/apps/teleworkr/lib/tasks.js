@@ -356,37 +356,27 @@ exports.updateTaskAsync = async function(request) {
         const task = await _taskByRefViaAsync(exec, request.org_id, request.task_ref, scope);
         if (!task) throw new Error(`Task ${request.task_ref} was not found.`);
         const changes = {...request.changes};
-        _validateEstimate(changes.estimate_minutes);
-
-        if (changes.status !== undefined && !Object.values(STATUS).includes(changes.status)) throw new Error(
-            `Unknown status ${JSON.stringify(changes.status)}. Known: ${Object.values(STATUS).join(", ")}.`);
-        if (changes.status == STATUS.BLOCKED && task.status != STATUS.BLOCKED) {
-            const activeBlocks = await exec.getQuery(
-                `SELECT * FROM task_relation WHERE org_id=? AND to_task_id=? AND relation_type='blocks' AND resolved_at IS NULL`,
+        if (changes.due_date === null && changes.due_time_minutes === undefined) changes.due_time_minutes = null;
+        _validateFields(changes, task);
+        if (changes.status !== undefined && (changes.status == STATUS.BLOCKED || task.status == STATUS.BLOCKED)) {
+            const active = await exec.getQuery(
+                `SELECT reason FROM task_relation WHERE org_id=? AND to_task_id=? AND relation_type='blocks' AND resolved_at IS NULL`,
                 [request.org_id, task.task_id]);
-            if (!activeBlocks.length) throw new Error(
+            if (changes.status == STATUS.BLOCKED && !active.some(row => row.reason?.trim())) throw new Error(
                 "Blocked without a blocker is just a colour (D1). Create the block relation first.");
+            if (changes.status != STATUS.BLOCKED && active.length)
+                throw new Error("Resolve the active blockers before changing status.");
         }
-        if (changes.priority !== undefined && !Object.values(PRIORITIES).includes(changes.priority))
-            throw new Error(`Unknown priority ${JSON.stringify(changes.priority)}.`);
-        if (changes.due_date !== undefined && !ISO_DATE.test(changes.due_date))
-            throw new Error("due_date must be an ISO calendar date (YYYY-MM-DD).");
 
-        const from = {}, to = {};
-        for (const key of Object.keys(changes)) {from[key] = task[key]; to[key] = changes[key];}
-
-        const assignments = []; let sql = "UPDATE task SET updated_at=?", params = [_now()];
-        for (const key of Object.keys(changes)) {
-            sql += `, ${key}=?`; params.push(changes[key] === undefined ? null : changes[key]);
-            assignments.push(key);
-        }
-        sql += " WHERE task_id=?"; params.push(task.task_id);
-        await exec.runCmd(sql, params);
+        const keys = Object.keys(changes).filter(key => task[key] !== changes[key]);
+        if (!keys.length) return task;
+        await exec.runCmd(`UPDATE task SET updated_at=?, ${keys.map(key => key + "=?").join(", ")} WHERE task_id=?`,
+            [_now(), ...keys.map(key => changes[key]), task.task_id]);
 
         if (changes.status !== undefined && changes.status != task.status)
             await _appendEventViaAsync(exec, request.org_id, task.task_id, request.actor_person_id,
                 "task.status_changed", {from: task.status, to: changes.status});
-        const fieldChanges = Object.keys(changes).filter(key => key != "status" && (task[key] ?? null) != (changes[key] ?? null));
+        const fieldChanges = keys.filter(key => key != "status");
         if (fieldChanges.length)
             await _appendEventViaAsync(exec, request.org_id, task.task_id, request.actor_person_id,
                 "task.updated", {changed: fieldChanges, from: Object.fromEntries(fieldChanges.map(k => [k, task[k]])),
@@ -445,7 +435,7 @@ exports.assignTaskAsync = async function(request) {
 exports.addBlockAsync = async function(request) {
     const scope = await _readScopeAsync(request);
     await _requireAsync(request.org_id, request.actor_person_id, "task.edit");
-    if (!request.reason) throw new Error(
+    if (typeof request.reason != "string" || !request.reason.trim()) throw new Error(
         "A block needs a reason. Blocked without a reason is just a colour (D1).");
     let blockedTask = null, newlyBlockedTaskId = null, blockerAssigneeId = null, blockerTaskId = null;
     const relation = await dblayer.runInTransactionAsync(async exec => {
@@ -461,13 +451,13 @@ exports.addBlockAsync = async function(request) {
 
         const relation = await _insertRelationViaAsync(exec, {org_id: request.org_id,
             from_task_id: blocker.task_id, to_task_id: blocked.task_id,
-            relation_type: RELATIONS.BLOCKS, reason: request.reason,
+            relation_type: RELATIONS.BLOCKS, reason: request.reason.trim(),
             created_by: request.actor_person_id});
         if (blocked.status != STATUS.BLOCKED) {
             await exec.runCmd("UPDATE task SET status='blocked', updated_at=? WHERE task_id=?",
                 [_now(), blocked.task_id]);
             await _appendEventViaAsync(exec, request.org_id, blocked.task_id, request.actor_person_id,
-                "task.status_changed", {from: blocked.status, to: STATUS.BLOCKED, reason: request.reason});
+                "task.status_changed", {from: blocked.status, to: STATUS.BLOCKED, reason: relation.reason});
             blockedTask = blocked;
             newlyBlockedTaskId = blocked.task_id;
             blockerAssigneeId = blocker.assignee_person_id; blockerTaskId = blocker.task_id;
@@ -500,17 +490,30 @@ exports.addBlockAsync = async function(request) {
 exports.resolveBlockAsync = async function(request) {
     const scope = await _readScopeAsync(request);
     await _requireAsync(request.org_id, request.actor_person_id, "task.edit");
+    const next = request.next_status;
+    if (next !== undefined && (!Object.values(STATUS).includes(next) || next == STATUS.BLOCKED))
+        throw new Error("Choose a non-blocked next status.");
     let blockedTaskId = null;
     const result = await dblayer.runInTransactionAsync(async exec => {
         const blocker = await _taskByRefViaAsync(exec, request.org_id, request.blocker_task_ref, scope);
         const blocked = await _taskByRefViaAsync(exec, request.org_id, request.blocked_task_ref, scope);
         if (!blocker || !blocked) throw new Error("Both tasks of a block must exist.");
-        await exec.runCmd(
-            `UPDATE task_relation SET resolved_at=? WHERE org_id=? AND from_task_id=? AND to_task_id=?
-                AND relation_type='blocks' AND resolved_at IS NULL`,
-            [_now(), request.org_id, blocker.task_id, blocked.task_id]);
+        const active = await exec.getQuery(
+            `SELECT task_relation_id, from_task_id FROM task_relation WHERE org_id=? AND to_task_id=?
+                AND relation_type='blocks' AND resolved_at IS NULL`, [request.org_id, blocked.task_id]);
+        const link = active.find(row => row.from_task_id == blocker.task_id);
+        if (!link) throw new Error("This blocker is no longer active. Refresh the task.");
+        if (next !== undefined && (active.length != 1 || blocked.status != STATUS.BLOCKED))
+            throw new Error("The blockers or status changed. Refresh the task before continuing.");
+        await exec.runCmd("UPDATE task_relation SET resolved_at=? WHERE task_relation_id=?", [_now(), link.task_relation_id]);
         await _appendEventViaAsync(exec, request.org_id, blocked.task_id, request.actor_person_id,
             "task.unblocked", {blocker: blocker.task_ref});
+        // Older clients choose a status in a separate update. Never infer Done.
+        if (next !== undefined) {
+            await exec.runCmd("UPDATE task SET status=?, updated_at=? WHERE task_id=?", [next, _now(), blocked.task_id]);
+            await _appendEventViaAsync(exec, request.org_id, blocked.task_id, request.actor_person_id,
+                "task.status_changed", {from: blocked.status, to: next});
+        }
         blockedTaskId = blocked.task_id;
         return "unblocked";
     });
@@ -610,28 +613,47 @@ exports.deleteTaskAsync = async function(request) {
 // internals
 // ---------------------------------------------------------------------------
 
-function _validateEstimate(minutes) {
+function _validateDate(date) {
+    const ms = typeof date == "string" && ISO_DATE.test(date) && Date.parse(date);
+    if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== date || date.startsWith("0000"))
+        throw new Error("due_date must be a valid calendar date (YYYY-MM-DD).");
+}
+
+// Validate only the fields being written so unrelated legacy values do not
+// prevent corrections. Explicit null clears optional fields.
+function _validateFields(fields, existing={}) {
+    if (Object.hasOwn(fields, "title")) {
+        if (typeof fields.title != "string" || !fields.title.trim()) throw new Error("A task needs a title.");
+        fields.title = fields.title.trim();
+    }
+    for (const key of ["description", "project", "recurring_rule"])
+        if (fields[key] != null && typeof fields[key] != "string") throw new Error(`${key} must be text.`);
+    if (fields.status !== undefined && !Object.values(STATUS).includes(fields.status))
+        throw new Error(`Unknown status ${JSON.stringify(fields.status)}.`);
+    if (fields.priority !== undefined && !Object.values(PRIORITIES).includes(fields.priority))
+        throw new Error(`Unknown priority ${JSON.stringify(fields.priority)}.`);
+    const minutes = fields.estimate_minutes;
     if (minutes != null && (!Number.isSafeInteger(minutes) || minutes < 0))
         throw new Error("Task estimates must be whole, non-negative minutes.");
+    if (fields.due_date != null) _validateDate(fields.due_date);
+    const due = fields.due_time_minutes;
+    if (due != null && (!Number.isInteger(due) || due < 0 || due >= 1440 ||
+        !(fields.due_date === undefined ? existing.due_date : fields.due_date)))
+        throw new Error("A due time needs a date and a whole minute between 0 and 1439.");
 }
 
 function _prepareTask(task, overrides) {
-    _validateEstimate(task.estimate_minutes);
     const row = {task_id: serverutils.generateUUID(false), org_id: task.org_id,
         title: task.title, description: task.description || null, project: task.project || null,
-        status: task.status || STATUS.TO_DO, priority: task.priority || PRIORITIES.MEDIUM,
+        status: task.status ?? STATUS.TO_DO, priority: task.priority ?? PRIORITIES.MEDIUM,
         assignee_person_id: overrides.assignee_person_id ?? task.assignee_person_id ?? null,
         created_by: overrides.created_by, created_at: _now(), updated_at: _now(),
-        due_date: task.due_date || null, due_time_minutes: task.due_time_minutes ?? null,
+        due_date: task.due_date ?? null, due_time_minutes: task.due_time_minutes ?? null,
         estimate_minutes: task.estimate_minutes ?? null,
         recurring_rule: task.recurring_rule || null, archived_at: null};
 
-    if (!row.title?.trim()) throw new Error("A task needs a title.");
-    if (!Object.values(STATUS).includes(row.status)) throw new Error(
-        `Unknown status ${JSON.stringify(row.status)}. Known: ${Object.values(STATUS).join(", ")}.`);
-    if (!Object.values(PRIORITIES).includes(row.priority)) throw new Error(
-        `Unknown priority ${JSON.stringify(row.priority)}. Known: ${Object.values(PRIORITIES).join(", ")}.`);
-    if (row.due_date && !ISO_DATE.test(row.due_date)) throw new Error("due_date must be an ISO calendar date (YYYY-MM-DD).");
+    _validateFields(row);
+    if (row.status == STATUS.BLOCKED) throw new Error("Create the task first, then add a blocker with a reason.");
     return row;
 }
 

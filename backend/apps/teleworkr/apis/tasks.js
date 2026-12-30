@@ -69,7 +69,8 @@ exports.doService = async jsonReq => {
             }
             case "unblock": {
                 await tasks.resolveBlockAsync({org_id, actor_person_id: actor.person_id,
-                    blocker_task_ref: jsonReq.blocker_task_ref, blocked_task_ref: jsonReq.blocked_task_ref});
+                    blocker_task_ref: jsonReq.blocker_task_ref, blocked_task_ref: jsonReq.blocked_task_ref,
+                    next_status: jsonReq.next_status});
                 return CONSTANTS.TRUE_RESULT;
             }
             case "subtask": {
