@@ -106,10 +106,11 @@ exports.workAsync = async function(org_id, person_id, date) {
  * an exact count first, a handful of rows to name.
  */
 async function _dueTodayAsync(org_id, person_id, day) {
-    const result = await tasks.listTasksAsync({org_id, actor_person_id: person_id,
-        filters: {assignee_person_id: person_id, due_date: day, unfinished: true}, page_size: 6});
-    const overdue = await tasks.listTasksAsync({org_id, actor_person_id: person_id,
-        filters: {assignee_person_id: person_id, overdue: true}, page_size: 1});
+    const request = {org_id, actor_person_id: person_id, as_of: day};
+    const result = await tasks.listTasksAsync({...request,
+        filters: {view: "assigned", due_date: day, unfinished: true}, page_size: 6});
+    const overdue = await tasks.listTasksAsync({...request,
+        filters: {view: "assigned", overdue: true}, page_size: 1});
     return {count: result.total, overdue_count: overdue.total,
         rows: result.rows.map(row =>
             ({task_ref: row.task_ref, title: row.title, status: row.status, priority: row.priority}))};

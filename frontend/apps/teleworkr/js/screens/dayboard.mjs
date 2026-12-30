@@ -17,7 +17,7 @@
  */
 
 import {localClock} from "../timezone.mjs";
-import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
+import {trUI, englishSuffix, statusLabel, uiLanguage} from "../messages.mjs";
 import {apiman} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
@@ -172,8 +172,7 @@ function _workingOn(board, canEdit) {
 }
 
 function _todayStrip(board) {
-    const dueLabel = board.due_today.count == 0 ? trUI("no tasks due") :
-        trUI`${board.due_today.count} task${englishSuffix(board.due_today.count)} due`;
+    const date = new Date(board.date).toLocaleDateString(uiLanguage, {day: "numeric", month: "short", timeZone: "UTC"});
     // meetings and focus report their stated absence rather than a number the
     // product cannot back — there is no calendar-event entity yet (see C1 module note)
     return `<div class="db-card db-strip">
@@ -181,8 +180,9 @@ function _todayStrip(board) {
         <span class="dot"></span>
         <span>${states.esc(board.focus.reason=="not_tracked" ? trUI("Focus time not tracked yet") : trUI`${board.focus.minutes}m focus`)}</span>
         <span class="dot"></span>
-        <span>${states.esc(dueLabel)}${board.due_today.overdue_count ?
-            ` <span class="t3">${trUI`(${board.due_today.overdue_count} overdue)`}</span>` : ""}</span>
+        <span>${trUI("Assigned to me")} · ${trUI`due ${date}`} · <b>${board.due_today.count}</b>
+            · ${trUI`${board.due_today.overdue_count} overdue`}
+            <span class="t3 xs">${trUI("Due includes blocked tasks. Overdue excludes them.")}</span></span>
     </div>`;
 }
 
@@ -327,8 +327,9 @@ function _glanceLine(board) {
     const summary = board.brief.summary;
     const parts = [board.meetings.reason=="not_tracked" ? trUI("Meetings not tracked yet") : trUI`${board.meetings.count} meetings`];
     if (summary.blocked_tasks) parts.push(trUI`${summary.blocked_tasks} of your tasks blocked`);
-    parts.push(trUI`${summary.due_today} due today`);
-    if (summary.overdue) parts.push(trUI`${summary.overdue} overdue`);
+    // The brief also tracks watched tasks. Use the owner's Day counts here.
+    parts.push(trUI`${board.due_today.count} due today`);
+    if (board.due_today.overdue_count) parts.push(trUI`${board.due_today.overdue_count} overdue`);
     return parts.join(" · ");
 }
 

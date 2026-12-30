@@ -162,7 +162,7 @@ async function _testDueToday(w) {
         board.due_today.rows.some(row => row.task_ref == t2.task_ref));
     _check("a task due next week is not counted today",
         !board.due_today.rows.some(row => row.title == "Due next week"));
-    _check("overdue is counted separately from due-today", board.due_today.overdue_count >= 1,
+    _check("only work overdue on the selected board date counts", board.due_today.overdue_count == 1,
         String(board.due_today.overdue_count));
 
     await tasks.updateTaskAsync({org_id: w.org_id, actor_person_id: w.dave, task_ref: t1.task_ref,
@@ -171,6 +171,27 @@ async function _testDueToday(w) {
     _check("the exact due count excludes completed tasks before paging", afterDone.due_today.count == 1);
     _check("a task marked done today drops out of the due-today rows",
         !afterDone.due_today.rows.some(row => row.task_ref == t1.task_ref));
+
+    const actor = {org_id: w.org_id, actor_person_id: w.carol};
+    const refresh = async () => (await dayboard.boardAsync({org_id: w.org_id, person_id: w.carol, date: DAY})).due_today;
+    // Make the order deterministic even when the fixture is built in one second.
+    await dblayer.runCmdOrThrow("UPDATE task SET created_at=created_at-60 WHERE task_id=?", [t2.task_id]);
+    for (let i=0; i<6; i++) await tasks.createTaskAsync({...actor, title: `Finished ${i}`, due_date: DAY, status: "done"});
+    const watched = await tasks.createTaskAsync({...actor, title: "Watching only", due_date: DAY, assignee_person_id: w.bob});
+    await tasks.addWatcherAsync({...actor, task_ref: watched.task_ref});
+    const mixed = await refresh();
+    _check("six newer completions and a watched assignment cannot hide the one open task",
+        mixed.count == 1 && mixed.rows.length == 1 && mixed.rows[0].task_ref == t2.task_ref);
+    await tasks.updateTaskAsync({...actor, task_ref: t2.task_ref, changes: {status: "done"}});
+    const empty = await refresh();
+    _check("completing the last assignment leaves zero due and no preview rows", !empty.count && !empty.rows.length);
+
+    const waiting = await tasks.createTaskAsync({...actor, title: "Waiting", due_date: DAY});
+    for (const task of [waiting, overdue]) await tasks.addBlockAsync({...actor, blocker_task_ref: watched.task_ref,
+        blocked_task_ref: task.task_ref, reason: "Needs approval"});
+    const blocked = await refresh();
+    _check("blocked tasks stay due on the date and are excluded from overdue",
+        blocked.count == 1 && blocked.rows[0]?.status == "blocked" && blocked.overdue_count == 0);
 }
 
 async function _testMeetingsAndFocusAreHonest(w) {

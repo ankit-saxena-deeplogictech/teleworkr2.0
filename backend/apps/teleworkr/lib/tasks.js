@@ -201,7 +201,7 @@ exports.listTasksAsync = async function(request) {
     if (filters.project) {where += " AND task.project=?"; params.push(filters.project);}
     if (filters.assignee_person_id) {where += " AND task.assignee_person_id=?"; params.push(filters.assignee_person_id);}
     if (filters.unfinished) where += " AND task.status != 'done'";
-    if (filters.overdue) {where += " AND task.due_date < ? AND task.status NOT IN ('done','blocked')"; params.push(await profiletime.dateAsync(request.org_id, request.actor_person_id));}
+    if (filters.overdue) {where += " AND task.due_date < ? AND task.status NOT IN ('done','blocked')"; params.push(request.as_of || await profiletime.dateAsync(request.org_id, request.actor_person_id));}
     if (filters.due_date) {where += " AND task.due_date=?"; params.push(filters.due_date);}
     if (filters.q) {where += " AND task.title LIKE ?"; params.push(`%${filters.q}%`);}
 
