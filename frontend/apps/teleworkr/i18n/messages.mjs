@@ -1,5 +1,10 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Task handover": ["कार्य हस्तांतरण","タスクの引き継ぎ"],
+    "Unfinished work by assignee": ["असाइनी के अनुसार अधूरे कार्य","担当者別の未完了タスク"],
+    "Could not load task assignments.": ["कार्य आवंटन लोड नहीं हो सके।","タスクの割り当てを読み込めませんでした。"],
+    "No current employment": ["वर्तमान में कोई रोजगार नहीं","現在の雇用記録なし"],
+    "Open a task to reassign it. Employment status comes from the current employment record.": ["किसी और को सौंपने के लिए कार्य खोलें। रोजगार की स्थिति वर्तमान रोजगार रिकॉर्ड से ली गई है।","担当者を変更するにはタスクを開いてください。雇用状況は現在の雇用記録に基づいています。"],
     "Unfinished": ["अधूरे कार्य","未完了"],
     "Task ID, title or description": ["कार्य आईडी, शीर्षक या विवरण","タスクID、タイトル、説明"],
     "All projects": ["सभी परियोजनाएँ","すべてのプロジェクト"],

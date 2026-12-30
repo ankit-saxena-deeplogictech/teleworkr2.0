@@ -547,6 +547,11 @@ async function _testAssignment(w) {
     }
     await permissions.grantAsync({org_id: w.org_id, person_id: w.dave, capability: "task.create",
         scope_type: "org", effect: "deny", granted_by: w.dave});
+    const review = () => call("handover", {id: w.daveEmail});
+    const owner = (await review()).owners?.find(p => p.person_id == w.bob);
+    const unfinished = await call("list", {id: w.daveEmail, filters: {assignee_person_id: w.bob, unfinished: true}});
+    _check("only administrators can review employment and open assignments", (await call("handover")).code == "forbidden" &&
+        owner?.status == "suspended" && owner.source == "manual" && owner.open_count == unfinished.total);
     const handover = {id: w.daveEmail, task_ref: created.task.task_ref};
     const pick = await call("assignees", handover);
     _check("assign without create includes eligible self", pick.assignees?.some(p => p.person_id == w.dave) &&
@@ -556,6 +561,9 @@ async function _testAssignment(w) {
     _check("handover from a suspended owner preserves reporter and initial assignee evidence",
         transfer.result && after.task.created_by == w.alice && after.task.assignee_person_id == w.dave &&
         after.assignee_names[w.bob] == "bob" && JSON.parse(after.events[0].detail).assignee_person_id == w.bob);
+    const remaining = (await review()).owners?.find(p => p.person_id == w.bob);
+    _check("transfers immediately reduce the former owner's outstanding work",
+        (remaining?.open_count || 0) == unfinished.total - 1);
     for (const target of [w.bob, w.erin, "outside-org"]) {
         const refused = await call("create", {title: "Bad assignment", assignee_person_id: target});
         _check("an ineligible assignee is refused on the write", refused.result === false && /unavailable/.test(refused.reason));
@@ -571,6 +579,11 @@ async function _testAssignment(w) {
     _check("self assignment still works without task.assign", self.task?.assignee_person_id == w.alice);
     const bad = await dblayer.getQueryOrThrow("SELECT task_id FROM task WHERE org_id=? AND title=?", [w.org_id, "Bad assignment"]);
     _check("rejected assignments do not create tasks", !bad.length);
+    await dblayer.runCmdOrThrow("UPDATE employment SET status='active' WHERE org_id=? AND person_id=?", [w.org_id, w.bob]);
+    const restored = await call("assignees", handover);
+    _check("restoring an owner restores eligibility without undoing the handover",
+        restored.assignees.some(p => p.person_id == w.bob) && !(await call("get", {...handover, id: w.bobEmail})).result &&
+        (await call("get", handover)).task.assignee_person_id == w.dave);
 }
 
 async function _buildWorld() {

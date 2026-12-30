@@ -11,7 +11,7 @@
  */
 
 import {localDate} from "../timezone.mjs";
-import {trUI, englishSuffix} from "../messages.mjs";
+import {trUI, englishSuffix, statusLabel} from "../messages.mjs";
 import {locale} from "../locale.mjs";
 import {apiman} from "../apiclient.mjs";
 import {apimanager} from "/framework/js/apimanager.mjs";
@@ -31,7 +31,8 @@ let state = null;
 
 /** Renders the screen. @param {HTMLElement} root */
 export async function render(root) {
-    state = {root, tab: "checklist", status: null,
+    const {shell} = await import("../shell.mjs");
+    state = {root, tab: "checklist", status: null, shell, caps: shell.projection?.capabilities || [],
         peopleImport: {},
         balancesImport: {text: "", cutover: localDate(), preview: null, batch: null}};
     await _view();
@@ -41,6 +42,8 @@ async function _view() {
     const root = state.root;
     const tabs = [["checklist", trUI("Setup checklist")], ["import_people", trUI("Import people")],
         ["import_balances", trUI("Opening balances")], ["invite", trUI("Invite & onboard")]];
+    if (["task.read", "task.assign", "capability.grant", "people.import"].every(key => state.caps.includes(key)))
+        tabs.push(["handover", trUI("Task handover")]);
     root.innerHTML = `<div class="page pe">
         <div class="tr-tabs">${tabs.map(([id, label]) =>
             `<button class="tr-tab${state.tab == id ? " on" : ""}" data-pe="tab" data-tab="${id}">${label}</button>`).join("")}
@@ -52,6 +55,7 @@ async function _view() {
 
     const view = root.querySelector("#pe-view");
     try {
+        if (state.tab == "handover") return await _handover(view);
         if (state.tab == "invite") return await renderInvitations(view, _peopleAPI, state.selectedBatch);
         if (state.tab == "import_people") return await renderImport(view, _peopleAPI, state.peopleImport,
             batch => _navigate("invite", batch), () => {state.status = null;});
@@ -68,6 +72,35 @@ async function _view() {
             reference: `B5-${Date.now().toString(36).toUpperCase().slice(-4)}`});
         states.bind(view, {retry: _ => _view()});
     }
+}
+
+async function _handover(root) {
+    const {shell, caps} = state;
+    const response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/tasks`, "GET", {op: "handover", ..._me()}, true);
+    if (!response?.result) throw new Error(response?.reason || trUI("Could not load task assignments."));
+    const {esc} = states;
+    root.innerHTML = `<div class="pe-card">
+        <div class="row wrap">
+            <h3 class="grow">${trUI("Unfinished work by assignee")}</h3>
+            ${caps.includes("identity.manage") ? `<button class="btn sm" data-pe-link="identity">${trUI("Identity")}</button>` : ""}
+            <button class="btn sm" data-pe-link="permissions">${trUI("Permissions")}</button>
+        </div>
+        <p class="sm t2">${trUI("Open a task to reassign it. Employment status comes from the current employment record.")}</p>
+        <div class="pe-steps">${response.owners.map(owner => `
+            <div class="pe-step wrap">
+                <div class="grow">
+                    <div class="pe-step-title">${esc(owner.display_name)}</div>
+                    <div class="sm t3">${esc(owner.status ? statusLabel(owner.status) : trUI("No current employment"))}
+                        ${owner.source ? " · " + esc(statusLabel(owner.source)) : ""}</div>
+                </div>
+                <button class="btn sm" data-pe-owner="${esc(owner.person_id)}">${trUI("Unfinished")} · ${owner.open_count}</button>
+            </div>`).join("") || trUI("No unfinished assignments.")}</div>
+    </div>`;
+    for (const button of root.querySelectorAll("[data-pe-link]"))
+        button.onclick = () => shell.setSurface(button.dataset.peLink);
+    for (const button of root.querySelectorAll("[data-pe-owner]"))
+        button.onclick = () => shell.setSurface("tasks", {type: "filters",
+            filters: {assignee_person_id: button.dataset.peOwner, unfinished: true}});
 }
 
 // ---------------------------------------------------------------------------

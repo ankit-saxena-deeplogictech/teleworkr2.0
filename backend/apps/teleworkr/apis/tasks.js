@@ -3,6 +3,7 @@
  * permission the wireframes care about is enforced in lib/tasks.js.
  *
  * Operations:
+ *  op - handover - Unfinished work by owner for people administrators
  *  op - assignees - Eligible teammates for creation or a specific handover
  *  op - create    - Creates a task (TASK-N, sequential per org)
  *  op - list      - The task list with exact counts, filters and blocked-on names
@@ -35,6 +36,8 @@ exports.doService = async jsonReq => {
                 return {...CONSTANTS.TRUE_RESULT, ...await projects.mutateAsync({org_id, actor_person_id: actor.person_id,
                     action: jsonReq.action, project_id: jsonReq.project_id, name: jsonReq.name,
                     description: jsonReq.description, active: jsonReq.active, person_id: jsonReq.person_id})};
+            case "handover":
+                return {...CONSTANTS.TRUE_RESULT, owners: await tasks.handoverAsync(org_id, actor.person_id)};
             case "assignees": {
                 const assignees = await tasks.assigneesAsync(org_id, actor.person_id, jsonReq.task_ref, jsonReq.project_id);
                 return {...CONSTANTS.TRUE_RESULT, assignees};
@@ -121,5 +124,5 @@ const _actorAsync = async jsonReq => {
 }
 
 const validateRequest = jsonReq => jsonReq &&
-    ["projects", "project", "assignees", "create", "list", "get", "update", "assign", "block", "unblock", "subtask", "comment", "watch", "delete"]
+    ["projects", "project", "handover", "assignees", "create", "list", "get", "update", "assign", "block", "unblock", "subtask", "comment", "watch", "delete"]
         .includes(jsonReq.op) && jsonReq.id && jsonReq.org;

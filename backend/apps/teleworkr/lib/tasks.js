@@ -86,6 +86,26 @@ async function _eligibleAsync(org_id, actor, target, exec, project=null) {
     return exec ? exec.getQuery(sql, params) : dblayer.getQueryOrThrow(sql, params);
 }
 
+/** Review unfinished assignments without expanding task or directory access.
+ * Keep owners with expired employment so that their work can still be moved. */
+exports.handoverAsync = async function(org_id, actor_person_id) {
+    const scope = await _readScopeAsync({org_id, actor_person_id});
+    if (!scope.admin) throw _denied();
+    await _requireAsync(org_id, actor_person_id, "people.import");
+    await _requireAsync(org_id, actor_person_id, "task.assign");
+    const visible = scope.clause("t"), today = _today();
+    return dblayer.getQueryOrThrow(`SELECT p.person_id, p.display_name, e.status, e.source, COUNT(*) AS open_count
+        FROM task t JOIN person p ON p.person_id=t.assignee_person_id
+        LEFT JOIN employment e ON e.employment_id=(SELECT current.employment_id FROM employment current
+            WHERE current.org_id=t.org_id AND current.person_id=p.person_id
+            AND current.valid_from<=? AND (current.valid_to IS NULL OR current.valid_to>?)
+            ORDER BY current.valid_from DESC LIMIT 1)
+        WHERE ${visible.sql} AND t.status<>'done'
+        GROUP BY p.person_id
+        ORDER BY CASE WHEN e.status IN ('active','probation','notice') THEN 1 ELSE 0 END,
+            p.display_name COLLATE NOCASE, p.person_id`, [today, today, ...visible.params]);
+}
+
 exports.assigneesAsync = async function(org_id, actor_person_id, task_ref, project_id) {
     const scope = await _readScopeAsync({org_id, actor_person_id});
     if (task_ref) {
