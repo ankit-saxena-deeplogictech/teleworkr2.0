@@ -1,0 +1,27 @@
+/* Totals remain paired with their labels at every width. */
+.page.reports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
+    max-width: 1120px; font-size: 15px; overflow-wrap: anywhere; }
+.rp-head, .rp-utilisation { grid-column: 1 / -1; }
+.rp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rp-head p { flex: 1 1 160px; }
+.reports :is(p, dl, dd) { margin: 0; }
+.reports h2 { font-size: 17px; }
+.reports .btn, .reports .inp { min-height: 44px; height: auto; font-size: 14px; }
+.rp-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 420px; }
+.rp-dates .inp { width: 100%; }
+.rp-utilisation dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--stroke); }
+.rp-utilisation dt { color: var(--t2); font-size: 14px; }
+.rp-utilisation dd { font: 500 17px/1.6 var(--f-data); }
+@media (max-width: 720px) {
+    .page.reports { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px; }
+    .rp-utilisation dl { grid-template-columns: minmax(0, 1fr); }
+    .rp-utilisation dl div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+    .rp-utilisation dd { font-size: 15px; }
+    .rp-dates .inp { font-size: 16px; padding-inline: 6px; }
+}
+@media (max-width: 405px) {
+    .rp-dates { grid-template-columns: minmax(0, 1fr); }
+    .rp-dates .tw-field { display: grid; grid-template-columns: 34% minmax(0, 1fr); align-items: center; }
+    .rp-dates .tw-requirement { display: block; margin-inline-start: 0; }
+}

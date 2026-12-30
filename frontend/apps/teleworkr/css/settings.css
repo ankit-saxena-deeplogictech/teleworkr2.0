@@ -1,0 +1,20 @@
+/* Preferences use the entire label as a touch target. */
+.settings .tr-tabs .tr-tab { min-height: 44px; font-size: 14px; }
+.settings .tr-card { max-width: 800px; overflow-wrap: anywhere; }
+.settings .tr-card h2 { font-size: 18px; }
+.settings .tr-card :is(.sm, .inp, .btn) { font-size: 14px; }
+.settings .tr-card .up { font-size: 12px; }
+.st-choice { cursor: pointer; min-height: 56px; padding: 14px 4px; font-size: 14px; }
+.st-choice strong { display: block; font-size: 15px; margin-bottom: 3px; }
+.st-choice input { flex: none; width: 20px; height: 20px; accent-color: var(--brand); }
+.st-shortcuts { margin: 0; padding: 12px 4px 2px; border-top: 1px solid var(--stroke); font-size: 14px; }
+@media (max-width: 900px) {
+    .page.settings { padding: 12px 14px 32px; }
+    .settings .tr-tabs .tr-tab { padding-inline: 8px; }
+    .settings .tr-card .inp { min-height: 44px; font-size: 16px; }
+    .settings .btn { height: auto; min-height: 44px; }
+}
+@media (max-width: 540px) {
+    .settings .tr-track-row:has(select:not([data-st])) { align-items: stretch; flex-direction: column; gap: 4px; }
+    .settings .tr-track-row select:not([data-st]) { width: 100% !important; }
+}

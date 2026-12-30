@@ -1,12 +1,4 @@
-/**
- * H2 — Reports. Three aggregate, never-per-person reports built from the
- * same team the workload board reads: blocked time, estimate accuracy, and
- * utilisation. No meeting-cost report (no meeting/calendar-event system
- * exists) and no working-time compliance report (no guardrails exist — the
- * same C6 absence this app has documented since early this session) — H2
- * carries three reports, not five. No "Schedule monthly" either (no email/
- * scheduling infrastructure exists anywhere in this app).
- *
+/** Team reports and CSV export. The date range applies to utilisation.
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
  */
@@ -46,41 +38,34 @@ async function _view() {
 }
 
 function _render(root) {
-    const r = state.reports;
-    root.innerHTML = `<div class="page tr">
-        <div class="row wrap" style="gap:8px;align-items:center">
-            <span class="up t3">${trUI("Reports · aggregates only")}</span>
-            <span class="push"></span>
-            <label class="tw-field">${trUI("From")}<input required class="inp" type="date" id="rp-from" value="${state.from}" style="width:150px"></label>
-            <label class="tw-field">${trUI("To")}<input required class="inp" type="date" id="rp-to" value="${state.to}" style="width:150px"></label>
-            <button class="btn sm" data-rp="export">${trUI("Export CSV")}</button>
-        </div>
-        <p class="sm t3" style="margin-top:6px">${trUI("Nothing here is ranked by person. A leaderboard of hours is the\n            fastest way to make this product hated.")}</p>
-
-        <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">${trUI("Blocked time")}</div>
-            <p class="sm" style="margin-top:6px">${r.blocked.percent === null ? trUI("No open work in this range.") :
-                trUI`${r.blocked.percent}% of the team's currently open work is blocked (${_hm(r.blocked.blocked_seconds)}
-                    of ${_hm(r.blocked.open_seconds)}).`}</p>
-            <p class="sm t3" style="margin-top:4px">${trUI("A current snapshot, not a historical total — this app doesn't\n                track how long a block lasted once resolved.")}</p>
-        </div>
-
-        <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">${trUI("Estimate accuracy")}</div>
-            <p class="sm" style="margin-top:6px">${r.estimate_accuracy.ratio === null ?
-                trUI("No tasks with both an estimate and logged time yet.") :
-                trUI`The team ships at ${r.estimate_accuracy.ratio.toFixed(1)}× estimate on average, across
-                    ${r.estimate_accuracy.tasks_counted} task${englishSuffix(r.estimate_accuracy.tasks_counted)}.`}</p>
-            <p class="sm t3" style="margin-top:4px">${trUI("A team-level planning input, never per person — individual\n                ratios are visible to the individual only.")}</p>
-        </div>
-
-        <div class="tr-card" style="margin-top:10px">
-            <div class="up t3">${trUI("Utilisation")}</div>
-            <p class="sm" style="margin-top:6px">${trUI`Billable ${_hm(r.utilisation.billable_seconds)} ·
-                non-billable ${_hm(r.utilisation.total_seconds - r.utilisation.billable_seconds)} ·
-                unaccounted ${_hm(r.utilisation.unaccounted_seconds)}.`}</p>
-            <p class="sm t3" style="margin-top:4px">${trUI("Unaccounted is reported honestly. A tool that shows 100%\n                accounted time is a tool people have learned to feed.")}</p>
-        </div>
+    const r = state.reports, {blocked, estimate_accuracy: estimates, utilisation} = r;
+    root.innerHTML = `<div class="page reports">
+        <header class="rp-head">
+            <p class="t2">${trUI("Reports show team totals only.")}</p>
+            <button class="btn" data-rp="export">${trUI("Export CSV")}</button>
+        </header>
+        <section class="tr-card">
+            <h2>${trUI("Blocked time")}</h2>
+            <p>${blocked.percent === null ? trUI("No open work to measure.") :
+                trUI`${blocked.percent}% of the team's currently open work is blocked (${_hm(blocked.blocked_seconds)} of ${_hm(blocked.open_seconds)}).`}</p>
+        </section>
+        <section class="tr-card">
+            <h2>${trUI("Estimate accuracy")}</h2>
+            <p>${estimates.ratio === null ? trUI("No tasks with both an estimate and logged time yet.") :
+                trUI`Logged time was ${estimates.ratio.toFixed(1)}× the estimate across ${estimates.tasks_counted} task${englishSuffix(estimates.tasks_counted)}.`}</p>
+        </section>
+        <section class="tr-card rp-utilisation">
+            <h2>${trUI("Utilisation")}</h2>
+            <div class="rp-dates">
+                <label class="tw-field">${trUI("From")}<input required class="inp" type="date" id="rp-from" value="${states.esc(state.from)}"></label>
+                <label class="tw-field">${trUI("To")}<input required class="inp" type="date" id="rp-to" value="${states.esc(state.to)}"></label>
+            </div>
+            <dl>
+                <div><dt>${trUI("Billable")}</dt><dd>${_hm(utilisation.billable_seconds)}</dd></div>
+                <div><dt>${trUI("Non-billable")}</dt><dd>${_hm(utilisation.total_seconds - utilisation.billable_seconds)}</dd></div>
+                <div><dt>${trUI("Unlogged capacity")}</dt><dd>${_hm(utilisation.unaccounted_seconds)}</dd></div>
+            </dl>
+        </section>
     </div>`;
 
     root.querySelector("#rp-from").addEventListener("change", event => {state.from = event.target.value; _view();});

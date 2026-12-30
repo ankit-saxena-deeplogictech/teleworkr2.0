@@ -1,23 +1,5 @@
 /**
- * I1 — Settings & notifications. Grouped by what a person controls, not by
- * how the system is built.
- *
- * A top tab bar, not the wireframe's literal left sidebar — no sidebar-layout
- * CSS exists anywhere in this app, and the existing .tr-tabs convention
- * already solves "several named panels in one screen" (audit.mjs/
- * wellbeing.mjs/security.mjs). Same composition-over-invention call this
- * session already made elsewhere.
- *
- * The notification matrix uses the catalogue's live/digest/off controls
- * and a per-browser opt-in for meeting alerts.
- *
- * Working hours / Privacy & your data / Connected apps are pure links to
- * screens that already exist (E4/H5/G1) — nothing rebuilt here. Accessibility
- * (I2 slice 1) and Language & region preferences (I2 slice 2a) are both now
- * built; applying those formats across every screen's own rendering, and RTL
- * layout, are separate, larger, later pieces — named as such in their own
- * tabs rather than silently implied as finished.
- *
+ * Personal settings, notification preferences and account links.
  * (C) 2026 TekMonks. All rights reserved.
  * License: See the enclosed LICENSE file.
  */
@@ -67,7 +49,7 @@ export async function render(root) {
 
 async function _view() {
     const root = state.root;
-    root.innerHTML = `<div class="page tr">
+    root.innerHTML = `<div class="page tr settings">
         <div class="tr-tabs">
             <button class="tr-tab${state.tab=="notifications"?" on":""}" data-st="tab" data-tab="notifications">${trUI("Notifications")}</button>
             <button class="tr-tab${state.tab=="profile"?" on":""}" data-st="tab" data-tab="profile">${trUI("Profile")}</button>
@@ -78,8 +60,15 @@ async function _view() {
         </div>
         <div class="tr-view" id="st-view"></div>
     </div>`;
-    for (const button of root.querySelectorAll("[data-st=\"tab\"]"))
-        button.addEventListener("click", _ => {state.tab = button.getAttribute("data-tab"); _view();});
+    for (const button of root.querySelectorAll("[data-st=tab]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.tab === state.tab));
+        button.onclick = () => {
+            if (state.tab === button.dataset.tab) return;
+            state.tab = button.dataset.tab;
+            _view();
+            root.querySelector('[data-st=tab][aria-pressed=true]').focus({preventScroll: true});
+        };
+    }
 
     const view = root.querySelector("#st-view");
     try {
@@ -107,7 +96,7 @@ async function _notifications(root) {
     const settings = response.settings || {};
 
     root.innerHTML = `<div class="tr-card">
-        <div class="up t3">${trUI("How you're interrupted")}</div>
+        <div class="up t3">${trUI("Notifications")}</div>
         <div class="tr-track-row sm" data-meeting-alerts></div>
         ${Object.entries(CATEGORY_META).map(([category, meta]) => {
             const level = settings[category] || "live";
@@ -165,18 +154,25 @@ function _profile(root) {
 // Clock & timer
 // ---------------------------------------------------------------------------
 
+function _choice(id, title, description, checked) {
+    return `<label class="tr-track-row st-choice">
+        <span class="grow">
+            <strong id="${id}-title">${title}</strong>
+            <span class="t2" id="${id}-hint">${description}</span>
+        </span>
+        <input type="checkbox" id="${id}" aria-labelledby="${id}-title" aria-describedby="${id}-hint" ${checked ? "checked" : ""}>
+    </label>`;
+}
+
 async function _clockPrefs(root) {
     root.innerHTML = `<div class="tr-band">${states.loading({rows: 2})}</div>`;
     const response = await _call(API_CLOCK, "preferences", {});
     if (!response) return;
 
     root.innerHTML = `<div class="tr-card">
-        <div class="up t3">${trUI("Clock &amp; timer")}</div>
-        <label class="tr-track-row">
-            <span class="grow sm">${trUI("Ask before switching task")}</span>
-            <input type="checkbox" id="st-confirm-switch" ${response.confirm_before_switch ? "checked" : ""}>
-        </label>
-        <div class="sm t3" style="margin-top:10px">${trUI("Idle threshold, auto-pause on away and an end-of-day\n            reminder aren't built yet — none of their mechanisms exist in this product (there's no\n            automatic idle-detection loop and no scheduled job anywhere in this backend), so there's\n            nothing real yet for a setting to control.")}</div>
+        <h2>${trUI("Clock &amp; timer")}</h2>
+        ${_choice("st-confirm-switch", trUI("Confirm task switches"),
+            trUI("Ask before moving a running timer to another task."), response.confirm_before_switch)}
     </div>`;
 
     root.querySelector("#st-confirm-switch").addEventListener("change", async event => {
@@ -195,21 +191,14 @@ async function _accessibility(root) {
     const prefs = shell.a11yPrefs();
 
     root.innerHTML = `<div class="tr-card">
-        <div class="up t3">${trUI("Accessibility — the floor, not the ceiling")}</div>
-        <label class="tr-track-row">
-            <span class="grow sm">${trUI("Reduce motion")}</span>
-            <input type="checkbox" id="st-reduce-motion" ${prefs.reduce_motion ? "checked" : ""}>
-        </label>
-        <label class="tr-track-row">
-            <span class="grow sm">${trUI("Increase contrast")}</span>
-            <input type="checkbox" id="st-contrast" ${prefs.contrast == "high" ? "checked" : ""}>
-        </label>
-        <label class="tr-track-row">
-            <span class="grow sm">${trUI("Keyboard-only mode (stronger focus outline)")}</span>
-            <input type="checkbox" id="st-kbd-mode" ${prefs.kbd_mode ? "checked" : ""}>
-        </label>
-        <div class="sm t3" style="margin-top:10px">${trUI("Press")} <span class="mono">?</span> ${trUI("anywhere for the keyboard\n            shortcut sheet.")}</div>
-        <div class="sm t3" style="margin-top:6px">${trUI("Larger text isn't built yet — every font size in this\n            product is fixed, not scalable, so a text-size setting would need a CSS rework first, not just\n            a toggle. Disabling auto-playing video and captions-by-default have nothing to control yet\n            either — no video feature exists in this product.")}</div>
+        <h2>${trUI("Accessibility")}</h2>
+        ${_choice("st-reduce-motion", trUI("Reduce motion"),
+            trUI("Turn off animations and smooth scrolling."), prefs.reduce_motion)}
+        ${_choice("st-contrast", trUI("Increase contrast"),
+            trUI("Make text and borders stand out more against the background."), prefs.contrast === "high")}
+        ${_choice("st-kbd-mode", trUI("Stronger keyboard focus"),
+            trUI("Show a thicker outline when you use Tab to move between controls."), prefs.kbd_mode)}
+        <p class="st-shortcuts t2">${trUI("Press ? to see keyboard shortcuts.")}</p>
     </div>`;
 
     root.querySelector("#st-reduce-motion").addEventListener("change", event =>
@@ -298,7 +287,7 @@ function _locale(root) {
 }
 
 // ---------------------------------------------------------------------------
-// More — pure links, and the I2 note
+// More account settings
 // ---------------------------------------------------------------------------
 
 function _more(root) {
