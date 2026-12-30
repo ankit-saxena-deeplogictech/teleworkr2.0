@@ -109,6 +109,8 @@ const REGISTER = Object.freeze({
         note: "The recipient's own read watermark — a cursor, not a per-row flag, since notification itself stays append-only."},
 
     // --- work and knowledge ---
+    task_ref_reservation: {shape: SHAPES.APPEND_ONLY, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,
+        note: "Permanent public numbers per organization. No people or task content."},
     task: {shape: SHAPES.MUTABLE, erasure: ERASURE.ERASE, keep: null, anchor: ANCHORS.NONE,
         note: "The row. Edges and events around it answer who, when and why."},
     task_relation: {shape: SHAPES.EDGE, erasure: ERASURE.RETAIN, keep: null, anchor: ANCHORS.NONE,

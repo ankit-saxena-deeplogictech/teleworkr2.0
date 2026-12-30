@@ -22,6 +22,7 @@ const profiletime = require(`${TELEWORKR_CONSTANTS.LIBDIR}/profiletime.js`);
 const serverutils = require(`${CONSTANTS.LIBDIR}/utils.js`);
 const dblayer = require(`${TELEWORKR_CONSTANTS.LIBDIR}/dblayer.js`);
 const permissions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/permissions.js`);
+const taskrefs = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskrefs.js`);
 const visibility = require(`${TELEWORKR_CONSTANTS.LIBDIR}/taskvisibility.js`);
 const audit = require(`${TELEWORKR_CONSTANTS.LIBDIR}/audit.js`);
 const time = require(`${TELEWORKR_CONSTANTS.LIBDIR}/time.js`);
@@ -101,7 +102,7 @@ async function _requireCreateAsync({org_id, actor_person_id, assignee_person_id}
 async function _createViaAsync(exec, row) {
     const assigned = row.assignee_person_id !== row.created_by;
     if (assigned) await _checkAssigneeViaAsync(exec, row.org_id, row.assignee_person_id);
-    row.task_ref = await _nextTaskRefViaAsync(exec, row.org_id);
+    row.task_ref = await taskrefs.reserveViaAsync(exec, row.org_id, row.task_id);
     await _insertTaskViaAsync(exec, row);
     await _appendEventViaAsync(exec, row.org_id, row.task_id, row.created_by,
         "task.created", {title: row.title, task_ref: row.task_ref});
@@ -115,8 +116,7 @@ async function _createViaAsync(exec, row) {
 
 /**
  * Creates a task. The reference is sequential per org — TASK-1, TASK-2 — and is
- * assigned inside the same transaction as the insert, so the serialised queue
- * makes the sequence race-free.
+ * reserved permanently in the same transaction as the insert.
  *
  * @param {object} task {org_id, actor_person_id, title, description, project,
  *      status, priority, assignee_person_id, due_date, due_time_minutes,
@@ -633,16 +633,6 @@ function _prepareTask(task, overrides) {
         `Unknown priority ${JSON.stringify(row.priority)}. Known: ${Object.values(PRIORITIES).join(", ")}.`);
     if (row.due_date && !ISO_DATE.test(row.due_date)) throw new Error("due_date must be an ISO calendar date (YYYY-MM-DD).");
     return row;
-}
-
-/** TASK-N, sequential per org. Runs inside a transaction, so the serial queue makes it race-free. */
-async function _nextTaskRefViaAsync(exec, org_id) {
-    const rows = await exec.getQuery("SELECT task_ref FROM task WHERE org_id=?", [org_id]);
-    const highest = rows.reduce((max, row) => {
-        const n = parseInt(String(row.task_ref).replace("TASK-", ""), 10);
-        return Number.isInteger(n) ? Math.max(max, n) : max;
-    }, 0);
-    return `TASK-${highest + 1}`;
 }
 
 async function _insertTaskViaAsync(exec, row) {
