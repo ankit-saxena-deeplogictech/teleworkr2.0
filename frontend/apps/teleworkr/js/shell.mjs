@@ -13,6 +13,8 @@
  * License: See enclosed LICENSE file.
  */
 
+import {createWorkspace} from "./workspace.mjs";
+import {effectiveTheme} from "./navigation.mjs";
 import {language} from "./language.mjs";
 import {trUI, englishSuffix, uiLanguage, statusLabel} from "./messages.mjs";
 import {session} from "/framework/js/session.mjs";
@@ -97,6 +99,7 @@ const CATEGORY_META = {
     comment_mention: {label: trUI("Comment, mention, wiki change"), mutable: true}
 };
 
+let workspace, chromeController;
 let projection = null, currentSurface = null, clockState = null, clockTimer = null, pollTimer = null, dateTimer = null;
 let notifWatch = null, notifTimer = null, notifTab = "feed", chatTimer = null;
 let wizardStep = 1, wizardSkipped = false, wizardTimezone = null, wizardRoster = null;
@@ -108,6 +111,8 @@ const _me = _ => ({id: session.get(APP_CONSTANTS.USERID)?.toString(),
  * Boots the shell into the page. Called once, from main.html.
  */
 async function initShell() {
+    chromeController?.abort();
+    currentSurface = workspace = null;
     wizardStep = 1; wizardSkipped = false; wizardTimezone = wizardRoster = null;
     document.documentElement.lang = uiLanguage;
     _applyTheme(session.get(THEME_KEY)?.toString());
@@ -128,7 +133,8 @@ async function initShell() {
 
 /** The normal shell's own boot tail — shared by initShell and the wizard's Skip/Finish paths. */
 async function _enterShell() {
-    _renderIdentity(); _renderTabs(); _renderMeMenu(); _renderBanners();
+    workspace = createWorkspace({navigate: setSurface, dismissPopovers: _dismissPopovers, signal: chromeController.signal});
+    _renderChrome();
     await _refreshClock();
     pollTimer = setInterval(_refreshClock, CLOCK_POLL_MS);
     watchMeetings(_openMeetings);
@@ -216,6 +222,7 @@ async function refreshProjection() {
         document.querySelector("#tabs").innerHTML = "";
         return false;
     }
+    if (workspace) _renderChrome();
     return true;
 }
 
@@ -459,16 +466,16 @@ function setSurface(surfaceId, item) {
         return;
     }
 
+    const moveFocus = currentSurface !== null;
     currentSurface = surfaceId;
     window.history.replaceState(null, "", `#${surfaceId}`);
-    document.querySelector("#memenu").classList.remove("on");
-    _closeNotifPanel();
-    for (const link of document.querySelectorAll("[data-surface]"))
-        link.classList.toggle("on", link.getAttribute("data-surface") == surfaceId);
-
+    _dismissPopovers();
     const surface = _surface(surfaceId);
+    workspace?.activate(surface);
+    const content = document.querySelector("#content");
     const root = document.querySelector("#surface");
-
+    content.scrollTop = 0;
+    if (moveFocus) content.focus({preventScroll: true});
     const screen = SCREENS[surfaceId];
     if (showCall(root, surfaceId == "telemeet") && surfaceId == "telemeet") return;
     if (screen) return screen(root, item);
@@ -494,42 +501,43 @@ const _surface = surfaceId => _reachable().find(surface => surface.id == surface
 // rendering
 // ---------------------------------------------------------------------------
 
-/** The five tabs A1 fixes, minus any whose screen this person cannot reach. */
-function _renderTabs() {
-    const region = document.querySelector("#tabs");
-    region.innerHTML = (projection.tabs||[]).map(surface =>
-        `<a data-surface="${states.esc(surface.id)}"><span class="code">${states.esc(surface.screen)}</span>${
-            states.esc(trUI(surface.label))}</a>`).join("");
-    for (const link of region.querySelectorAll("a"))
-        link.addEventListener("click", _ => setSurface(link.getAttribute("data-surface")));
+function _renderChrome() {
+    _renderIdentity();
+    _renderMeMenu();
+    workspace.render(projection);
+    _renderBanners();
 }
 
-/** Everything in the IA that is reachable but is not a tab, plus theme and sign out. */
+function _closeProfile() {
+    document.querySelector("#memenu")?.classList.remove("on");
+    document.querySelector("#avatar")?.setAttribute("aria-expanded", "false");
+}
+
+function _dismissPopovers() {
+    _closeProfile();
+    _closeNotifPanel();
+}
+
+const _theme = () => effectiveTheme(document.documentElement.dataset.theme, matchMedia("(prefers-color-scheme: light)").matches);
 function _renderMeMenu() {
-    const menu = document.querySelector("#memenu");
     const labels = new Map([["admin", trUI("Org admin")], ["hr", trUI("HR")], ["lead", trUI("Team lead")],
         ["employee", trUI("Employee")], ["guest", trUI("Guest")]]);
     const name = projection.person?.display_name?.trim() || projection.person?.email;
     const roles = projection.roles?.map(role => labels.get(role) || role).join(" · ");
-    menu.innerHTML = `<div class="me-profile"><strong>${states.esc(name)}</strong>
-        <div class="sm t2">${states.esc(roles || (projection.roles ? trUI("No role assigned") : trUI("Role unavailable")))}</div>
-        </div>` + (projection.consoles||[]).map(group => `
-        <div class="mh">${states.esc(trUI(group.console))}</div>
-        ${group.surfaces.map(surface => `<a data-surface="${states.esc(surface.id)}">
-            <span class="code">${states.esc(surface.screen)}</span>${states.esc(trUI(surface.label))}</a>`).join("")}`).join("")
-        + `<div class="sep"></div>
-        <button data-me="theme">${trUI("Switch theme")}</button>
-        <button data-me="signout">${trUI("Sign out")}</button>
-        <div class="foot">${trUI`${projection.coverage.visible} of ${projection.coverage.total} surfaces`}</div>`;
-
-    for (const link of menu.querySelectorAll("[data-surface]"))
-        link.addEventListener("click", _ => setSurface(link.getAttribute("data-surface")));
-    menu.querySelector('[data-me="theme"]').addEventListener("click", _ => {
-        const next = document.documentElement.getAttribute("data-theme") == "day" ? "night" : "day";
-        _applyTheme(next); session.set(THEME_KEY, next); menu.classList.remove("on");
-    });
-    menu.querySelector('[data-me="signout"]').addEventListener("click", _ =>
-        window.monkshu_env.apps[APP_CONSTANTS.APP_NAME].main.logoutClicked());
+    document.querySelector("#me-info").innerHTML = `<strong>${states.esc(name)}</strong>
+        <div class="sm t2">${states.esc(roles || (projection.roles ? trUI("No role assigned") : trUI("Role unavailable")))}</div>`;
+    document.querySelector("#overlap").hidden = !_canReach("team");
+    document.querySelector("#me-actions").innerHTML = `<button type="button" data-me="theme"></button>
+        <button type="button" data-me="signout">${trUI("Sign out")}</button>`;
+    document.querySelector('[data-me="theme"]').onclick = () => {
+        const next = _theme() === "day" ? "night" : "day";
+        _applyTheme(next);
+        session.set(THEME_KEY, next);
+        _closeProfile();
+        document.querySelector("#avatar").focus();
+    };
+    document.querySelector('[data-me="signout"]').onclick = () =>
+        window.monkshu_env.apps[APP_CONSTANTS.APP_NAME].main.logoutClicked();
 }
 
 function _renderIdentity() {
@@ -537,6 +545,7 @@ function _renderIdentity() {
     const name = person.display_name || person.email || "";
     const avatar = document.querySelector("#avatar");
     avatar.textContent = (name.trim()[0]||"?").toUpperCase();
+    avatar.setAttribute("aria-label", trUI("Profile") + " · " + name);
     avatar.title = employment ? `${name} · ${employment.jurisdiction} · ${statusLabel(employment.status)}` : name;
 }
 
@@ -617,6 +626,8 @@ function _paintWhen() {
     const time = locale.formatTime(Math.floor(now.getTime()/1000));
     const header = document.querySelector("#hdr-date");
     if (header) header.textContent = `${date} · ${time} ${zone}`;
+    const mobileDate = document.querySelector("#me-date");
+    if (mobileDate) mobileDate.textContent = header?.textContent || "";
 }
 
 function applyProfile(person) {
@@ -779,14 +790,14 @@ function _openMeetings() {
         setSurface(_canReach("telemeet") ? "telemeet" : "calendar");
 }
 
-/** Unread team-chat messages, painted on the Team chat entry of the Me menu. Silent on failure, like the bell. */
+/** Unread team-chat messages, painted on the workspace Team chat entry. Silent on failure, like the bell. */
 async function _refreshChatBadge() {
     if (document.hidden || !projection?.capabilities?.includes("chat.use")) return;
     let response; try {
         response = await apiman.rest(`${APP_CONSTANTS.API_PATH}/${API_CHAT}`, "GET", {op: "unread", ..._me()}, true);
     } catch (err) {LOG.error(`Chat unread poll failed: ${err}`); return;}
     if (!response?.result) return;
-    const link = document.querySelector("#memenu [data-surface=\"chat\"]");
+    const link = document.querySelector("#workspace [data-surface=\"chat\"]");
     if (!link) return;
     let badge = link.querySelector(".chatbadge");
     if (!response.total_unread) {badge?.remove(); return;}
@@ -811,6 +822,9 @@ async function _renderNotifPanel() {
     for (const button of panel.querySelectorAll("[data-notif=\"tab\"]"))
         button.addEventListener("click", _ => {notifTab = button.getAttribute("data-tab"); _renderNotifPanel();});
 
+    for (const tab of panel.querySelectorAll("[data-notif=tab]"))
+        tab.setAttribute("aria-pressed", String(tab.dataset.tab === notifTab));
+    panel.querySelector("[aria-pressed=true]")?.focus();
     const body = panel.querySelector("#notifbody");
     if (notifTab == "settings") await _renderNotifSettings(body);
     else {
@@ -900,67 +914,78 @@ async function _notifOp(op, extra={}, silent=false) {
 // ---------------------------------------------------------------------------
 
 function _wireChrome() {
-    document.querySelector("#omni").addEventListener("click", _ => omniBar.open({
-        myPersonId: projection?.person?.person_id, managerId: projection?.employment?.manager_person_id,
-        surfaces: _reachable(), capabilities: projection?.capabilities || [], canReach: _canReach, setSurface, refreshClock: _refreshClock}));
-
+    chromeController = new AbortController();
+    const {signal} = chromeController;
+    const omni = document.querySelector("#omni");
     const menu = document.querySelector("#memenu"), avatar = document.querySelector("#avatar");
-    avatar.addEventListener("click", event => {
-        event.stopPropagation();
-        const open = menu.classList.toggle("on");
-        avatar.setAttribute("aria-expanded", String(open));
-        if (open) menu.scrollTop = 0;
-    });
-    document.addEventListener("click", _ => menu.classList.remove("on"));
-    menu.addEventListener("click", event => event.stopPropagation());
-
-    document.querySelector("#overlap").addEventListener("click", _ =>
-        projection && _canReach("team") ? setSurface("team") :
-            states.toast({message: trUI("The overlap board is not part of your product.")}));
-
-    document.querySelector("#clock-act").addEventListener("click", _ => toggleClock());
-
     const notifPanel = document.querySelector("#notifpanel"), notifBtn = document.querySelector("#notifbtn");
-    notifBtn.addEventListener("click", event => {
-        event.stopPropagation();
-        menu.classList.remove("on");
-        if (notifPanel.classList.contains("on") && event.target.id != "notifbadge") {_closeNotifPanel(); return;}
+    const activeDialog = () => document.querySelector('[aria-modal="true"]:not([hidden])');
+    omni.onclick = () => {
+        if (!workspace || activeDialog()) return;
+        _dismissPopovers();
+        omniBar.open({myPersonId: projection?.person?.person_id, managerId: projection?.employment?.manager_person_id,
+            surfaces: _reachable(), capabilities: projection?.capabilities || [], canReach: _canReach, setSurface, refreshClock: _refreshClock});
+    };
+
+    avatar.onclick = () => {
+        if (menu.classList.contains("on")) return _closeProfile();
+        _closeNotifPanel();
+        menu.classList.add("on");
+        avatar.setAttribute("aria-expanded", "true");
+        menu.scrollTop = 0;
+        menu.querySelector('[data-me="theme"]').textContent = _theme() === "day" ?
+            trUI("Switch to dark theme") : trUI("Switch to light theme");
+        menu.querySelector("button:not([hidden])")?.focus();
+    };
+    document.querySelector("#overlap").onclick = () => setSurface("team");
+    document.querySelector("#clock-act").onclick = () => toggleClock();
+
+    notifBtn.onclick = () => {
+        if (notifPanel.classList.contains("on")) return _closeNotifPanel();
+        _closeProfile();
         notifTab = "feed";
         notifPanel.classList.add("on");
         notifPanel.scrollTop = 0;
         notifBtn.setAttribute("aria-expanded", "true");
         _renderNotifPanel();
-    });
-    document.addEventListener("click", _closeNotifPanel);
-    document.addEventListener("keydown", event => {
-        if (event.key == "Escape" && notifPanel.classList.contains("on")) {_closeNotifPanel(); notifBtn.focus();}
-    });
-    notifPanel.addEventListener("click", event => event.stopPropagation());
+    };
 
-    document.addEventListener("keydown", event => {      // A2: cmd-K opens the command bar
-        if (document.querySelector('[aria-modal="true"]:not([hidden])')) return;
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() == "k") {
-            event.preventDefault(); document.querySelector("#omni").click();
+    const dismissOutside = event => {
+        // A notification tab replaces itself during the click. Use the original event path.
+        const path = event.composedPath();
+        if (!path.includes(menu) && !path.includes(avatar)) _closeProfile();
+        if (!path.includes(notifPanel) && !path.includes(notifBtn)) _closeNotifPanel();
+    };
+    document.addEventListener("click", dismissOutside, {signal});
+    document.addEventListener("focusin", dismissOutside, {signal});
+    const returnToTrigger = () => {
+        if (notifPanel.classList.contains("on")) {_closeNotifPanel(); notifBtn.focus();}
+        if (menu.classList.contains("on")) {_closeProfile(); avatar.focus();}
+    };
+    document.addEventListener("keydown", event => {
+        if (!workspace || activeDialog() || event.isComposing || event.defaultPrevented) return;
+        if (event.key === "Escape") {
+            returnToTrigger();
+        } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+            event.preventDefault();
+            returnToTrigger();
+            omni.click();
+        } else if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+            const target = document.activeElement;
+            if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName)) return;
+            event.preventDefault();
+            returnToTrigger();
+            _showShortcutSheet();
         }
-    });
+    }, {signal});
 
-    // I2 slice 1: "?" opens the shortcut sheet — guarded so a literal "?"
-    // typed into a field (unlike cmd-K, a bare key needs this) never fires it.
-    document.addEventListener("keydown", event => {
-        if (event.key != "?" || event.metaKey || event.ctrlKey || event.altKey ||
-            document.querySelector('[aria-modal="true"]:not([hidden])')) return;
-        const target = document.activeElement;
-        if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
-        event.preventDefault(); _showShortcutSheet();
-    });
-
-    window.addEventListener("offline", _ => _systemBanner("local_only",
-        trUI("You are offline. Time is still recording locally."), trUI("It syncs when you reconnect.")));
-    window.addEventListener("online", async _ => {
+    window.addEventListener("offline", () => _systemBanner("local_only",
+        trUI("You are offline. Time is still recording locally."), trUI("It syncs when you reconnect.")), {signal});
+    window.addEventListener("online", async () => {
         if (projection) projection.banners = [];
         _renderBanners();
-        if (await refreshProjection()) {_renderIdentity(); _renderTabs(); _renderMeMenu(); _renderBanners();}
-    });
+        await refreshProjection();
+    }, {signal});
 }
 
 function _systemBanner(level, message, what_to_do) {
@@ -1025,6 +1050,8 @@ function _showShortcutSheet() {
 
 /** Stops the timers, so a signed-out shell does not keep polling. */
 function stopShell() {
+    chromeController?.abort();
+    workspace = null;
     ++clockRequest;
     stopCall();
     stopJoinRequest();
