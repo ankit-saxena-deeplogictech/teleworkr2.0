@@ -79,6 +79,12 @@
 
 @media (max-width: 900px) {
     .tmt-room { grid-template-columns: 1fr; }
+    .tmt > .tmt-card > .tmt-head h2.grow { flex-basis: max-content; }
+    .tmt > .tmt-card > .tmt-head .btn, #tmt-start { height: auto; min-height: 44px; padding-block: 7px; }
+    #tmt-instant > .row { flex-wrap: wrap; }
+    #tmt-instant > .row > .sm { flex: 1 1 20rem; }
+    #tmt-instant .inp { min-height: 44px; font-size: 16px; }
+    .tmt-pick label { min-height: 44px; overflow-wrap: anywhere; }
 }
 
 .tmt-chat { max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; margin-bottom: 6px; }

@@ -49,3 +49,16 @@
 .pe-review th { position: sticky; top: 0; background: var(--panel); }
 .pe-card [data-error] { color: var(--ember); }
 .pe-card[inert] { opacity: .75; }
+
+@media (max-width: 900px) {
+    .pe > .tr-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr)); }
+    .pe > .tr-tabs .tr-tab, .pe-step .btn, .pe-card > .row .btn {
+        height: auto; min-height: 44px; padding: 7px 9px; overflow-wrap: anywhere;
+    }
+    .pe-card > .row h3.grow { flex-basis: 100%; }
+    .pe-card { overflow-wrap: anywhere; }
+    /* Keep status and description together, with the actions on the next line. */
+    .pe-step:has(> .pe-pill) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+    .pe-step > .row { flex-wrap: wrap; }
+    .pe-step > .grow + .row { grid-column: 1 / -1; }
+}
