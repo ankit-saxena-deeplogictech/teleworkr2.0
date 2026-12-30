@@ -1,5 +1,14 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Work": ["काम","仕事"],
+    "Other tools": ["अन्य टूल","その他のツール"],
+    "Workspace": ["कार्यक्षेत्र","ワークスペース"],
+    "Open workspace": ["कार्यक्षेत्र खोलें","ワークスペースを開く"],
+    "Collapse sidebar": ["साइडबार समेटें","サイドバーを折りたたむ"],
+    "Expand sidebar": ["साइडबार खोलें","サイドバーを展開"],
+    "Skip to content": ["सीधे सामग्री पर जाएँ","本文へ移動"],
+    "Switch to dark theme": ["गहरी थीम अपनाएँ","ダークテーマに切り替える"],
+    "Switch to light theme": ["हल्की थीम अपनाएँ","ライトテーマに切り替える"],
     "You no longer have access to this file.": ["अब आपको इस फ़ाइल की पहुँच नहीं है।","このファイルへのアクセス権がありません。"],
     "Download expired. Try again.": ["डाउनलोड की अवधि समाप्त हो गई। पुनः प्रयास करें।","ダウンロードの期限が切れました。もう一度お試しください。"],
     "File limit reached. Remove a file or contact an administrator.": ["फ़ाइल सीमा पूरी हो गई। कोई फ़ाइल हटाएँ या व्यवस्थापक से संपर्क करें।","ファイルの上限に達しました。ファイルを削除するか管理者に連絡してください。"],
