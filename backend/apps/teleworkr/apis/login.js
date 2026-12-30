@@ -16,6 +16,12 @@ const sessions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/sessions.js`);
 const LOGIN_LISTENERS_MEMORY_KEY = "__org_monkshu_teleworkr_login_listeners";
 
 exports.doService = async (jsonReq, servObject) => {
+    // An explicit false prevents the registry falling back to request fields.
+    const result = await _loginAsync(jsonReq, servObject);
+    return {...result, tokenflag: !!(result.result && result.session_id && result.tokenflag)};
+}
+
+async function _loginAsync(jsonReq, servObject) {
 	if (!validateRequest(jsonReq)) {LOG.error("Validation failure."); return CONSTANTS.FALSE_RESULT;}
 
     if (jsonReq.op == "getotk") return _getOTK(jsonReq);
@@ -58,9 +64,9 @@ function _getOTK(_jsonReq) {
 
 async function _verifyJWT(jsonReq, servObject) {
     let tokenValidationResult; try {
-        tokenValidationResult = await httpClient.fetch(`${TELEWORKR_CONSTANTS.CONF.tkmlogin_api}?jwt=${jsonReq.jwt}`);
+        tokenValidationResult = await httpClient.fetch(`${TELEWORKR_CONSTANTS.CONF.tkmlogin_api}?jwt=${encodeURIComponent(jsonReq.jwt)}`);
     } catch (err) {
-        LOG.error(`Network error validating JWT token ${jsonReq.jwt}, validation failed. Error is ${err}`);
+        LOG.error("Network error validating sign-in.");
         // A8: the IdP is an external dependency and this is its Degraded level —
         // named, so the login screen can banner a break-glass path rather than
         // showing a blank failure.
@@ -68,38 +74,43 @@ async function _verifyJWT(jsonReq, servObject) {
     }
 
 	if (!tokenValidationResult.ok) {
-        LOG.error(`Fetch error validating JWT token ${jsonReq.jwt}, validation failed.`);
+        LOG.error("The provider rejected sign-in.");
         return {...CONSTANTS.FALSE_RESULT, degraded: "idp_rejected"};
     }
 
-    const responseJSON = await tokenValidationResult.json();
-    if ((!responseJSON.result) || (responseJSON.jwt != jsonReq.jwt)) {
-        LOG.error(`Validation error when validating JWT token ${jsonReq.jwt}.`);
+    let responseJSON;
+    try {responseJSON = await tokenValidationResult.json();}
+    catch {return {...CONSTANTS.FALSE_RESULT, degraded: "idp_rejected"};}
+    if (responseJSON?.result !== true || responseJSON.jwt !== jsonReq.jwt) {
+        LOG.error("The sign-in did not match the provider response.");
         return {...CONSTANTS.FALSE_RESULT, degraded: "idp_rejected"};
     }
 
     try {
         const _decodeBase64 = string => Buffer.from(string, "base64").toString("utf8");
         const jwtClaims = JSON.parse(_decodeBase64(jsonReq.jwt.split(".")[1]));
-        const finalResult = {...jwtClaims, org: jwtClaims.org.toLowerCase(), role: jwtClaims.role,
-			...CONSTANTS.TRUE_RESULT, tokenflag: true,
-			remote_ip: servObject?.env?.remoteHost || null, remote_agent: servObject?.env?.remoteAgent || null};
-		await _informLoginListeners(finalResult);
-
-		// L4: a session is recorded whenever we can attribute one to a person,
-		// regardless of _informLoginListeners' own true/false — employmentInjector
-		// returning false (an incomplete assertion) must not silently skip this;
-		// that's arguably the case where a session record matters most.
-		if (finalResult.person_id) try {
-			const recorded = await sessions.recordSignInAsync({org_id: finalResult.org, person_id: finalResult.person_id,
-				ip: finalResult.remote_ip, user_agent: finalResult.remote_agent});
-			finalResult.session_id = recorded.session_id;
-		} catch (err) {LOG.error(`Session recording failed for ${finalResult.id} in ${finalResult.org}: ${err}`);}
-		delete finalResult.remote_ip; delete finalResult.remote_agent;
-
+        if (typeof jwtClaims.id != "string" || !jwtClaims.id.trim() ||
+            typeof jwtClaims.org != "string" || !jwtClaims.org.trim()) return CONSTANTS.FALSE_RESULT;
+        const finalResult = {...jwtClaims, org: jwtClaims.org.toLowerCase(), ...CONSTANTS.TRUE_RESULT, tokenflag: true,
+            remote_ip: servObject?.env?.remoteHost || null, remote_agent: servObject?.env?.remoteAgent || null};
+        // Resolve these exclusively from the local directory, never the IdP.
+        for (const key of ["session_id", "person_id", "provisioning_status", "access_token", "token_type"]) delete finalResult[key];
+        const [known] = await dblayer.getQueryOrThrow("SELECT person_id FROM person WHERE email=?",
+            [jwtClaims.id.toLowerCase()]);
+        if (known) await sessions.requireFreshAssertionAsync(finalResult.org, known.person_id, jwtClaims.iat);
+        await _informLoginListeners(finalResult);
+        if (["suspended", "ended"].includes(finalResult.employment_status)) return CONSTANTS.FALSE_RESULT;
+        if (finalResult.person_id) {
+            const recorded = await sessions.recordSignInAsync({org_id: finalResult.org, person_id: finalResult.person_id,
+                ip: finalResult.remote_ip, user_agent: finalResult.remote_agent, provider_login: true, provider_iat: jwtClaims.iat});
+            finalResult.session_id = recorded.session_id;
+        } else if (finalResult.provisioning_status == "no_org") {
+            finalResult.session_id = "bootstrap-" + serverutils.generateUUID(false);
+        } else return CONSTANTS.FALSE_RESULT;
+        delete finalResult.remote_ip; delete finalResult.remote_agent;
         return finalResult;
     } catch (err) {
-        LOG.error(`Bad JWT token passed for login ${jsonReq.jwt}, validation succeeded but decode failed. Error is ${err}`);
+        LOG.error("Verified provider sign-in could not establish a session.");
         return CONSTANTS.FALSE_RESULT;
     }
 }
@@ -114,4 +125,4 @@ const _informLoginListeners = async result => {
     return true;
 }
 
-const validateRequest = jsonReq => jsonReq && ((jsonReq.op=="verify" && jsonReq.jwt) || jsonReq.op=="getotk");
+const validateRequest = jsonReq => jsonReq && ((jsonReq.op=="verify" && typeof jsonReq.jwt == "string" && jsonReq.jwt) || jsonReq.op=="getotk");

@@ -52,7 +52,13 @@ async function logout(dueToTimeout) {
             module[listener.exportToCall][listener.functionToCall]();
         } catch (err) {LOG.error("Error calling logout listener "+JSON.stringify(listener));}
     }
-    _stopAutoLogoutTimer(); 
+    _stopAutoLogoutTimer();
+
+    const sid = session.get(APP_CONSTANTS.LOGIN_RESPONSE)?.session_id;
+    if (sid) try {
+        await apiman.rest(`${APP_CONSTANTS.API_PATH}/security`, "GET", {op: "sign_out",
+            id: session.get(APP_CONSTANTS.USERID), org: session.get(APP_CONSTANTS.USERORG), session_id: sid}, true);
+    } catch {LOG.warn("Could not reach the workspace to end this session.");}
 
     const savedLang = session.get($$.MONKSHU_CONSTANTS.LANG_ID);
     session.remove(APP_CONSTANTS.USERID); session.remove(APP_CONSTANTS.USERNAME);

@@ -13,14 +13,17 @@
 const identity = require(`${TELEWORKR_CONSTANTS.LIBDIR}/identity.js`);
 const spine = require(`${TELEWORKR_CONSTANTS.LIBDIR}/spine.js`);
 
-exports.doService = async jsonReq => {
+const admission = require(`${TELEWORKR_CONSTANTS.LIBDIR}/apiregistry_extensions/workspaceadmission.js`);
+const sessions = require(`${TELEWORKR_CONSTANTS.LIBDIR}/sessions.js`);
+
+exports.doService = async (jsonReq, service, headers, url) => {
     if (!validateRequest(jsonReq)) {LOG.error("Validation failure."); return CONSTANTS.FALSE_RESULT;}
 
-    if (jsonReq.op == "create") return await _createOrg(jsonReq);
+    if (jsonReq.op == "create") return await _createOrg(jsonReq, service, headers, url);
     else return CONSTANTS.FALSE_RESULT;
 }
 
-const _createOrg = async jsonReq => {
+const _createOrg = async (jsonReq, service, headers, url) => {
     try {
         const org_id = (jsonReq.org||"").toLowerCase();
         if (await spine.getOrgAsync(org_id)) return {...CONSTANTS.FALSE_RESULT,
@@ -33,6 +36,12 @@ const _createOrg = async jsonReq => {
                 start_date: jsonReq.start_date, contract_type: jsonReq.contract_type,
                 manager: jsonReq.manager, home_timezone: jsonReq.home_timezone}});
 
+        if (headers && url) {
+            const {session_id} = admission.claims(headers, url, true);
+            if (session_id?.startsWith("bootstrap-")) await sessions.recordSignInAsync({
+                org_id, person_id: bootstrapped.person.person_id, session_id,
+                ip: service?.env?.remoteHost, user_agent: service?.env?.remoteAgent});
+        }
         return {...CONSTANTS.TRUE_RESULT, org: bootstrapped.org,
             person_id: bootstrapped.person.person_id,
             roles: Object.keys(bootstrapped.roles), grants: bootstrapped.grants.length};

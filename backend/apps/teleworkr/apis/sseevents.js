@@ -19,7 +19,10 @@ exports.initSync = _ => blackboard.subscribe(TELEWORKR_CONSTANTS.TELEWORKREVENT,
     _setUserMemory(message.id, message.org, usermemory);
 });
 
-exports.doSSE = async (jsonReq, sseEventSender) => {
+exports.doSSE = async (jsonReq, sseEventSender, service, headers, url) => {
+    // The framework checks SSE only at connection time. Stop delivering
+    // events to a revoked or expired session on its very next poll.
+    if (!await APIREGISTRY.checkSecurity(url, jsonReq, headers, service, {})) return;
     const usermemory = _getUserMemory(jsonReq.id, jsonReq.org);
     if (usermemory) sseEventSender({event: TW_EVENT_NAME, id: Date.now(), data: {events: (usermemory.events||{})}});
 }
