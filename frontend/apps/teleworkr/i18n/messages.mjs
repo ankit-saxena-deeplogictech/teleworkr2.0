@@ -1,5 +1,14 @@
 /** English interface text mapped to [Hindi, Japanese]. Numbered placeholders preserve dynamic values. */
 export const messages = {
+    "Layout": ["लेआउट","レイアウト"],
+    "List": ["सूची","リスト"],
+    "Board": ["बोर्ड","ボード"],
+    "Task board": ["कार्य बोर्ड","タスクボード"],
+    "Columns show the current page.": ["कॉलम में मौजूदा पेज के कार्य हैं।","各列に現在のページのタスクを表示しています。"],
+    "Drag cards or use Move to…": ["कार्ड खींचें या ‘यहाँ ले जाएँ…’ चुनें।","カードをドラッグするか「移動先…」を選択します。"],
+    "Review blockers": ["बाधाएँ देखें","ブロックの原因を確認"],
+    "Move {0}": ["{0} को ले जाएँ","{0} を移動"],
+    "Move to…": ["यहाँ ले जाएँ…","移動先…"],
     "Sign in again to continue.": ["जारी रखने के लिए फिर से साइन इन करें।","続行するには再度サインインしてください。"],
     "Check the task request fields.": ["कार्य अनुरोध के फ़ील्ड जाँचें।","タスクの入力内容を確認してください。"],
     "Permission denied. You cannot access this task.": ["आपको इस कार्य तक पहुँचने की अनुमति नहीं है।","このタスクにアクセスする権限がありません。"],

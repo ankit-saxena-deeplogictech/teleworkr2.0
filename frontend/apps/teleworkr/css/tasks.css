@@ -107,6 +107,30 @@
 .tk-status-chip.s-blocked { color: var(--ember); background: var(--ember-w); }
 .tk-status-chip.s-done { color: var(--mint); background: var(--mint-w); }
 
+/* Status board. The five lanes group the same page as the list. */
+.tk-board { display: grid; grid-template-columns: repeat(5, minmax(206px, 1fr)); gap: 10px;
+    align-items: stretch; overflow-x: auto; padding: 2px 0 10px; scroll-snap-type: x proximity; }
+.tk-lane { display: flex; flex-direction: column; gap: 8px; background: var(--raise);
+    border: 1px solid var(--stroke); border-radius: var(--r-lg); padding: 0 8px 8px;
+    scroll-snap-align: start; min-height: 188px; max-height: max(360px, 63vh); overflow-y: auto; }
+.tk-lane h3 { font-size: 13px; position: sticky; top: 0; background: var(--raise);
+    padding: 10px 4px; margin-bottom: -6px; z-index: 1; }
+.tk-lane h3 .mono { font-size: 11px; }
+.tk-lane.target { background: var(--brand-w); border-color: var(--brand); }
+.tk-card { background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 12px;
+    border: 1px solid var(--stroke); border-radius: var(--r-md); scroll-margin-top: 40px; }
+.tk-card:hover, .tk-card:focus-within { border-color: var(--brand); }
+.tk-card.moving { opacity: .5; }
+.tk-card[draggable="true"] { cursor: grab; }
+.tk-card-open { display: flex; flex-direction: column; align-items: stretch; text-align: start;
+    gap: 3px; overflow-wrap: anywhere; cursor: pointer; }
+.tk-card-open .tk-title { margin-bottom: 4px; }
+.tk-card .inp { width: 100%; padding: 5px 8px; font-size: 12px; }
+@media (max-width: 650px) {
+    .tk-board { grid-template-columns: repeat(5, minmax(78%, 1fr)); }
+    .tk-card .inp { min-height: 36px; }
+}
+
 /* ── the drawer ── */
 .tk-drawer { background: var(--panel); border: 1px solid var(--stroke); border-radius: var(--r-lg);
     padding: 16px; display: flex; flex-direction: column; gap: 12px;

@@ -24,6 +24,7 @@ import {apiman, postPrivate} from "../apiclient.mjs";
 import {session} from "/framework/js/session.mjs";
 import {states} from "../states.mjs";
 import {taskRow} from "../../components/task-row/task-row.mjs";
+import {board, bindBoard} from "./taskboard.mjs";
 import {bindSavedViews} from "./taskviews.mjs";
 import {renderProjects} from "./taskprojects.mjs";
 import {taskSubmitter} from "./taskcreate.mjs";
@@ -97,6 +98,7 @@ async function _view(item, firstPage) {
     if (!form.isConnected) return;
     const create = root.querySelector('[data-tk="create-toggle"]');
     create.hidden = !shell.projection?.capabilities?.includes("task.create");
+    view.edit = shell.projection?.capabilities?.includes("task.edit");
     await _loadList(root, !!firstPage, firstPage);
     if (!drawer.isConnected) return;
     if (item?.type == "draft" && !create.hidden) {
@@ -111,7 +113,7 @@ async function _loadList(root, paging=false, firstPage) {
     if (!list) return;
     const view = state, request = view.listRequest = Symbol();
     const params = listRequest(view);
-    if (!list.querySelector(".tk-row")) list.innerHTML = states.loading({rows: 5});
+    if (!list.querySelector(".tk-row, .tk-board")) list.innerHTML = states.loading({rows: 5});
     list.setAttribute("aria-busy", "true");
     const response = firstPage || await _request(API_TASKS, "list", params);
     if (!list.isConnected || view.listRequest !== request) return;
@@ -138,8 +140,9 @@ async function _loadList(root, paging=false, firstPage) {
         view.page = 1;
         _loadList(root);
     });
-    const nav = pager(response);
-    list.innerHTML = nav + (response.rows.length ?
+    const nav = pager(response), asBoard = view.layout == "board";
+    const scroll = list.querySelector(".tk-board")?.scrollLeft;
+    list.innerHTML = nav + (asBoard && response.rows.length ? board(response.rows, STATUS_LABELS, view.edit) : response.rows.length ?
         response.rows.map(row => taskRow.render(row, {loggedSeconds: response.logged_seconds})).join("") :
         `<div class="tr-empty">${Object.keys(params.filters).length ?
             trUI("No tasks match these filters.") : trUI("No tasks yet")}</div>`) +
@@ -154,7 +157,25 @@ async function _loadList(root, paging=false, firstPage) {
         list.querySelector(".tk-pager").focus();
         list.scrollIntoView({block: "start"});
     }
-    taskRow.wire(list, {open: ref => _openDetail(root, ref), timer: ref => _bindTimer(ref)});
+    if (!asBoard) return taskRow.wire(list, {open: ref => _openDetail(root, ref), timer: ref => _bindTimer(ref)});
+    if (scroll && !paging && response.rows.length) list.querySelector(".tk-board").scrollLeft = scroll;
+    bindBoard(list, {
+        edit: view.edit,
+        open: (ref, action) => _openDetail(root, ref, view, action == "block" ? {focus: "#tk-blocker"} :
+            action == "unblock" ? {focus: '[data-tk="unblock"], [data-tk="status"]:enabled'} : {}),
+        update: async (ref, status) => {
+            _closeDetail(root.querySelector("#tk-drawer"));
+            list.setAttribute("aria-busy", "true");
+            const changed = await _rest("update", {task_ref: ref, changes: {status}});
+            if (!list.isConnected || view.listRequest !== request) return;
+            if (changed) states.toast({message: `${ref} → ${STATUS_LABELS[status]}.`});
+            // Refresh on a rejected move too. A handover or new blocker may
+            // have changed this card's visibility or available actions.
+            await _loadList(root);
+            if (!list.isConnected || view.layout != "board" || list.hasAttribute("aria-busy")) return;
+            (list.querySelector(`[data-card="${CSS.escape(ref)}"] [data-move]`) || list.querySelector(".tk-pager"))?.focus();
+        }
+    });
 }
 
 function _bindCreation(form, view) {
@@ -292,6 +313,7 @@ async function _openDetail(root, taskRef, view=state, {focus='[data-tk="close"]'
         const hadFocus = drawer.contains(document.activeElement);
         _renderDetail(drawer, detail, shell.projection?.capabilities || [], {view, close, refresh, active});
         view.detailData = detail;
+        if (focus == "#tk-blocker") drawer.querySelector("#tk-blocker")?.closest("details")?.setAttribute("open", "");
         if (hadFocus) (drawer.querySelector(focus) || drawer.querySelector('[data-tk="close"]')).focus();
     } catch (err) {
         LOG.error(`Task detail failed: ${err}`);

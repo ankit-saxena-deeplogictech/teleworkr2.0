@@ -61,6 +61,7 @@ export function controls(view, statuses) {
     <div class="row wrap tk-bar">
         ${chips("status", trUI("Status"), statuses, filter.status)}
         <div class="row tk-tools">
+            ${chips("layout", trUI("Layout"), {list: trUI("List"), board: trUI("Board")}, view.layout || "list")}
             <select class="inp" id="tk-sort" aria-label="${trUI("Sort by")}">${choices(sorts, sort)}</select>
             <select class="inp" id="tk-direction" aria-label="${trUI("Sort direction")}">
                 ${choices({desc: trUI("Descending"), asc: trUI("Ascending")}, direction)}
@@ -85,6 +86,12 @@ export function bindControls(view, run) {
             for (const option of chip.parentElement.children) option.setAttribute("aria-pressed", option === chip);
             apply();
         };
+    for (const button of root.querySelectorAll("[data-layout]")) button.onclick = () => {
+        if (view.layout == button.dataset.layout) return;
+        view.layout = button.dataset.layout;
+        for (const option of button.parentElement.children) option.setAttribute("aria-pressed", option === button);
+        run();
+    };
     const toggle = root.querySelector('[data-tk="filters"]'), panel = root.querySelector("#tk-filters");
     toggle.onclick = () => {
         panel.hidden = !panel.hidden;
